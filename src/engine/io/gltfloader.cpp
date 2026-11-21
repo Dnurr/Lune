@@ -189,6 +189,19 @@ GltfMaterial readMaterial(const cgltf_data *data, const cgltf_material &m, const
                   : m.alpha_mode == cgltf_alpha_mode_blend ? GltfMaterial::Blend
                                                            : GltfMaterial::Opaque;
     g.alphaCutoff = m.alpha_cutoff;
+    if (m.has_transmission) {
+        g.transmissionFactor = m.transmission.transmission_factor;
+        g.transmissionTexture = imageReference(data, m.transmission.transmission_texture, path);
+    }
+    if (m.has_ior)
+        g.ior = m.ior.ior;
+    if (m.has_volume) {
+        g.attenuationColor = QVector3D(m.volume.attenuation_color[0], m.volume.attenuation_color[1],
+                                       m.volume.attenuation_color[2]);
+        // cgltf reads a missing distance as FLT_MAX (infinite): no attenuation.
+        if (m.volume.attenuation_distance > 0.0f && m.volume.attenuation_distance < 1e30f)
+            g.attenuationDistance = m.volume.attenuation_distance;
+    }
     return g;
 }
 

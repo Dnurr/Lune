@@ -44,6 +44,10 @@ layout(std140, binding = 1) uniform lightsBuf {
                       // z: depth view's far distance (float bits: intBitsToFloat): the
                       //    farthest mesh along the camera's view
     Light lights[MAX_LIGHTS];
+    mat4 sceneViewProj; // world -> clip space of the camera, for this backend (see sceneUv())
+    vec4 sceneInfo;     // x: sign of NDC y in texture v (see sceneUv()), y: 1 when sceneColor and
+                        // sceneBackFaces hold this frame (blend materials only), z: 1 when
+                        // sceneDistance holds the scene's depth, w: sceneColor's last mip level
 };
 
 // Image-based lighting (IblMaps), shared by every mesh. Without an Environment entity
@@ -138,6 +142,36 @@ layout(binding = 10) uniform sampler2D pointShadowDepth;
 //   or far), in world units. Only built-in casters (no clip or blend materials).
 layout(binding = 19) uniform sampler2D shadowTranslucency;
 
+// Refraction (blend materials: glass, liquids). When a frame has blend surfaces, the
+// Renderer draws the opaque scene first, then fills these and draws the blend surfaces
+// over it (sceneInfo.y = 1). All three are screen-sized, sampled at sceneUv():
+//   sceneColor      the opaque scene (background, grid, opaque meshes) as linear HDR color,
+//                   with mips (each half the size, box filtered): textureLod(sceneColor, uv,
+//                   lod) blurs what's seen through rough glass. Light that crosses the
+//                   surface comes from here; what's off screen, from prefilteredMap.
+//   sceneBackFaces  the far side of closed blend meshes, the nearest one per pixel:
+//                   xyz = its normal (world space, unit, pointing OUT of the mesh),
+//                   w = its view depth (world units along the view, like 1.0 / gl_FragCoord.w);
+//                   w = 0 where there's none (open meshes, e.g. a glass pane: treat as thin).
+//                   The distance a ray travels inside ~ w - the front's view depth.
+//   sceneDistance   the opaque scene's view depth (same measure; r), only when sceneInfo.z = 1:
+//                   where a refracted ray meets the scene behind.
+// Blend surfaces see only the opaque scene: not each other (a glass behind a glass shows
+// the scene, not the first glass), not the particles or the fluid volumes (drawn later).
+layout(binding = 21) uniform sampler2D sceneColor;
+layout(binding = 22) uniform sampler2D sceneBackFaces;
+layout(binding = 23) uniform sampler2D sceneDistance;
+
+// World position -> vec3(uv, view depth): its texture coordinates in the screen-sized maps
+// above (0..1 on screen, on any backend) and its view depth (clip w, the same measure as
+// sceneBackFaces.w). A point behind the camera has a view depth <= 0: nothing to read there.
+vec3 sceneUv(vec3 world)
+{
+    vec4 clip = sceneViewProj * vec4(world, 1.0);
+    vec2 ndc = clip.xy / clip.w;
+    return vec3(0.5 + 0.5 * ndc.x, 0.5 + 0.5 * sceneInfo.x * ndc.y, clip.w);
+}
+
 // Direction in the world -> direction to sample the environment maps with.
 vec3 toEnvironment(vec3 dir)
 {
@@ -193,6 +227,11 @@ struct Surface
     vec3 subsurfaceColor;   // linear, tint of the scattered light
     float subsurfaceRadius; // world units, how far light travels inside before it's absorbed
                             // (e.g. against the thickness dReceiver - dBlocker in Shadow())
+    float ior;                 // index of refraction (1 = air, 1.33 water, 1.5 glass, 2.42 diamond)
+    float transmission;        // 0..1, blend materials: share of the light that goes through the
+                               // surface (refracted, from sceneColor) instead of being diffused
+    vec3 attenuationColor;     // linear: the color white light has after attenuationDistance inside
+    float attenuationDistance; // world units (Beer-Lambert: sigma = -log(attenuationColor) / distance)
 };
 //@material-begin
 Surface materialSurface()
@@ -209,6 +248,10 @@ Surface materialSurface()
     s.subsurface = 0.0;
     s.subsurfaceColor = vec3(1.0, 0.4, 0.25);
     s.subsurfaceRadius = 0.1;
+    s.ior = 1.5;
+    s.transmission = 0.0;
+    s.attenuationColor = vec3(1.0);
+    s.attenuationDistance = 1.0;
     return s;
 }
 //@material-end
@@ -541,5 +584,10 @@ void main()
     if (debugView != 4) // 4: the scene lights only
         final += (ambient + ambientSpec) * alpha + surf.emission;
 
+    // TODO(Author): refraction for blend materials with surf.transmission > 0 (sceneInfo.y = 1):
+    // refract V through the front (surf.ior), find the back face (sceneBackFaces), refract
+    // again, read sceneColor where the ray leaves (sceneUv(), lod from roughness), attenuate
+    // it over the distance inside (attenuationColor, attenuationDistance), and write it with
+    // alpha 1 in place of the diffuse share. See "Refraction in mesh.frag" in docs/materials.md.
     fragColor = vec4(final, surf.alpha);
 }

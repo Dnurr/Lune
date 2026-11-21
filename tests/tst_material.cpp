@@ -165,8 +165,13 @@ private slots:
         QVERIFY(c.code.contains("s.subsurface = materialParams[8].x;"));
         QVERIFY(c.code.contains("s.subsurfaceColor = materialParams[9].xyz;"));
         QVERIFY(c.code.contains("s.subsurfaceRadius = materialParams[10].x;"));
-        QCOMPARE(int(c.params.size()), 11);
+        QVERIFY(c.code.contains("s.ior = materialParams[11].x;"));
+        QVERIFY(c.code.contains("s.transmission = materialParams[12].x;"));
+        QVERIFY(c.code.contains("s.attenuationColor = materialParams[13].xyz;"));
+        QVERIFY(c.code.contains("s.attenuationDistance = materialParams[14].x;"));
+        QCOMPARE(int(c.params.size()), 15);
         QVERIFY(c.params[9].color);
+        QVERIFY(c.params[13].color);
         QVERIFY(c.params[1].color);
         QCOMPARE(c.code.count("node_mix("), 2); // the library's definition + one call
     }
@@ -570,6 +575,41 @@ void node_outsampler(out sampler2D s) { }
         g = graphFromGltf(m, lib);
         QVERIFY(!g.linkTo(out, "alpha"));
         QCOMPARE(g.node(out)->values["alpha"].toFloat(), 0.5f);
+    }
+    void gltfTransmission()
+    {
+        const NodeLibrary lib(readSource("material_nodes.glsl"));
+        GltfMaterial m;
+        m.transmissionFactor = 0.9f;
+        m.ior = 1.33f;
+        m.attenuationColor = QVector3D(1.0f, 0.5f, 0.25f);
+        m.attenuationDistance = 0.2f;
+        NodeGraph g = graphFromGltf(m, lib);
+        int out = 0;
+        for (const GraphNode &n : g.nodes)
+            if (n.type == "output")
+                out = n.id;
+        QCOMPARE(g.node(out)->values["transmission"].toFloat(), 0.9f);
+        QCOMPARE(g.node(out)->values["ior"].toFloat(), 1.33f);
+        QCOMPARE(g.node(out)->values["attenuationDistance"].toFloat(), 0.2f);
+        const QVector3D c = g.node(out)->values["attenuationColor"].value<QVector3D>();
+        QCOMPARE(c.x(), 1.0f); // stored sRGB
+        QVERIFY(c.y() > 0.5f && c.z() > 0.25f);
+
+        // R of the transmission texture, times the factor.
+        m.transmissionTexture = "C:/m/glass.png";
+        g = graphFromGltf(m, lib);
+        QString port;
+        const GraphNode *mul = source(g, out, "transmission");
+        QVERIFY(mul && mul->type == "multiply");
+        const GraphNode *rgb = source(g, mul->id, "a", &port);
+        QVERIFY(rgb && rgb->type == "separate_rgb" && port == "r");
+        QVERIFY2(bakeError(MaterialCompiler::compile(g, lib)).isEmpty(), "transmission graph doesn't compile");
+
+        // No volume: attenuation left at its default.
+        m.attenuationDistance = 0.0f;
+        g = graphFromGltf(m, lib);
+        QVERIFY(!g.node(out)->values.contains("attenuationDistance"));
     }
 };
 

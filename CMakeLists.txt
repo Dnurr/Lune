@@ -156,6 +156,7 @@ qt6_add_shaders(Lune "shaders"
         src/engine/render/shaders/particle.vert
         src/engine/render/shaders/particle.frag
         src/engine/render/shaders/scene_distance.frag
+        src/engine/render/shaders/back_faces.frag
         src/engine/render/shaders/fluid_volume.vert
         src/engine/render/shaders/fluid_volume.frag
         src/engine/render/shaders/fluid_shadow.vert

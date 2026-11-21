@@ -15,6 +15,9 @@
 //   emission    emissive texture x emissiveFactor
 //   alpha       (MASK and BLEND only) alpha of the base color texture x baseColorFactor.w;
 //               the alpha mode and cutoff themselves go on the Material (meshimport.cpp)
+//   transmission  R of the transmission texture x transmissionFactor (KHR_materials_transmission;
+//               such materials are imported as blend, see meshimport.cpp)
+//   ior, attenuationColor, attenuationDistance  KHR_materials_ior and _volume
 //
 // Factors equal to 1 (or white) add no Multiply node, a factor 0 is just the value 0;
 // without a texture the factor is the Material Output's value. Colors are stored sRGB in

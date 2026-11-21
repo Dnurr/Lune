@@ -164,14 +164,14 @@ Smoke, fire, dust and other gas simulations on a 3D grid (Eulerian), rendered by
 - [ ] VDB export of the fields (Claude, with OpenVDB as an optional dependency)
 - [ ] Atmospheric fog and light shafts: froxel grid fitted to the camera, the same scattering code (later)
 
-## 7. Translucent materials and spectral rendering (next)
+## 7. Translucent materials and spectral rendering (current phase)
 
 Glass, liquids and smoke rendered in real time without a path tracer, validated against one
 (Mitsuba): the internship theme. Spectral only where it shows (refraction, absorption,
 dispersion); the rest of the frame stays RGB.
 
-- [ ] Scene color behind transparent objects: a copy of the opaque scene, back-face depth and normals of refractive meshes (Claude)
-- [ ] Material Output `ior`, `transmission`, `absorption` (color and distance), glTF transmission and volume import (Claude)
+- [x] Scene color behind transparent objects: a copy of the opaque scene with mips, back-face depth and normals of closed blend meshes, the scene's view depth (Claude)
+- [x] Material Output `ior`, `transmission`, `attenuationColor`, `attenuationDistance`; glTF transmission, IOR and volume import (Claude)
 - [ ] Refraction through two interfaces (front and back faces), environment fallback off screen (Author)
 - [ ] Beer-Lambert absorption over the traversed thickness (Author)
 - [ ] Spectral tables: CIE matching functions and RGB-to-spectrum uplifting (Jakob-Hanika) as LUTs (Claude)

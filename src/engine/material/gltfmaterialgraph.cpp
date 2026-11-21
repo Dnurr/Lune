@@ -168,6 +168,22 @@ NodeGraph graphFromGltf(const GltfMaterial &m, const NodeLibrary &library)
         }
     }
 
+    // Refraction: transmission (R of its texture), index of refraction, volume attenuation
+    if (m.transmissionFactor > 0.0f) {
+        if (separate && !m.transmissionTexture.isEmpty()) {
+            const int rgb = b.separate(b.texture(m.transmissionTexture, true));
+            b.scaledToOutput(rgb, QStringLiteral("r"), m.transmissionFactor, QStringLiteral("transmission"));
+        } else {
+            b.setOutput(QStringLiteral("transmission"), m.transmissionFactor);
+        }
+    }
+    if (m.ior != 1.5f)
+        b.setOutput(QStringLiteral("ior"), m.ior);
+    if (m.attenuationDistance > 0.0f) {
+        b.setOutput(QStringLiteral("attenuationColor"), toSRGB(m.attenuationColor));
+        b.setOutput(QStringLiteral("attenuationDistance"), m.attenuationDistance);
+    }
+
     // Emission
     if (!m.emissiveFactor.isNull()) {
         if (textures && !m.emissiveTexture.isEmpty())

@@ -76,6 +76,20 @@ surface instead of bouncing off it (skin, wax, leaves, marble, milk), **subsurfa
 tint it picks up, **subsurfaceRadius** how far it travels inside, in world units. They take
 effect once `mesh.frag`'s light loop uses them (see [below](#subsurface-in-meshfrag)).
 
+### Refraction
+
+For blend materials, glass and liquids that bend what's behind them:
+
+- **ior**: index of refraction (default 1.5; 1.33 water, 1.5 glass, 2.42 diamond).
+- **transmission** (0..1, default 0): the share of the light that goes through the
+  surface, refracted, instead of being diffused by it.
+- **attenuationColor** and **attenuationDistance**: the color white light has after
+  traveling that far (world units) inside, like glTF's volume extension. Thick parts get
+  darker and more saturated than thin ones (Beer-Lambert).
+
+They take effect once `mesh.frag` uses them (see [below](#refraction-in-meshfrag)). The
+renderer side is in [rendering.md](rendering.md#refraction).
+
 ### Importing glTF materials
 
 Importing a glTF file (File > Import, double click or drag from Assets) adds its materials
@@ -89,6 +103,8 @@ to the scene as node graphs and puts them in the new entity's slots, in one undo
 | normal texture | Image Texture (Data) -> Normal Map node, into Normal (left unlinked while there is no Normal Map node, see below) |
 | emissive texture x factor | Image Texture (Color) x Multiply Color, into Emission |
 | `alphaMode` MASK / BLEND, `alphaCutoff` | alpha mode Clip / Blend and its cutoff; base color texture's alpha x base color factor's alpha, into Alpha (OPAQUE leaves alpha unlinked) |
+| `KHR_materials_transmission` | transmission factor (x R of its texture) into Transmission; the material becomes Blend |
+| `KHR_materials_ior`, `KHR_materials_volume` | IOR; attenuation color and distance (the thickness factor is not read: the renderer measures the thickness) |
 
 Factors of 1 add no Multiply node; without a texture the factor is the output's value.
 Images inside the file (`.glb`, data URIs) are referenced as `model.glb#image<N>`.
@@ -231,6 +247,29 @@ block). Cheap raster approximations, which combine:
   only their far side in the depth atlases, so for a solid that is about 0. The front
   depth in `shadowTranslucency` has the side facing the light (see the comment above it in
   `mesh.frag` and [rendering.md](rendering.md#front-depth)).
+
+### Refraction in mesh.frag
+
+`surf.ior`, `surf.transmission`, `surf.attenuationColor` and `surf.attenuationDistance`,
+with the maps declared above `materialSurface()` (`sceneColor`, `sceneBackFaces`,
+`sceneDistance`, read at `sceneUv()`; valid in blend materials when `sceneInfo.y` is 1).
+A `TODO` at the end of `main()` marks the place. The steps of a two-interface refraction:
+
+1. **Front**: `T1 = refract(-V, N, 1.0 / ior)` at the surface.
+2. **Back**: the back face's view depth minus this fragment's (`sceneUv(v_world).z`) is
+   how far along the view the ray travels inside; scale it along `T1` to get the exit
+   point. No back face (w = 0: a pane): thin, the ray leaves right away, parallel to `-V`.
+3. **Exit**: refract again with the back face's normal (pointing out, so flip it):
+   `T2 = refract(T1, -Nback, ior)`; zero means total internal reflection (reflect instead,
+   or fall back to the environment).
+4. **Read**: project a point a little along `T2` with `sceneUv()` and sample `sceneColor`
+   there; the lod from the roughness blurs it (mips up to `sceneInfo.w`). Off screen or
+   behind the camera: `prefilteredMap` in direction `T2`.
+5. **Absorb**: Beer-Lambert over the distance inside, `exp(-sigma * d)` with
+   `sigma = -log(attenuationColor) / attenuationDistance`.
+6. **Combine**: Fresnel decides how much is reflected (the specular and environment terms
+   already there) and how much goes through; the transmitted light replaces the diffuse
+   share by `transmission`. Write alpha 1: the scene behind is already in the color.
 
 ### Normal maps
 

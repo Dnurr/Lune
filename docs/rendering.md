@@ -27,7 +27,7 @@ flowchart LR
         sdir[Directional atlas] --> spoint[Point atlas, 6 faces per light] --> strans[Translucency map]
     end
     subgraph P1["1 &middot; Scene (HDR, linear, color + depth)"]
-        bg[Environment background] --> grid[World grid] --> meshes[Opaque meshes] --> blend[See-through meshes, far to near] --> parts[Particles] --> outline[Selection outline]
+        bg[Environment background] --> grid[World grid] --> meshes[Opaque meshes] --> refr[With blend meshes: scene distance,<br/>scene color copy with mips, back faces] --> blend[See-through meshes, far to near] --> parts[Particles] --> outline[Selection outline]
     end
     subgraph PP["Post, HDR (scene camera's Post Process)"]
         dof[Depth of field: half size, composite] --> bloom[Bloom: down / up pyramid, composite]
@@ -53,7 +53,9 @@ flowchart LR
 | Background | scene (RGBA16F) | `background.vert` + `background.frag` | Only when the Environment's `background` is on: the environment in each view ray's direction. |
 | Grid | scene | `fullscreen.vert` + `grid.frag` | Fullscreen triangle; each pixel intersects its view ray with y = 0. No depth write: it's the background. Premultiplied alpha: opaque with its own sky, or only the lines over an environment background. Colors converted to linear on the CPU. |
 | Meshes | scene | `mesh.vert` + `mesh.frag` | Depth tested, two-sided, Cook-Torrance (GGX) shading with the scene lights and the environment maps. One draw per submesh, each with its material slot's pipeline (node material or default) and binding set. Writes linear values (can exceed 1). Blend materials last, sorted far to near by entity, with premultiplied-alpha blending and no depth writes; closed meshes in two draws, back faces then front faces, so a glass cube's far side never blends over its near side. |
-| Scene distance | R32F, scene size | `fullscreen.vert` + `scene_distance.frag` | With particles: the depth as view depth, for soft particles. |
+| Scene distance | R32F, scene size | `fullscreen.vert` + `scene_distance.frag` | With particles or blend meshes: the depth as view depth, for soft particles and refraction. With blend meshes it runs right after the opaque ones (they write no depth, so it's the same). |
+| Scene color | a mipmapped copy of the scene (RGBA16F) | (a texture copy, mips generated) | With blend meshes, after the opaque ones: what they refract (`sceneColor` in `mesh.frag`). The scene pass then goes on, kept, with the blend meshes. See [Refraction](#refraction). |
+| Back faces | RGBA16F, scene size, own depth | `mesh.vert` + `back_faces.frag` | With blend meshes: the far side of the closed ones, front faces culled, nearest per pixel; normal and view depth (`sceneBackFaces`). Cleared to 0. |
 | Fluid volumes | scene (kept) | `fluid_volume.vert` + `fluid_volume.frag`, after `fluid_*.comp` | One draw per volume: its box, ray marched, premultiplied over the scene. See [Fluids](#fluids). |
 | Particles | scene (kept: not cleared) | `particle.vert` + `particle.frag`, after `particles.comp` | One instanced draw per emitter, six vertices per particle slot, read from the simulation's buffer; depth tested, no depth writes, additive or premultiplied-alpha blending. See [Particles](#particles). |
 | Outline | scene | `outline.vert` + `outline.frag` | Selected entity only. "Inverted hull": back faces pushed outwards in screen space, front faces culled. Its own binding set per entity (entity uniforms only): on Direct3D 11 a binding set's registers follow the first pipeline that used it, and `mesh.frag` puts the entity block in another register. |
@@ -103,6 +105,9 @@ Resources:
   offset), since the scene's ones sample the textures they write. Clip and blend
   materials cast with all of `mesh.frag`'s bindings (their shader has its declarations),
   with 1x1 stand-ins for the shadow maps, plus the view at binding 20.
+- Refraction: bindings 21–23 (scene color, back faces, scene distance) and the camera at
+  the end of the lights block (`sceneViewProj`, `sceneInfo`). These textures are made once
+  and resized in place, so the slots' binding sets keep pointing at them.
 - Size-dependent textures are recreated on resize. Render pass descriptors are created
   once and reused, so the pipelines built with them stay valid.
 
@@ -228,6 +233,33 @@ Clip and blend materials are not drawn into it. Half-float precision: a step of 
 Bindings: the map is binding 19 of the mesh binding set. With the 15 samplers before it,
 `mesh.frag` uses 16, the most Direct3D 11 allows per shader stage: a new sampled texture in
 `mesh.frag` needs another one removed or merged first.
+
+## Refraction
+
+Blend materials can refract what's behind them (`transmission`, `ior` and the attenuation
+inputs of the Material Output, see [materials.md](materials.md#refraction)). Rasterized,
+without a path tracer: the screen-space approach of Wyman (2005, *An approximate
+image-space approach for interactive refraction*), two interfaces.
+
+When a frame has blend surfaces, the scene pass stops after the opaque meshes, and three
+screen-sized maps are filled before it goes on with the blend ones:
+
+| Map | Holds | Made by |
+|---|---|---|
+| `sceneColor` | the opaque scene (background, grid, opaque meshes), with mips | a copy of the scene target, mips generated |
+| `sceneBackFaces` | xyz: the normal of the nearest back face of a closed blend mesh (world, pointing out); w: its view depth, 0 where none | `back_faces.frag`, front faces culled, own depth buffer |
+| `sceneDistance` | the opaque scene's view depth | the distance pass (`scene_distance.frag`) |
+
+`sceneUv(world)` in `mesh.frag` gives a point's texture coordinates in them and its view
+depth, on every backend. A ray entering the front face at view depth `d` and refracted
+travels about `sceneBackFaces.w - d` inside before the back face, where it is refracted
+again and read from `sceneColor` (off screen: from the environment).
+
+Limits: one refractive layer (blend surfaces see the opaque scene only, not each other,
+nor particles or fluid volumes, which come later); the back faces are the nearest of all
+closed blend meshes, so overlapping ones share them; open meshes (a pane) have no back
+face and are treated as thin; the copy costs a full-screen copy and its mips per frame,
+only when blend surfaces are drawn.
 
 ## Viewport shading
 
@@ -497,8 +529,10 @@ the root `CMakeLists.txt`.
 
 Uniform blocks use `std140`, binding 0; textures start at binding 1. Meshes use binding 1
 for the lights block, 2 for the environment block, 3–5 for the environment maps, 6 for
-the shadow block, 7–10 for the shadow atlases, 11–18 for the material textures and 19 for
-the translucency map (20: the shadow view of `shadow_material.vert`). A block shared by
+the shadow block, 7–10 for the shadow atlases, 11–18 for the material textures, 19 for
+the translucency map (20: the shadow view of `shadow_material.vert`) and 21–23 for
+refraction. That's 19 samplers in `mesh.frag`: OpenGL ES 3.1 guarantees only 16 per stage
+(desktop drivers give 32 or more). A block shared by
 several shaders must be declared identically in each (see `mesh.vert`, `mesh.frag`,
 `outline.vert`, `outline.frag`, `shadow.vert`, `shadow_material.vert`; `mesh.frag` and
 `background.frag` for the environment block).

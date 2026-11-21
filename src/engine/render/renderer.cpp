@@ -26,9 +26,11 @@ constexpr int kEntityMaterialOffset = 3 * 64 + 4 * 16; // vec4 material
 constexpr int kEntityParamsOffset = 3 * 64 + 5 * 16; // materialParams[0]
 constexpr int kEntityUbufSize = kEntityParamsOffset + MaterialCompiler::MaxParams * 16;
 constexpr int kOverlayVertexSize = int(sizeof(OverlayVertex));
-// Lights uniform block (mesh.frag, binding 1): ivec4 header + MaxLights * 3 vec4.
+// Lights uniform block (mesh.frag, binding 1): ivec4 header + MaxLights * 3 vec4, then the
+// camera for refraction: mat4 sceneViewProj + vec4 sceneInfo.
 constexpr int kLightSize = 3 * 16;
-constexpr int kLightsUbufSize = 16 + Renderer::MaxLights * kLightSize;
+constexpr int kLightsSceneOffset = 16 + Renderer::MaxLights * kLightSize;
+constexpr int kLightsUbufSize = kLightsSceneOffset + 64 + 16;
 // Environment uniform block (mesh.frag binding 2, background.frag binding 1): mat4 + vec4.
 constexpr int kEnvUbufSize = 64 + 16;
 constexpr int kBackgroundUbufSize = 64 + 2 * 16;
@@ -164,6 +166,27 @@ void Renderer::initialize(QRhi *rhi, QRhiRenderTarget *target)
         m_fluids.setShadowMaps(&m_shadows);
         m_textures.initialize(m_rhi);
 
+        // Screen-sized textures every mesh binding set references: made here (1x1), resized
+        // in place by createSizeDependentResources().
+        m_hdrFormat = m_rhi->isTextureFormatSupported(QRhiTexture::RGBA16F, QRhiTexture::RenderTarget) ? QRhiTexture::RGBA16F
+                                                                                                        : QRhiTexture::RGBA8;
+        m_mipSampler.reset(m_rhi->newSampler(QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::Linear,
+                                             QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
+        m_mipSampler->create();
+        m_sceneColorTex.reset(m_rhi->newTexture(m_hdrFormat, QSize(1, 1), 1,
+                                                QRhiTexture::MipMapped | QRhiTexture::UsedWithGenerateMips));
+        m_sceneColorTex->create();
+        m_backFaceTex.reset(m_rhi->newTexture(m_hdrFormat, QSize(1, 1), 1, QRhiTexture::RenderTarget));
+        m_backFaceTex->create();
+        // The scene's view depth (one float per pixel; half floats where 32-bit ones can't be
+        // rendered to), only where the depth can be sampled.
+        if (m_rhi->isTextureFormatSupported(QRhiTexture::D32F)) {
+            const QRhiTexture::Format distanceFormat =
+                m_rhi->isTextureFormatSupported(QRhiTexture::R32F, QRhiTexture::RenderTarget) ? QRhiTexture::R32F : m_hdrFormat;
+            m_distanceTex.reset(m_rhi->newTexture(distanceFormat, QSize(1, 1), 1, QRhiTexture::RenderTarget));
+            m_distanceTex->create();
+        }
+
         using B = QRhiShaderResourceBinding;
         const auto stages = B::VertexStage | B::FragmentStage;
         m_meshLayoutSrb.reset(m_rhi->newShaderResourceBindings());
@@ -210,8 +233,7 @@ void Renderer::createSizeDependentResources()
         t->create();
         return t;
     };
-    const QRhiTexture::Format hdrFormat =
-        m_rhi->isTextureFormatSupported(QRhiTexture::RGBA16F, QRhiTexture::RenderTarget) ? QRhiTexture::RGBA16F : QRhiTexture::RGBA8;
+    const QRhiTexture::Format hdrFormat = m_hdrFormat;
     m_sceneTex = texture(m_pixelSize, hdrFormat);
     // After the display pass the values are already for the screen (0..1, sRGB): 8 bits are enough.
     m_displayTex = texture(m_pixelSize, QRhiTexture::RGBA8);
@@ -247,15 +269,12 @@ void Renderer::createSizeDependentResources()
     m_sceneKeepRt->setRenderPassDescriptor(m_sceneKeepRp.get());
     m_sceneKeepRt->create();
 
-    // The scene's view depth for soft particles: one float per pixel (half floats where 32-bit
-    // ones can't be rendered to).
+    // The scene's view depth, for soft particles and refraction (made in initialize()).
     m_distanceSrb.reset();
     m_distanceRt.reset();
-    m_distanceTex.reset();
-    if (m_sceneDepthTex) {
-        const QRhiTexture::Format distanceFormat =
-            m_rhi->isTextureFormatSupported(QRhiTexture::R32F, QRhiTexture::RenderTarget) ? QRhiTexture::R32F : hdrFormat;
-        m_distanceTex = texture(m_pixelSize, distanceFormat);
+    if (m_sceneDepthTex && m_distanceTex) {
+        m_distanceTex->setPixelSize(m_pixelSize);
+        m_distanceTex->create();
         m_distanceRt.reset(m_rhi->newTextureRenderTarget({ QRhiColorAttachment(m_distanceTex.get()) }));
         if (!m_distanceRp)
             m_distanceRp.reset(m_distanceRt->newCompatibleRenderPassDescriptor());
@@ -269,6 +288,25 @@ void Renderer::createSizeDependentResources()
     }
     m_particles.setSceneDistance(m_distanceTex.get());
     m_fluids.setSceneDistance(m_distanceTex.get());
+
+    // Refraction: the opaque scene's color (mips: as many as the size allows) and the far
+    // side of closed blend meshes, with a depth buffer of its own.
+    m_sceneColorTex->setPixelSize(m_pixelSize);
+    m_sceneColorTex->create();
+    m_backFaceTex->setPixelSize(m_pixelSize);
+    m_backFaceTex->create();
+    m_backFaceRt.reset();
+    m_backFaceDepth.reset(m_rhi->newRenderBuffer(QRhiRenderBuffer::DepthStencil, m_pixelSize));
+    m_backFaceDepth->create();
+    {
+        QRhiTextureRenderTargetDescription desc { QRhiColorAttachment(m_backFaceTex.get()) };
+        desc.setDepthStencilBuffer(m_backFaceDepth.get());
+        m_backFaceRt.reset(m_rhi->newTextureRenderTarget(desc));
+        if (!m_backFaceRp)
+            m_backFaceRp.reset(m_backFaceRt->newCompatibleRenderPassDescriptor());
+        m_backFaceRt->setRenderPassDescriptor(m_backFaceRp.get());
+        m_backFaceRt->create();
+    }
 
     // Display and blur targets have the same format: one render pass descriptor for all three.
     auto ldrTarget = [this](QRhiTexture *t) {
@@ -419,6 +457,24 @@ void Renderer::createPipelines(QRhiRenderTarget *target)
     m_particles.createPipelines(m_sceneKeepRp.get(), 1);
     m_fluids.createPipelines(m_sceneKeepRp.get(), 1);
     m_fluids.createShadowPipeline(m_shadows.translucencyRenderPass());
+    // The far side of closed blend meshes (refraction): mesh.vert with the entity uniforms
+    // only, like the outline; back_faces.frag reads no uniforms.
+    {
+        const QShader vs = loadShader(QStringLiteral("mesh.vert"));
+        const QShader fs = loadShader(QStringLiteral("back_faces.frag"));
+        for (int i = 0; i < 2; ++i) {
+            std::unique_ptr<QRhiGraphicsPipeline> p(m_rhi->newGraphicsPipeline());
+            p->setShaderStages({ { QRhiShaderStage::Vertex, vs }, { QRhiShaderStage::Fragment, fs } });
+            p->setVertexInputLayout(meshInputLayout());
+            p->setShaderResourceBindings(m_outlineLayoutSrb.get());
+            p->setRenderPassDescriptor(m_backFaceRp.get());
+            p->setCullMode(i == 0 ? QRhiGraphicsPipeline::Front : QRhiGraphicsPipeline::Back);
+            p->setDepthTest(true);
+            p->setDepthWrite(true);
+            p->create();
+            m_backFacePipes[size_t(i)] = std::move(p);
+        }
+    }
     m_distancePipe.reset();
     if (m_distanceSrb)
         m_distancePipe = pipeline(fullscreen, QStringLiteral("scene_distance.frag"), m_distanceSrb.get(), m_distanceRp.get(), 1);
@@ -434,6 +490,14 @@ void Renderer::createPipelines(QRhiRenderTarget *target)
 
 void Renderer::release()
 {
+    for (auto &p : m_backFacePipes)
+        p.reset();
+    m_backFaceRt.reset();
+    m_backFaceRp.reset();
+    m_backFaceDepth.reset();
+    m_backFaceTex.reset();
+    m_sceneColorTex.reset();
+    m_mipSampler.reset();
     m_particles.release();
     m_fluids.release();
     m_distancePipe.reset();
@@ -732,6 +796,11 @@ QList<QRhiShaderResourceBinding> Renderer::meshBindings(QRhiBuffer *entityUnifor
     b.append(m_shadows.meshBindings(forCasters)); // 6..10, 19
     for (int i = 0; i < MaterialCompiler::MaxTextures; ++i) // 11..18
         b.append(B::sampledTexture(MaterialCompiler::FirstTextureBinding + i, fs, textures[size_t(i)], m_textures.sampler()));
+    // Refraction (20 is the shadow variant's view, casterBindings()).
+    b.append(B::sampledTexture(21, fs, m_sceneColorTex.get(), m_mipSampler.get()));
+    b.append(B::sampledTexture(22, fs, m_backFaceTex.get(), m_sampler.get()));
+    b.append(B::sampledTexture(23, fs, m_distanceTex ? m_distanceTex.get() : m_textures.fallback(TextureFallback::White),
+                               m_sampler.get()));
     return b;
 }
 
@@ -903,8 +972,17 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
         bool blend;                 // see-through: drawn after the others, far to near
         float distance2;            // squared distance from the camera to the entity's center
     };
+    // Closed blend submeshes, for the back face pass (refraction).
+    struct BackFaceDraw
+    {
+        GpuMesh *mesh;
+        quint32 firstIndex, indexCount;
+        QRhiShaderResourceBindings *srb; // the entity's outline set: its uniforms only
+        bool mirrored;
+    };
     std::vector<Draw> draws;
     std::vector<SurfaceDraw> surfaces;
+    std::vector<BackFaceDraw> backFaces;
     std::vector<ShadowMaps::Caster> casters;
     int boundTextures = 0;
     QVector3D boundsMin(1e30f, 1e30f, 1e30f), boundsMax(-1e30f, -1e30f, -1e30f); // of every drawn mesh, world space
@@ -1067,6 +1145,7 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
                                                  mirrored ? fm->cullBackPipe : fm->cullFrontPipe, blend, distance2 });
                             surfaces.push_back({ &gm, sm.firstIndex, sm.indexCount, gs.srb.get(),
                                                  mirrored ? fm->cullFrontPipe : fm->cullBackPipe, blend, distance2 });
+                            backFaces.push_back({ &gm, sm.firstIndex, sm.indexCount, ge.outlineSrb.get(), mirrored });
                         } else {
                             surfaces.push_back({ &gm, sm.firstIndex, sm.indexCount, gs.srb.get(),
                                                  fm ? fm->pipe : m_meshPipe.get(), blend, distance2 });
@@ -1314,13 +1393,29 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
     m_stats.fluidCache = m_fluids.cacheBytes();
     m_stats.drawCalls += m_stats.fluids;
     const bool particlePass = m_stats.emitters > 0 || m_stats.fluids > 0;
-    const bool distancePass = particlePass && m_distancePipe;
+    // Blend surfaces refract the opaque scene: it's copied (and its depth turned into view
+    // depth) before they're drawn.
+    const bool refraction = !wireOnly && std::any_of(surfaces.begin(), surfaces.end(),
+                                                     [](const SurfaceDraw &s) { return s.blend; });
+    const bool distancePass = (particlePass || refraction) && m_distancePipe;
     if (distancePass) {
         const float planes[4] = { camera.nearPlane, camera.farPlane, 0.0f, 0.0f };
         rub->updateDynamicBuffer(m_distanceUbuf.get(), 0, 16, planes);
         m_stats.drawCalls += 1;
     }
-    m_stats.renderPasses += (particlePass ? 1 : 0) + (distancePass ? 1 : 0);
+    m_stats.renderPasses += (particlePass ? 1 : 0) + (distancePass ? 1 : 0) + (refraction ? 2 : 0);
+    if (refraction)
+        m_stats.drawCalls += int(backFaces.size());
+    {
+        // mesh.frag's sceneViewProj and sceneInfo (lights block).
+        float data[20];
+        float *v = putMat4(data, m_rhi->clipSpaceCorrMatrix() * viewProj);
+        v[0] = m_rhi->isYUpInNDC() == m_rhi->isYUpInFramebuffer() ? 1.0f : -1.0f;
+        v[1] = refraction ? 1.0f : 0.0f;
+        v[2] = refraction && distancePass ? 1.0f : 0.0f;
+        v[3] = float(m_rhi->mipLevelsForSize(m_pixelSize) - 1);
+        rub->updateDynamicBuffer(m_lightsUbuf.get(), kLightsSceneOffset, sizeof(data), data);
+    }
     // The fluid volumes' shadows in a pass of their own, only when there are some (it costs a
     // copy of the translucency map: the glass map the volumes read).
     std::function<void(QRhiCommandBuffer *)> fluidShadows;
@@ -1340,8 +1435,34 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
         fullscreen(m_backgroundPipe.get(), m_backgroundSrb.get(), m_pixelSize);
     fullscreen(m_gridPipe.get(), m_gridSrb.get(), m_pixelSize);
     if (!wireOnly) {
-        for (const SurfaceDraw &s : surfaces)
+        for (const SurfaceDraw &s : surfaces) {
+            if (refraction && s.blend)
+                break; // sorted: the blend ones are last
             drawMesh(s.pipe, s.srb, s.mesh, s.firstIndex, s.indexCount);
+        }
+    }
+    if (refraction) {
+        // What the blend surfaces refract: the opaque scene's view depth, its color with mips,
+        // and the far side of the closed blend meshes. Then the scene again, kept.
+        cb->endPass();
+        if (distancePass) {
+            cb->beginPass(m_distanceRt.get(), black, { 1.0f, 0 });
+            fullscreen(m_distancePipe.get(), m_distanceSrb.get(), m_pixelSize);
+            cb->endPass();
+        }
+        QRhiResourceUpdateBatch *copy = m_rhi->nextResourceUpdateBatch();
+        copy->copyTexture(m_sceneColorTex.get(), m_sceneTex.get());
+        copy->generateMips(m_sceneColorTex.get());
+        cb->resourceUpdate(copy);
+        cb->beginPass(m_backFaceRt.get(), QColor::fromRgbF(0, 0, 0, 0), { 1.0f, 0 });
+        for (const BackFaceDraw &b : backFaces)
+            drawMesh(m_backFacePipes[b.mirrored ? 1 : 0].get(), b.srb, b.mesh, b.firstIndex, b.indexCount);
+        cb->endPass();
+        cb->beginPass(m_sceneKeepRt.get(), black, { 1.0f, 0 });
+        for (const SurfaceDraw &s : surfaces) {
+            if (s.blend)
+                drawMesh(s.pipe, s.srb, s.mesh, s.firstIndex, s.indexCount);
+        }
     }
     QRhiGraphicsPipeline *wirePipe = wireOnly ? m_wirePipe.get() : m_view.wireOverlay ? m_wireOverPipe.get() : nullptr;
     if (wirePipe) {
@@ -1357,7 +1478,7 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
     //    Particles: the scene's view depth first (soft particles read it), then the scene
     //    again without clearing it, the particles depth tested against the meshes.
     if (particlePass) {
-        if (distancePass) {
+        if (distancePass && !refraction) { // with refraction it's done already (blend surfaces write no depth)
             cb->beginPass(m_distanceRt.get(), black, { 1.0f, 0 });
             fullscreen(m_distancePipe.get(), m_distanceSrb.get(), m_pixelSize);
             cb->endPass();

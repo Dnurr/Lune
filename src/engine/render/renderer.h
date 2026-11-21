@@ -4,6 +4,7 @@
 #include <QList>
 #include <QRectF>
 #include <QSize>
+#include <rhi/qrhi.h>
 #include <rhi/qshader.h>
 #include <array>
 #include <memory>
@@ -102,6 +103,10 @@ struct ViewSettings
 //      shadow  -> depth of every mesh seen from each shadowed light (ShadowMaps)
 //   1. scene   -> environment background (optional), world grid, meshes (depth tested),
 //                 selection outline                                         [HDR, linear]
+//                 With blend surfaces (glass), the pass stops after the opaque meshes:
+//                 refract -> the scene's view depth (distance pass), a copy of the scene
+//                 color with mips, the far side of closed blend meshes (back_faces.frag);
+//                 then the scene again, kept: the blend surfaces, which read all three
 //      distance-> with particles: the scene's depth as view depth (scene_distance.frag), for
 //                 soft particles
 //      particles-> the scene again, kept (not cleared): fluid volumes (ray marched), then the
@@ -325,6 +330,18 @@ private:
     std::unique_ptr<QRhiGraphicsPipeline> m_distancePipe;
     std::unique_ptr<QRhiBuffer> m_distanceUbuf;
     std::unique_ptr<QRhiRenderPassDescriptor> m_ldrRp;   // RGBA8 color only: display and blur targets
+    QRhiTexture::Format m_hdrFormat = QRhiTexture::RGBA8; // the scene's color format
+
+    // Refraction (blend surfaces, mesh.frag bindings 21..23). The textures are created once
+    // and resized in place, so the mesh binding sets that reference them stay valid.
+    std::unique_ptr<QRhiTexture> m_sceneColorTex; // the opaque scene's color, with mips
+    std::unique_ptr<QRhiTexture> m_backFaceTex;   // closed blend meshes' far side: normal, view depth
+    std::unique_ptr<QRhiRenderBuffer> m_backFaceDepth;
+    std::unique_ptr<QRhiTextureRenderTarget> m_backFaceRt;
+    std::unique_ptr<QRhiRenderPassDescriptor> m_backFaceRp;
+    std::unique_ptr<QRhiSampler> m_mipSampler; // trilinear, clamped: sceneColor
+    // back_faces.frag: front faces culled, or back faces for a mirrored model matrix.
+    std::array<std::unique_ptr<QRhiGraphicsPipeline>, 2> m_backFacePipes;
 
     std::unique_ptr<QRhiShaderResourceBindings> m_gridSrb, m_displaySrb, m_downSrb, m_compositeSrb, m_overlaySrb;
     // The display pass reading the HDR post targets (PostProcessor::hdrTexture(0/1)) instead of the scene.
