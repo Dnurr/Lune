@@ -151,7 +151,7 @@ Smoke, fire, dust and other gas simulations on a 3D grid (Eulerian), rendered by
 - [x] MacCormack advection: predicted fields and a correction pass, clamped (Claude: setting, fields, pass; Author: the correction)
 - [ ] Multigrid pressure (Author)
 - [x] Detail: rest coordinates carried by the fluid (two half-resolution fields reset in turn), in snapshots and the cache (Claude)
-- [ ] Detail noise in the ray marching and the shadow, read at the rest coordinates (Author)
+- [x] Detail noise in the ray marching and the shadow, read at the rest coordinates: value noise fBm, two fields blended (Author)
 - [ ] Forces of the particle graph applied to the velocity field: wind, turbulence, vortices (both)
 - [x] Volume drawing: the box (36 vertices, front faces culled) over the scene before the particles, the main light, the scene's view depth (Claude)
 - [x] `fluid_volume.frag`: ray marching, absorption and scattering, the self-shadow toward the light, emission for fire, stopping at the scene (Author)
@@ -164,7 +164,23 @@ Smoke, fire, dust and other gas simulations on a 3D grid (Eulerian), rendered by
 - [ ] VDB export of the fields (Claude, with OpenVDB as an optional dependency)
 - [ ] Atmospheric fog and light shafts: froxel grid fitted to the camera, the same scattering code (later)
 
-## 7. Output
+## 7. Translucent materials and spectral rendering (next)
+
+Glass, liquids and smoke rendered in real time without a path tracer, validated against one
+(Mitsuba): the internship theme. Spectral only where it shows (refraction, absorption,
+dispersion); the rest of the frame stays RGB.
+
+- [ ] Scene color behind transparent objects: a copy of the opaque scene, back-face depth and normals of refractive meshes (Claude)
+- [ ] Material Output `ior`, `transmission`, `absorption` (color and distance), glTF transmission and volume import (Claude)
+- [ ] Refraction through two interfaces (front and back faces), environment fallback off screen (Author)
+- [ ] Beer-Lambert absorption over the traversed thickness (Author)
+- [ ] Spectral tables: CIE matching functions and RGB-to-spectrum uplifting (Jakob-Hanika) as LUTs (Claude)
+- [ ] Spectral absorption and Cauchy dispersion, wavelengths integrated to RGB in the shader (Author)
+- [ ] Mitsuba export of a scene (meshes, glass, lights, camera) and a comparison script: difference image, error against time (Claude)
+- [ ] Liquids from particles: screen-space fluid rendering (depth splats, smoothing, thickness) shaded like glass (Claude: passes, Author: smoothing and shading)
+- [ ] Caustics from refractive objects: caustic maps from the light (both)
+
+## 8. Output
 
 - [x] Render settings: resolution, output folder, passes (Claude)
 - [x] Render settings: frame range (the timeline's) (Claude)
