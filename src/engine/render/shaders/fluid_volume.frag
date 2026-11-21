@@ -105,6 +105,80 @@ vec3 sunShadow(vec3 world)
     return lit;
 }
 
+uvec3 PCG3D(uvec3 v)
+{
+    v = v * 1664525u + 1013904223u;
+
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+
+    v ^= v >> 16u;
+
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+
+    return v;
+}
+
+float Hash31(vec3 p) {
+    uvec3 v = uvec3(ivec3(floor(p)));
+    uint h = PCG3D(v).x;
+    return float(h) * (1.0 / 4294967295.0);
+}
+
+float ValueNoise3D(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+
+    vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+
+    float n000 = Hash31(i + vec3(0.0, 0.0, 0.0));
+    float n100 = Hash31(i + vec3(1.0, 0.0, 0.0));
+    float n010 = Hash31(i + vec3(0.0, 1.0, 0.0));
+    float n110 = Hash31(i + vec3(1.0, 1.0, 0.0));
+    float n001 = Hash31(i + vec3(0.0, 0.0, 1.0));
+    float n101 = Hash31(i + vec3(1.0, 0.0, 1.0));
+    float n011 = Hash31(i + vec3(0.0, 1.0, 1.0));
+    float n111 = Hash31(i + vec3(1.0, 1.0, 1.0));
+
+    float nx00 = mix(n000, n100, u.x);
+    float nx10 = mix(n010, n110, u.x);
+    float nx01 = mix(n001, n101, u.x);
+    float nx11 = mix(n011, n111, u.x);
+
+    float nxy0 = mix(nx00, nx10, u.y);
+    float nxy1 = mix(nx01, nx11, u.y);
+
+    return mix(nxy0, nxy1, u.z);
+}
+
+float FBM(vec3 p, int octaves) {
+    float value = 0.0;
+    float amplitude = 0.5;
+    float frequency = 1.0;
+    float total = 0.0;
+
+    for (int i = 0; i < octaves; i++) {
+        value += amplitude * ValueNoise3D(p * frequency);
+        total += amplitude;
+        frequency *= 2.02;
+        amplitude *= 0.5;
+    }
+
+    return value / total;
+}
+
+float detailFactor(vec3 uvw, int octaves)
+{
+    if (detail.z < 0.5) return 1.0;
+    vec3 a      = textureLod(restA, uvw, 0.0).xyz * detailFrequency.xyz;
+    vec3 b      = textureLod(restB, uvw, 0.0).xyz * detailFrequency.xyz;
+    float noise = mix(FBM(b, octaves), FBM(a, octaves), detail.y) * 2.0 - 1.0;
+    return max(0.0, 1.0 + detail.x * noise);
+}
+
 void main()
 {
     vec3 o = (worldToBox * vec4(eye.xyz, 1.0)).xyz;
@@ -141,7 +215,14 @@ void main()
     for (int i = 0; i < n; i++)
     {
         vec3 p = o + dir * (tEnter + (float(i) + 0.5) * dt);
+        
         vec2 s      = textureLod(density, p + 0.5, 0.0).xy;
+        
+        if (s.x > 1e-4)
+        {
+            s.x *= detailFactor(p + 0.5, 4);
+        }
+        
         vec3 sigma = s.x * look.x * extinction.rgb;
         vec3 stepT = exp(-sigma * ds);
 
@@ -159,7 +240,9 @@ void main()
             for (int j = 0; j < LIGHT_STEPS; j++)
             {
                 vec3 q = p + toLight * ((float(j) + 0.5) * dl);
-                smoke += textureLod(density, q + 0.5, 0.0).x;
+                float d = textureLod(density, q + 0.5, 0.0).x;
+                if (d > 1e-4) d *= detailFactor(q + 0.5, 1);
+                smoke += d;
             }
         }
 
