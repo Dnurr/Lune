@@ -856,10 +856,10 @@ void main()
             vec3 cAtt = spectralCoefficients(clamp(surf.attenuationColor, 0.0, 1.0));
             vec3 xyz = vec3(0.0);
             vec3 white = vec3(0.0);
-            float path = thick;
 
             for (int i = 0; i < SAMPLES; i++)
             {
+                float path = thick;
                 float lambda = SPECTRAL_LAMBDA_MIN + (float(i) + 0.5) * size;
                 vec3 sc = RefractedLight(V, N, Cauchy(surf.ior, surf.dispersion, lambda), surf.roughness, back, path);
 
