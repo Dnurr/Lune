@@ -2,13 +2,14 @@
 // (see engine/material/nodelibrary.h for the full rules).
 //
 //   - parameters are the ports: plain ones are inputs, `out` ones are outputs
-//   - types: float, vec2, vec3; sampler2D inputs are images picked on the node
+//   - types: float, vec2, vec3; texture2D inputs are images picked on the node, sampled
+//     with texture(sampler2D(image, materialSampler), uv) (see mesh.frag)
 //   - the signature must fit on one line
 //   - "// @" lines right above the function describe it:
 //       // @node Title (Category)
 //       // @param name <default> [range(min, max)] [color] [fixed]
 //       // @param name expr(<glsl>)                 unlinked: this expression, e.g. expr(v_uv)
-//       // @param image [white|black|gray|normal] [linear]   sampler2D: fallback, data image
+//       // @param image [white|black|gray|normal] [linear]   texture2D: fallback, data image
 //
 // These functions are pasted into every material shader (before materialSurface()), so
 // they can use anything mesh.frag declares above the material markers: v_world, v_normal,
@@ -41,9 +42,9 @@ void node_texcoord(out vec2 uv) { uv = v_uv; }
 // @param image white
 // @param uv expr(v_uv)
 // @param color color
-void node_image_texture(sampler2D image, vec2 uv, out vec3 color, out float alpha)
+void node_image_texture(texture2D image, vec2 uv, out vec3 color, out float alpha)
 {
-    vec4 t = texture(image, uv);
+    vec4 t = texture(sampler2D(image, materialSampler), uv);
     color = t.rgb;
     alpha = t.a;
 }

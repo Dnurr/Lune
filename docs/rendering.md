@@ -531,8 +531,9 @@ Uniform blocks use `std140`, binding 0; textures start at binding 1. Meshes use 
 for the lights block, 2 for the environment block, 3–5 for the environment maps, 6 for
 the shadow block, 7–10 for the shadow atlases, 11–18 for the material textures, 19 for
 the translucency map (20: the shadow view of `shadow_material.vert`) and 21–23 for
-refraction. That's 19 samplers in `mesh.frag`: OpenGL ES 3.1 guarantees only 16 per stage
-(desktop drivers give 32 or more). A block shared by
+refraction, 24 for the material textures' shared sampler. The material textures are
+images without samplers (`texture2D`), so `mesh.frag` uses 12 sampler slots: Direct3D 11
+has 16 per shader stage. A block shared by
 several shaders must be declared identically in each (see `mesh.vert`, `mesh.frag`,
 `outline.vert`, `outline.frag`, `shadow.vert`, `shadow_material.vert`; `mesh.frag` and
 `background.frag` for the environment block).

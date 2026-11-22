@@ -13,7 +13,7 @@ QString glslType(PortType t)
     case PortType::Float: return QStringLiteral("float");
     case PortType::Vec2: return QStringLiteral("vec2");
     case PortType::Vec3: return QStringLiteral("vec3");
-    case PortType::Texture: return QStringLiteral("sampler2D");
+    case PortType::Texture: return QStringLiteral("texture2D");
     case PortType::Entity: return QStringLiteral("float");
     }
     return QString();

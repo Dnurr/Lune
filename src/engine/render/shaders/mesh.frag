@@ -193,15 +193,20 @@ const float PI = 3.14159265359;
 //
 // Textures of the material: its image texture inputs, in order (sRGB images are already
 // linear when sampled; data images as they are). Unused slots hold a 1x1 texture.
+// They're images without a sampler, sharing materialSampler (trilinear, repeat):
+//     texture(sampler2D(materialTexture0, materialSampler), uv)
+// Direct3D 11 has 16 sampler slots per shader; one sampler for all eight keeps mesh.frag
+// within them.
 // ---------------------------------------------------------------------------
-layout(binding = 11) uniform sampler2D materialTexture0; // MaterialCompiler::FirstTextureBinding
-layout(binding = 12) uniform sampler2D materialTexture1;
-layout(binding = 13) uniform sampler2D materialTexture2;
-layout(binding = 14) uniform sampler2D materialTexture3;
-layout(binding = 15) uniform sampler2D materialTexture4;
-layout(binding = 16) uniform sampler2D materialTexture5;
-layout(binding = 17) uniform sampler2D materialTexture6;
-layout(binding = 18) uniform sampler2D materialTexture7; // MaterialCompiler::MaxTextures = 8
+layout(binding = 11) uniform texture2D materialTexture0; // MaterialCompiler::FirstTextureBinding
+layout(binding = 12) uniform texture2D materialTexture1;
+layout(binding = 13) uniform texture2D materialTexture2;
+layout(binding = 14) uniform texture2D materialTexture3;
+layout(binding = 15) uniform texture2D materialTexture4;
+layout(binding = 16) uniform texture2D materialTexture5;
+layout(binding = 17) uniform texture2D materialTexture6;
+layout(binding = 18) uniform texture2D materialTexture7; // MaterialCompiler::MaxTextures = 8
+layout(binding = 24) uniform sampler materialSampler;
 
 struct Surface
 {

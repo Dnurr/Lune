@@ -147,7 +147,7 @@ bool applyParam(PortDesc &port, const QString &spec, QString *error)
     if (!error->isEmpty())
         return false;
     if (!port.expression.isEmpty() && port.type == PortType::Texture) {
-        *error = QStringLiteral("expr() on a sampler2D");
+        *error = QStringLiteral("expr() on a texture2D");
         return false;
     }
     static const QRegularExpression range(QStringLiteral(R"(range\(\s*([-\d.eE+]+)\s*,\s*([-\d.eE+]+)\s*\))"));
@@ -259,12 +259,13 @@ NodeLibrary::NodeLibrary(const QString &glslSource, Kind kind)
             } else if (decl[0] == QLatin1String("vec3")) {
                 p.type = PortType::Vec3;
                 p.defaultValue = QVector3D();
-            } else if (decl[0] == QLatin1String("sampler2D") && !out) {
+            } else if (decl[0] == QLatin1String("texture2D") && !out) {
                 p.type = PortType::Texture;
                 p.linkable = false; // textures aren't values that flow between nodes
             } else {
-                error = QStringLiteral("parameter type %1 isn't supported (float, vec2, vec3; sampler2D inputs)")
-                            .arg(decl[0]);
+                error = decl[0] == QLatin1String("sampler2D")
+                    ? QStringLiteral("image inputs are texture2D, sampled with sampler2D(image, materialSampler)")
+                    : QStringLiteral("parameter type %1 isn't supported (float, vec2, vec3; texture2D inputs)").arg(decl[0]);
                 break;
             }
             (out ? t.outputs : t.inputs).push_back(p);

@@ -152,7 +152,7 @@ flowchart LR
 
 A node type is a GLSL function in `src/engine/render/shaders/material_nodes.glsl`; no C++
 needed. Its parameters are the ports (plain = inputs, `out` = outputs; `float`, `vec2` or
-`vec3`, and `sampler2D` for image inputs; the signature on one line), and `// @` comments
+`vec3`, and `texture2D` for image inputs; the signature on one line), and `// @` comments
 right above it describe it:
 
 ```glsl
@@ -172,7 +172,9 @@ void node_fresnel_mix(vec3 a, vec3 b, float power, out vec3 result)
 - `fixed` makes an input a setting on the node (no socket), like the Value node's number.
 - `expr(<glsl>)`: unlinked, the input is that expression (no value to edit), e.g.
   `// @param uv expr(v_uv)`.
-- `sampler2D` inputs are images picked on the node (never linked). Their `@param` takes the
+- `texture2D` inputs are images picked on the node (never linked), sampled with
+  `texture(sampler2D(image, materialSampler), uv)`: the material textures share one sampler
+  (Direct3D 11 allows 16 per shader). Their `@param` takes the
   fallback sampled without an image, `white` (default), `black`, `gray` or `normal`, and
   `linear` to default to Data (`normal` implies it):
 
@@ -180,7 +182,7 @@ void node_fresnel_mix(vec3 a, vec3 b, float power, out vec3 result)
 // @node Triplanar (Texture)
 // @param image gray linear
 // @param scale 1
-void node_triplanar(sampler2D image, float scale, out vec3 color) { ... }
+void node_triplanar(texture2D image, float scale, out vec3 color) { ... }
 ```
 
 - The functions are pasted above `materialSurface()` in `mesh.frag`, so they can use what

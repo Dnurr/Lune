@@ -794,8 +794,10 @@ QList<QRhiShaderResourceBinding> Renderer::meshBindings(QRhiBuffer *entityUnifor
                                            B::sampledTexture(4, fs, m_ibl.prefiltered(), m_ibl.cubeSampler()),
                                            B::sampledTexture(5, fs, m_ibl.brdfLut(), m_ibl.lutSampler()) };
     b.append(m_shadows.meshBindings(forCasters)); // 6..10, 19
-    for (int i = 0; i < MaterialCompiler::MaxTextures; ++i) // 11..18
-        b.append(B::sampledTexture(MaterialCompiler::FirstTextureBinding + i, fs, textures[size_t(i)], m_textures.sampler()));
+    // 11..18, images sharing one sampler (24): Direct3D 11 has only 16 sampler slots.
+    for (int i = 0; i < MaterialCompiler::MaxTextures; ++i)
+        b.append(B::texture(MaterialCompiler::FirstTextureBinding + i, fs, textures[size_t(i)]));
+    b.append(B::sampler(24, fs, m_textures.sampler()));
     // Refraction (20 is the shadow variant's view, casterBindings()).
     b.append(B::sampledTexture(21, fs, m_sceneColorTex.get(), m_mipSampler.get()));
     b.append(B::sampledTexture(22, fs, m_backFaceTex.get(), m_sampler.get()));

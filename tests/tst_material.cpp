@@ -377,10 +377,13 @@ private slots:
 // @param image normal
 // @param uv expr(v_uv * vec2(2.0, 1.0))
 // @param offset 0.5 1
-void node_tex(sampler2D image, vec2 uv, vec2 offset, out vec3 color) { color = texture(image, uv + offset).rgb; }
+void node_tex(texture2D image, vec2 uv, vec2 offset, out vec3 color) { color = texture(sampler2D(image, materialSampler), uv + offset).rgb; }
 
 // @node Bad
-void node_outsampler(out sampler2D s) { }
+void node_outsampler(out texture2D s) { }
+
+// @node Old
+void node_oldsampler(sampler2D image, out vec3 color) { color = vec3(0.0); }
 
 // A signature in a comment isn't a node:
 //   void node_fake(float a, out float b)
@@ -399,7 +402,9 @@ void node_outsampler(out sampler2D s) { }
         QCOMPARE(t->input("offset")->defaultValue.value<QVector2D>(), QVector2D(0.5f, 1.0f));
         QVERIFY(!lib.type("outsampler"));
         QVERIFY(!lib.type("fake"));
-        QCOMPARE(lib.errors().size(), 1);
+        QVERIFY(!lib.type("oldsampler")); // sampler2D inputs: texture2D now, with a hint
+        QCOMPARE(lib.errors().size(), 2);
+        QVERIFY(lib.errors().join(' ').contains("materialSampler"));
 
         const TextureValue v { "C:/a.png", true };
         QCOMPARE(TextureValue::fromVariant(v.toVariant(), false), v);
