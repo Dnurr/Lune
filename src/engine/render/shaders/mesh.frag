@@ -529,6 +529,9 @@ void main()
     vec3 final = vec3(0.0);
     vec3 shadowSum = vec3(0.0); // debug view 5: the lights' shadow factors, averaged
 
+    vec3 diffuse = vec3(0.0);
+    vec3 specular = vec3(0.0);
+
     for (int i = 0; i < lightCount.x; i++)
     {
         vec3 radiance = lights[i].color.rgb * lights[i].color.w;
@@ -571,8 +574,8 @@ void main()
         vec3 wrapC = clamp((dot(N, L) + wc) / (1.0 + wc), 0.0, 1.0);
         vec3 diffuseShape = mix(vec3(NdotL), wrapC, surf.subsurface);
         vec3 sssShadow = mix(shadow, max(shadow, vec3(atten)), surf.subsurface);
-        final += kD * albedo / PI * diffuseShape * radiance * sssShadow
-            + spec * NdotL * radiance * shadow;
+        diffuse += kD * albedo / PI * diffuseShape * radiance * sssShadow;
+        specular += spec * NdotL * radiance * shadow;
         final += albedo * surf.subsurfaceColor * radiance * back * atten * surf.subsurface * kD;
     }
 
@@ -586,13 +589,109 @@ void main()
         fragColor = vec4(value * alpha, alpha);
         return;
     }
-    if (debugView != 4) // 4: the scene lights only
-        final += (ambient + ambientSpec) * alpha + surf.emission;
 
     // TODO(Author): refraction for blend materials with surf.transmission > 0 (sceneInfo.y = 1):
     // refract V through the front (surf.ior), find the back face (sceneBackFaces), refract
     // again, read sceneColor where the ray leaves (sceneUv(), lod from roughness), attenuate
     // it over the distance inside (attenuationColor, attenuationDistance), and write it with
     // alpha 1 in place of the diffuse share. See "Refraction in mesh.frag" in docs/materials.md.
-    fragColor = vec4(final, surf.alpha);
+    
+    if (debugView != 4)
+    {
+        diffuse  += ambient * alpha;
+        specular += ambientSpec * alpha;
+    }
+
+    float outAlpha = surf.alpha;
+    if (material.w > 1.5 && sceneInfo.y > 0.5 && surf.transmission > 0.0)
+    {
+        vec3 t1 = refract(-V, N, 1.0 / surf.ior);
+        vec3 front = sceneUv(v_world);
+        vec4 back = textureLod(sceneBackFaces, front.xy, 0.0);
+        float thick = back.w > 0.0 ? max(back.w - front.z, 0.0) : 0.0;
+        vec3 P1 = v_world + t1 * thick;
+        vec3 Nb = textureLod(sceneBackFaces, sceneUv(P1).xy, 0.0).xyz;
+        vec3 t2 = -V;
+        if (back.w > 0.0 && dot(Nb, Nb) > 0.5)
+        {
+            Nb = normalize(Nb);
+            t2 = refract(t1, -Nb, surf.ior);
+            if (dot(t2, t2) < 1e-6) t2 = reflect(t1, -Nb);
+        }
+
+        // Where the ray leaving the back face meets the opaque scene: march along t2 and stop
+        // at the first point that is farther from the camera than the scene at its pixel.
+        // The steps grow (finer near the glass, reaching ~20 units in 24 steps), then a
+        // bisection between the last point in front and the first one behind sharpens the
+        // edges. Without the scene distance there's nothing to compare with: a fixed distance.
+        float behind = 1.0;
+        if (sceneInfo.z > 0.5)
+        {
+            float sFront = 0.0;     // last distance along t2 still in front of the scene
+            float sBack = -1.0;     // first one behind it (< 0: not found)
+            float s = 0.0;
+            float stepLen = 0.05;
+            for (int k = 0; k < 24; k++)
+            {
+                s += stepLen;
+                stepLen *= 1.2;
+                vec3 q = sceneUv(P1 + t2 * s);
+                if (q.z <= 0.0 || any(lessThan(q.xy, vec2(0.0))) || any(greaterThan(q.xy, vec2(1.0))))
+                    break;          // off screen: the environment answers below
+                if (q.z > textureLod(sceneDistance, q.xy, 0.0).r)
+                {
+                    sBack = s;
+                    break;
+                }
+                sFront = s;
+            }
+            if (sBack > 0.0)
+            {
+                for (int k = 0; k < 5; k++)
+                {
+                    float mid = 0.5 * (sFront + sBack);
+                    vec3 q = sceneUv(P1 + t2 * mid);
+                    if (q.z > textureLod(sceneDistance, q.xy, 0.0).r) sBack = mid;
+                    else sFront = mid;
+                }
+                behind = sBack;
+            }
+            else
+            {
+                behind = max(s, 1.0); // nothing hit: as far as the march went
+            }
+        }
+        vec3 P2 = P1 + t2 * behind;
+        vec3 proj = sceneUv(P2);
+
+        // Blur: a cone of width roughness^2 over the path after the front face, in pixels.
+        float spread = surf.roughness * surf.roughness;
+        float radius = (thick + behind) * spread;
+        vec3 side = normalize(cross(V, abs(V.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+        float pixels = length((sceneUv(P2 + side * radius).xy - proj.xy) * viewport.xy);
+
+        // Anti-aliasing: near the rim neighbouring pixels read far-apart texels of sceneColor
+        // (the sphere squeezes a wide view into a few pixels); pick the mip whose texels are
+        // that far apart, as the GPU does on its own for ordinary textures.
+        vec2 du = dFdx(proj.xy) * viewport.xy;
+        vec2 dv = dFdy(proj.xy) * viewport.xy;
+        float footprint = sqrt(max(dot(du, du), dot(dv, dv)));
+
+        float lod = clamp(log2(max(max(pixels, footprint), 1.0)), 0.0, sceneInfo.w);
+
+        bool onScreen = proj.z > 0.0 && all(greaterThan(proj.xy, vec2(0.0))) && all(lessThan(proj.xy, vec2(1.0)));
+        vec3 sc = onScreen ? textureLod(sceneColor, proj.xy, lod).rgb
+                   : textureLod(prefilteredMap, toEnvironment(t2), surf.roughness * envParams.y).rgb * envParams.x;
+        vec3 sigma = -log(max(surf.attenuationColor, vec3(1e-4))) / surf.attenuationDistance;
+        vec3 bl = exp(-sigma * thick);
+
+        vec3 transmitted = sc * bl * (1.0 - kS);
+        diffuse = mix(diffuse, transmitted, surf.transmission);
+        outAlpha = 1.0;
+    }
+    
+    final += diffuse + specular;
+    if (debugView != 4) final += surf.emission;
+
+    fragColor = vec4(final, outAlpha);
 }
