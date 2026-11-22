@@ -172,10 +172,10 @@ dispersion); the rest of the frame stays RGB.
 
 - [x] Scene color behind transparent objects: a copy of the opaque scene with mips, back-face depth and normals of closed blend meshes, the scene's view depth (Claude)
 - [x] Material Output `ior`, `transmission`, `attenuationColor`, `attenuationDistance`; glTF transmission, IOR and volume import (Claude)
-- [ ] Refraction through two interfaces (front and back faces), environment fallback off screen (Author)
-- [ ] Beer-Lambert absorption over the traversed thickness (Author)
+- [x] Refraction through two interfaces (front and back faces), environment fallback off screen (Author)
+- [x] Beer-Lambert absorption over the traversed thickness (Author)
 - [x] Spectral tables: CIE matching functions and RGB-to-spectrum uplifting (Jakob-Hanika) as LUTs, Material Output `dispersion` and glTF dispersion import (Claude)
-- [ ] Spectral absorption and Cauchy dispersion, wavelengths integrated to RGB in the shader (Author)
+- [x] Spectral absorption and Cauchy dispersion, wavelengths integrated to RGB in the shader (Author)
 - [ ] Mitsuba export of a scene (meshes, glass, lights, camera) and a comparison script: difference image, error against time (Claude)
 - [ ] Liquids from particles: screen-space fluid rendering (depth splats, smoothing, thickness) shaded like glass (Claude: passes, Author: smoothing and shading)
 - [ ] Caustics from refractive objects: caustic maps from the light (both)
