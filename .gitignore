@@ -14,3 +14,7 @@ CMakeUserPresets.json
 
 # Images rendered from the demo scenes (F4 / F6)
 renders/
+
+# Python venv of the Mitsuba comparison (tools/mitsuba/requirements.txt)
+tools/mitsuba/.venv/
+__pycache__/

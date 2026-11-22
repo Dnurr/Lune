@@ -32,6 +32,7 @@ lune_add_test(tst_rendersettings)
 lune_add_test(tst_animation)
 lune_add_test(tst_particlegraph)
 lune_add_test(tst_spectral)
+lune_add_test(tst_mitsubaexport)
 target_link_libraries(tst_material PRIVATE Qt6::ShaderToolsPrivate) # compiles generated shaders
 target_link_libraries(tst_particlegraph PRIVATE Qt6::ShaderToolsPrivate)
 # The table the build embeds in Lune, checked as it is.

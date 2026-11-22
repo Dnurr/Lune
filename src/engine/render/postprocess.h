@@ -59,7 +59,9 @@ public:
     void initialize(QRhi *rhi);
     // Targets for a new size. `depth`: the scene's depth texture, or null (not sampleable).
     // `ldrRp`: the render pass of the Renderer's display targets.
-    void resize(const QSize &pixelSize, QRhiTexture::Format hdrFormat, QRhiTexture *depth, QRhiRenderPassDescriptor *ldrRp);
+    // `ldrFormat`: the display image's format (RGBA8; float for the renderer's linear output).
+    void resize(const QSize &pixelSize, QRhiTexture::Format hdrFormat, QRhiTexture *depth, QRhiRenderPassDescriptor *ldrRp,
+                QRhiTexture::Format ldrFormat = QRhiTexture::RGBA8);
     void createPipelines(const QShader &fullscreen);
     void release();
 

@@ -517,6 +517,72 @@ Settings (1920 x 1080 when they follow the viewport), with its exposure, tonemap
 and Post toggles. Without a file name it goes where F4 would put it. The exit code is 0
 when the image was written.
 
+With a `.pfm` file name it writes the linear radiance instead: the renderer's linear output
+(`Renderer::setLinearOutput()`, set before `initialize()`) keeps the display textures float
+and makes `display.frag` pass the HDR scene through, with no exposure, tonemapping, sRGB or
+effects, into an RGBA32F target read back as is. It also prints `frame_ms` (the average of 30
+frames, each waited for) and `gpu_ms` (the GPU's part, from timestamps).
+
+## Comparison with Mitsuba
+
+The validation of glass, absorption and dispersion: the same frame rendered by Lune and by
+Mitsuba 3, a spectral path tracer.
+
+`Lune.exe --export-mitsuba scene.lune folder` writes the scene for Mitsuba
+(`engine/io/mitsubaexport.h`, which lists what maps to what): `scene.xml`, the meshes in world
+space as PLY, the environment as `environment.hdr`, and `lune_mitsuba.json`. In short:
+
+- Camera, lights (and Lune's default sun when there's none), the environment with its
+  rotation and intensity, hidden from the camera when Lune doesn't show it.
+- Point lights become spheres of their `size` with the same intensity: a path tracer can't
+  reach a point light through glass, so its shadow would be black and have no caustics.
+- Opaque surfaces: `principled` (base color, roughness, metallic, F0 0.04). Its diffuse is
+  Disney's, not Lambert, so it differs a little at grazing angles.
+- Glass (blend, transmission): `dielectric` with the ior, and attenuation as an absorbing
+  interior medium. Its `sigma_t` is the spectrum `mesh.frag` uses: the Jakob-Hanika spectrum
+  of `attenuationColor`, -log of it over `attenuationDistance`, every 5 nm.
+- Dispersion: Mitsuba's dielectric has no spectral ior. The glass's ior is a scene parameter
+  (`$ior_<n>`), and the sensor's spectral response is a band (`$wmin`..`$wmax`).
+
+`tools/compare_mitsuba.py` (run with the venv's Python, see below) does the rest:
+
+    tools\mitsuba\.venv\Scripts\python tools\compare_mitsuba.py scene.lune [--spp 1024] [--bands 16]
+
+1. Lune exports the scene and renders `lune.pfm`, with its GPU time.
+2. Mitsuba (`cuda_ad_spectral`, else LLVM, else scalar) renders the reference. Dispersive
+   glass is rendered in 16 wavelength bands. In each band the sensor sees only that band, and
+   the glass has the ior of the band's middle (Cauchy, from `ior` and `dispersion` as in
+   `mesh.frag`). The bands add up to the image: on a test scene, 8 bands summed to the full
+   render within noise.
+3. Mitsuba renders at 16, 32, ... samples per pixel, timed, for the error against the
+   reference over time.
+
+It writes `lune.png` and `mitsuba.png` through the scene's own tonemapper and exposure,
+`difference.png`, `compare.png` (the three side by side), `error_vs_time.png`, `report.json`
+and the linear images. The errors are measured on linear radiance, over the pixels Mitsuba
+covers (with the environment hidden, Lune shows the editor sky there):
+
+- relative MSE, the curve: squared error over reference^2 + 0.01;
+- RMSE;
+- the mean absolute error of the displayed images.
+
+The first two leave out the 0.1% of pixels with the largest errors. A point light's highlight
+on glass is thousands of times brighter than the rest, and the reference's caustics have
+fireflies, so those pixels would otherwise be the whole error. `rmse_all` keeps them.
+
+The Python side: Mitsuba 3.9.1, numpy and matplotlib, in a venv that git ignores. Create it
+with:
+
+    py -3.12 -m venv tools\mitsuba\.venv
+    tools\mitsuba\.venv\Scripts\python -m pip install -r tools\mitsuba\requirements.txt
+
+Mitsuba has no wheels for Python 3.14 yet. The CUDA variant needs an NVIDIA GPU, and the LLVM
+variant needs LLVM installed.
+
+Times: Lune's is the GPU time of one frame. Mitsuba's is wall time after its kernels are
+compiled. In banded renders this includes about 0.2 s of overhead per band, which is why
+its curve starts at about 3 s.
+
 ## Glass panels
 
 Every direct child widget of the viewport with the dynamic property `glass = true` (the

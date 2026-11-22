@@ -150,6 +150,10 @@ public:
     // Parameters of the display pass (display.frag): params.x = exposure in EV,
     // params.y = tonemapping operator index.
     void setDisplayParams(float exposureEv, int tonemapper);
+    // Linear output (params.z = 1): the display pass writes the HDR scene as it is, no exposure,
+    // tonemapping or sRGB encoding, into float textures, for an RGBA32F target (comparisons with
+    // a path tracer). Set before initialize(): it picks the display textures' format.
+    void setLinearOutput(bool linear) { m_linearOutput = linear; }
     // GPU memory per fluid volume for its cache (FluidSystem::setCacheBudget()).
     void setFluidCacheBudget(quint64 bytes) { m_fluids.setCacheBudget(bytes); }
 
@@ -283,6 +287,7 @@ private:
     float m_exposure = 0.0f;
     float m_seconds = 0.0f;
     int m_tonemapper = 0;
+    bool m_linearOutput = false;
     bool m_gridLines = true;
     ViewSettings m_view;
     std::vector<OverlayVertex> m_overlay;

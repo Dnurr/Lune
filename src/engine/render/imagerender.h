@@ -62,11 +62,17 @@ public:
     ~ImageRenderSession();
 
     // Creates the device and an image target of `size`. False (and `error`) if it can't.
+    // `linear`: a float target holding the scene's linear radiance (no exposure, tonemapping or
+    // sRGB): render() then returns Format_RGBA32FPx4 images.
     bool begin(QRhi::Implementation backend, QWindow *window, const QSize &size, float exposure, int tonemapper,
-               QString *error);
+               QString *error, bool linear = false);
     // One image of `scene` from `camera` (lens shift ignored) at scene time `seconds`; a null
     // image (and `error`) on failure. Waits for textures still loading (up to 30 seconds).
     QImage render(const Scene &scene, OrbitCamera camera, const ViewSettings &view, float seconds, QString *error);
+    // The average time of `frames` frames of the last render()'s view (CPU and GPU, each frame
+    // waited for, nothing read back), in milliseconds; < 0 on failure. `gpuMs`: the GPU's own
+    // time per frame (timestamps), < 0 where the backend doesn't report it.
+    double frameMilliseconds(const Scene &scene, OrbitCamera camera, int frames, double *gpuMs = nullptr);
     // Releases everything (also done by the destructor).
     void end();
 

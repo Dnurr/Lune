@@ -9,7 +9,8 @@ layout(location = 1) in vec2 v_ndc;
 layout(location = 0) out vec4 fragColor;
 
 layout(std140, binding = 0) uniform buf {
-    vec4 params; // x: exposure in EV, y: tonemapper index (0 none, 1 Reinhard, 2 ACES, 3 AgX), zw: free
+    vec4 params; // x: exposure in EV, y: tonemapper index (0 none, 1 Reinhard, 2 ACES, 3 AgX),
+                 // z: 1 = linear output (Renderer::setLinearOutput), w: free
                  // set from the viewport's Display menu (DisplaySettings) via Renderer::setDisplayParams
 };
 layout(binding = 1) uniform sampler2D sceneTex;
@@ -106,6 +107,13 @@ void main()
 {
     vec3 scene = texture(sceneTex, v_uv).rgb;
     scene = max(scene, 0.0);
+
+    // Linear output (a float target): the radiance as it is.
+    if (params.z > 0.5)
+    {
+        fragColor = vec4(scene, 1.0);
+        return;
+    }
     
     scene *= exp2(params.x);
     switch (int(params.y))

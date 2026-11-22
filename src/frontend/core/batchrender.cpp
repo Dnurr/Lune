@@ -1,6 +1,7 @@
 #include "batchrender.h"
 
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -10,6 +11,7 @@
 
 #include "appsettings.h"
 #include "displaysettings.h"
+#include "engine/io/mitsubaexport.h"
 #include "engine/io/sceneio.h"
 #include "engine/render/imagerender.h"
 #include "engine/scene/animation.h"
@@ -23,68 +25,136 @@ void print(FILE *to, const QString &text)
     std::fputs(qPrintable(text + QLatin1Char('\n')), to);
     std::fflush(to);
 }
-} // namespace
 
-int renderFromCommandLine(const QStringList &args)
+// A scene opened as the editor would: its saved frame, render settings and camera.
+struct CommandLineScene
 {
-    if (args.isEmpty() || args.size() > 2) {
-        print(stderr, QStringLiteral("Usage: Lune --render scene.lune [image.png]"));
-        return 2;
-    }
-    const QString scenePath = QFileInfo(args.at(0)).absoluteFilePath();
-
+    QString path;
     Scene scene;
     QJsonObject state;
+    RenderSettings settings;
+    OrbitCamera camera;
+    int frame = 0;
+};
+
+bool loadScene(const QString &file, CommandLineScene &s)
+{
+    s.path = QFileInfo(file).absoluteFilePath();
     QStringList warnings;
     QString error;
-    if (!SceneIO::load(scene, scenePath, &state, &warnings, &error)) {
+    if (!SceneIO::load(s.scene, s.path, &s.state, &warnings, &error)) {
         print(stderr, error);
-        return 1;
+        return false;
     }
     for (const QString &w : warnings)
         print(stderr, QStringLiteral("Warning: ") + w);
 
     // The frame saved with the scene, as the editor opens it.
-    const int frame = int(std::lround(scene.timeline().clamp(state["timeline"].toObject()["frame"].toDouble(scene.timeline().start))));
-    scene.setFrame(frame);
-    Animation::apply(scene);
-
-    const RenderSettings settings = RenderSettings::fromJson(state["render"].toObject());
-    const QJsonObject display = state["display"].toObject();
-    const QJsonObject shading = state["shading"].toObject();
-    ImageRenderRequest request;
-    request.size = settings.imageSize(QSize(1920, 1080));
-    request.exposure = float(display["exposure"].toDouble(0.0));
-    request.tonemapper = qMax(0, DisplaySettings::tonemapperIds().indexOf(display["tonemapper"].toString()));
-    request.skybox = shading["skybox"].toBool(true);
-    request.post = shading["post"].toBool(true);
-    request.seconds = float(scene.timeline().seconds(frame));
-    request.views.push_back(imagePasses().front().view); // the final image
+    s.frame = int(std::lround(
+        s.scene.timeline().clamp(s.state["timeline"].toObject()["frame"].toDouble(s.scene.timeline().start))));
+    s.scene.setFrame(s.frame);
+    Animation::apply(s.scene);
+    s.settings = RenderSettings::fromJson(s.state["render"].toObject());
 
     // From the scene camera; without one, from the viewport camera saved with the scene.
-    OrbitCamera camera;
-    if (const Entity *cam = scene.sceneCamera()) {
-        camera = OrbitCamera::fromSceneCamera(cam->transform, *cam->camera);
+    if (const Entity *cam = s.scene.sceneCamera()) {
+        s.camera = OrbitCamera::fromSceneCamera(cam->transform, *cam->camera);
     } else {
-        const QJsonObject c = state["camera"].toObject();
+        const QJsonObject c = s.state["camera"].toObject();
         const QJsonArray t = c["target"].toArray();
         if (t.size() == 3)
-            camera.target = QVector3D(float(t[0].toDouble()), float(t[1].toDouble()), float(t[2].toDouble()));
-        camera.yaw = float(c["yaw"].toDouble(camera.yaw));
-        camera.pitch = qBound(-89.0f, float(c["pitch"].toDouble(camera.pitch)), 89.0f);
-        camera.distance = qBound(0.5f, float(c["distance"].toDouble(camera.distance)), 500.0f);
+            s.camera.target = QVector3D(float(t[0].toDouble()), float(t[1].toDouble()), float(t[2].toDouble()));
+        s.camera.yaw = float(c["yaw"].toDouble(s.camera.yaw));
+        s.camera.pitch = qBound(-89.0f, float(c["pitch"].toDouble(s.camera.pitch)), 89.0f);
+        s.camera.distance = qBound(0.5f, float(c["distance"].toDouble(s.camera.distance)), 500.0f);
     }
+    return true;
+}
+
+// Portable float map (.pfm) of a Format_RGBA32FPx4 image: RGB floats, little-endian, rows
+// from the bottom.
+bool savePfm(const QImage &image, const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return false;
+    const int w = image.width(), h = image.height();
+    file.write(QStringLiteral("PF\n%1 %2\n-1.0\n").arg(w).arg(h).toLatin1());
+    QByteArray data;
+    data.reserve(qsizetype(w) * h * 12);
+    for (int y = h - 1; y >= 0; --y) {
+        const float *row = reinterpret_cast<const float *>(image.constScanLine(y));
+        for (int x = 0; x < w; ++x)
+            data.append(reinterpret_cast<const char *>(row + x * 4), 12);
+    }
+    return file.write(data) == data.size();
+}
+} // namespace
+
+int renderFromCommandLine(const QStringList &args)
+{
+    if (args.isEmpty() || args.size() > 2) {
+        print(stderr, QStringLiteral("Usage: Lune --render scene.lune [image.png | image.pfm]"));
+        return 2;
+    }
+    CommandLineScene s;
+    if (!loadScene(args.at(0), s))
+        return 1;
+
+    const QJsonObject display = s.state["display"].toObject();
+    const QJsonObject shading = s.state["shading"].toObject();
+    const QSize size = s.settings.imageSize(QSize(1920, 1080));
+    const float seconds = float(s.scene.timeline().seconds(s.frame));
 
     QString out;
     if (args.size() == 2) {
         out = QFileInfo(args.at(1)).absoluteFilePath();
     } else {
-        const QString folder = settings.outputFolder(scenePath);
+        const QString folder = s.settings.outputFolder(s.path);
         QDir().mkpath(folder);
-        out = QDir(folder).filePath(RenderSettings::fileName(QFileInfo(scenePath).completeBaseName(), frame));
+        out = QDir(folder).filePath(RenderSettings::fileName(QFileInfo(s.path).completeBaseName(), s.frame));
+    }
+    QString error;
+
+    // Linear radiance for comparisons: no exposure, tonemapping or effects; with the frame time.
+    if (out.endsWith(QLatin1String(".pfm"), Qt::CaseInsensitive)) {
+        ImageRenderSession session;
+        if (!session.begin(AppSettings::backend(), nullptr, size, 0.0f, 0, &error, true)) {
+            print(stderr, error);
+            return 1;
+        }
+        ViewSettings view = imagePasses().front().view;
+        view.skybox = shading["skybox"].toBool(true);
+        view.post = false;
+        const QImage image = session.render(s.scene, s.camera, view, seconds, &error);
+        if (image.isNull()) {
+            print(stderr, error.isEmpty() ? QStringLiteral("Rendering failed.") : error);
+            return 1;
+        }
+        session.frameMilliseconds(s.scene, s.camera, 5); // warm-up
+        double gpuMs = -1.0;
+        const double ms = session.frameMilliseconds(s.scene, s.camera, 30, &gpuMs);
+        if (!savePfm(image, out)) {
+            print(stderr, QStringLiteral("Can't write ") + QDir::toNativeSeparators(out));
+            return 1;
+        }
+        print(stdout, QDir::toNativeSeparators(out));
+        print(stdout, QStringLiteral("frame_ms %1").arg(ms, 0, 'f', 3));
+        if (gpuMs >= 0.0)
+            print(stdout, QStringLiteral("gpu_ms %1").arg(gpuMs, 0, 'f', 3));
+        return 0;
     }
 
-    const std::vector<QImage> images = renderImages(AppSettings::backend(), nullptr, scene, camera, request, &error);
+    ImageRenderRequest request;
+    request.size = size;
+    request.exposure = float(display["exposure"].toDouble(0.0));
+    request.tonemapper = qMax(0, DisplaySettings::tonemapperIds().indexOf(display["tonemapper"].toString()));
+    request.skybox = shading["skybox"].toBool(true);
+    request.post = shading["post"].toBool(true);
+    request.seconds = seconds;
+    request.views.push_back(imagePasses().front().view); // the final image
+
+    const std::vector<QImage> images = renderImages(AppSettings::backend(), nullptr, s.scene, s.camera, request, &error);
     if (images.size() != 1) {
         print(stderr, error.isEmpty() ? QStringLiteral("Rendering failed.") : error);
         return 1;
@@ -94,5 +164,29 @@ int renderFromCommandLine(const QStringList &args)
         return 1;
     }
     print(stdout, QDir::toNativeSeparators(out));
+    return 0;
+}
+
+int exportMitsubaFromCommandLine(const QStringList &args)
+{
+    if (args.size() != 2) {
+        print(stderr, QStringLiteral("Usage: Lune --export-mitsuba scene.lune folder"));
+        return 2;
+    }
+    CommandLineScene s;
+    if (!loadScene(args.at(0), s))
+        return 1;
+    const QJsonObject shading = s.state["shading"].toObject();
+    const QString folder = QFileInfo(args.at(1)).absoluteFilePath();
+    QStringList warnings;
+    QString error;
+    if (!MitsubaExport::write(s.scene, s.camera, s.settings.imageSize(QSize(1920, 1080)),
+                              shading["skybox"].toBool(true), folder, &warnings, &error)) {
+        print(stderr, error);
+        return 1;
+    }
+    for (const QString &w : warnings)
+        print(stderr, QStringLiteral("Warning: ") + w);
+    print(stdout, QDir::toNativeSeparators(QDir(folder).filePath(QStringLiteral("scene.xml"))));
     return 0;
 }

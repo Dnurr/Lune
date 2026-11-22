@@ -176,7 +176,7 @@ dispersion); the rest of the frame stays RGB.
 - [x] Beer-Lambert absorption over the traversed thickness (Author)
 - [x] Spectral tables: CIE matching functions and RGB-to-spectrum uplifting (Jakob-Hanika) as LUTs, Material Output `dispersion` and glTF dispersion import (Claude)
 - [x] Spectral absorption and Cauchy dispersion, wavelengths integrated to RGB in the shader (Author)
-- [ ] Mitsuba export of a scene (meshes, glass, lights, camera) and a comparison script: difference image, error against time (Claude)
+- [x] Mitsuba export of a scene (meshes, glass, lights, camera) and a comparison script: difference image, error against time (Claude)
 - [ ] Liquids from particles: screen-space fluid rendering (depth splats, smoothing, thickness) shaded like glass (Claude: passes, Author: smoothing and shading)
 - [ ] Caustics from refractive objects: caustic maps from the light (both)
 

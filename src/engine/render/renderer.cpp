@@ -237,9 +237,11 @@ void Renderer::createSizeDependentResources()
     const QRhiTexture::Format hdrFormat = m_hdrFormat;
     m_sceneTex = texture(m_pixelSize, hdrFormat);
     // After the display pass the values are already for the screen (0..1, sRGB): 8 bits are enough.
-    m_displayTex = texture(m_pixelSize, QRhiTexture::RGBA8);
-    m_blurA = texture(blurSize, QRhiTexture::RGBA8);
-    m_blurB = texture(blurSize, QRhiTexture::RGBA8);
+    // Linear output keeps the radiance as it is: float, like the target it ends in.
+    const QRhiTexture::Format ldrFormat = m_linearOutput ? QRhiTexture::RGBA32F : QRhiTexture::RGBA8;
+    m_displayTex = texture(m_pixelSize, ldrFormat);
+    m_blurA = texture(blurSize, ldrFormat);
+    m_blurB = texture(blurSize, ldrFormat);
 
     // Depth: a texture the post effects can sample where the backend allows it (no stencil
     // is used), a render buffer otherwise.
@@ -321,7 +323,7 @@ void Renderer::createSizeDependentResources()
     m_displayRt = ldrTarget(m_displayTex.get());
     m_blurARt = ldrTarget(m_blurA.get());
     m_blurBRt = ldrTarget(m_blurB.get());
-    m_post.resize(m_pixelSize, hdrFormat, m_sceneDepthTex.get(), m_ldrRp.get());
+    m_post.resize(m_pixelSize, hdrFormat, m_sceneDepthTex.get(), m_ldrRp.get(), ldrFormat);
 
     using B = QRhiShaderResourceBinding;
     const auto stages = B::VertexStage | B::FragmentStage;
@@ -1268,9 +1270,10 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
     }
     const int ldrPasses = post ? m_post.ldrPassCount() : 0;
 
-    // --- Display uniforms: x = exposure (EV), y = tonemapper index, zw free ---
+    // --- Display uniforms: x = exposure (EV), y = tonemapper index, z = linear output, w free ---
     {
-        const float p[4] = { dataView ? 0.0f : m_exposure, dataView ? 0.0f : float(m_tonemapper), 0.0f, 0.0f };
+        const float p[4] = { dataView ? 0.0f : m_exposure, dataView ? 0.0f : float(m_tonemapper),
+                             m_linearOutput ? 1.0f : 0.0f, 0.0f };
         rub->updateDynamicBuffer(m_displayUbuf.get(), 0, 16, p);
     }
 

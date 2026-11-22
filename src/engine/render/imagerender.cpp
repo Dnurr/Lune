@@ -27,16 +27,18 @@ std::unique_ptr<QRhi> createRhi(QRhi::Implementation backend, QWindow *window,
                                 std::unique_ptr<QOffscreenSurface> &surface)
 {
     QRhi *rhi = nullptr;
+    // GPU timestamps: frameMilliseconds() reports the GPU's time per frame.
+    const QRhi::Flags flags = QRhi::EnableTimestamps;
     switch (backend) {
 #ifdef Q_OS_WIN
     case QRhi::D3D11: {
         QRhiD3D11InitParams params;
-        rhi = QRhi::create(QRhi::D3D11, &params);
+        rhi = QRhi::create(QRhi::D3D11, &params, flags);
         break;
     }
     case QRhi::D3D12: {
         QRhiD3D12InitParams params;
-        rhi = QRhi::create(QRhi::D3D12, &params);
+        rhi = QRhi::create(QRhi::D3D12, &params, flags);
         break;
     }
 #endif
@@ -52,7 +54,7 @@ std::unique_ptr<QRhi> createRhi(QRhi::Implementation backend, QWindow *window,
         if (instance) {
             QRhiVulkanInitParams params;
             params.inst = instance;
-            rhi = QRhi::create(QRhi::Vulkan, &params);
+            rhi = QRhi::create(QRhi::Vulkan, &params, flags);
         }
         break;
     }
@@ -62,14 +64,14 @@ std::unique_ptr<QRhi> createRhi(QRhi::Implementation backend, QWindow *window,
         surface.reset(QRhiGles2InitParams::newFallbackSurface());
         QRhiGles2InitParams params;
         params.fallbackSurface = surface.get();
-        rhi = QRhi::create(QRhi::OpenGLES2, &params);
+        rhi = QRhi::create(QRhi::OpenGLES2, &params, flags);
         break;
     }
 #endif
 #if QT_CONFIG(metal)
     case QRhi::Metal: {
         QRhiMetalInitParams params;
-        rhi = QRhi::create(QRhi::Metal, &params);
+        rhi = QRhi::create(QRhi::Metal, &params, flags);
         break;
     }
 #endif
@@ -115,6 +117,8 @@ struct ImageRenderSession::Impl
     std::unique_ptr<QRhiRenderPassDescriptor> rp;
     Renderer renderer;
     bool rendererReady = false;
+    bool linear = false;
+    double gpuSeconds = 0.0; // of the last frame, when the backend reports it
 
     // One offscreen frame; with `out`, the image is read back into it.
     bool frame(const Scene &scene, const OrbitCamera &camera, QImage *out)
@@ -131,13 +135,14 @@ struct ImageRenderSession::Impl
         }
         if (rhi->endOffscreenFrame() != QRhi::FrameOpSuccess) // waits for the GPU
             return false;
+        gpuSeconds = cb->lastCompletedGpuTime();
         if (out) {
             QImage image(reinterpret_cast<const uchar *>(result.data.constData()), result.pixelSize.width(),
-                         result.pixelSize.height(), QImage::Format_RGBA8888);
+                         result.pixelSize.height(), linear ? QImage::Format_RGBA32FPx4 : QImage::Format_RGBA8888);
             // Rows come bottom-up where framebuffers are y-up (OpenGL). Opaque: the
             // composite pass's alpha means nothing.
             image = rhi->isYUpInFramebuffer() ? image.mirrored() : image.copy();
-            *out = image.convertToFormat(QImage::Format_RGB32);
+            *out = linear ? image : image.convertToFormat(QImage::Format_RGB32);
         }
         return true;
     }
@@ -151,7 +156,7 @@ ImageRenderSession::~ImageRenderSession()
 }
 
 bool ImageRenderSession::begin(QRhi::Implementation backend, QWindow *window, const QSize &size, float exposure,
-                               int tonemapper, QString *error)
+                               int tonemapper, QString *error, bool linear)
 {
     end();
     auto fail = [&](const QString &message) {
@@ -169,13 +174,18 @@ bool ImageRenderSession::begin(QRhi::Implementation backend, QWindow *window, co
     const int maxSize = d->rhi->resourceLimit(QRhi::TextureSizeMax);
     if (size.width() > maxSize || size.height() > maxSize)
         return fail(QStringLiteral("The image is larger than the GPU allows (%1 pixels).").arg(maxSize));
-    d->texture.reset(d->rhi->newTexture(QRhiTexture::RGBA8, size, 1, QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource));
+    d->linear = linear;
+    if (linear && !d->rhi->isTextureFormatSupported(QRhiTexture::RGBA32F, QRhiTexture::RenderTarget))
+        return fail(QStringLiteral("This GPU can't render into float images."));
+    d->texture.reset(d->rhi->newTexture(linear ? QRhiTexture::RGBA32F : QRhiTexture::RGBA8, size, 1,
+                                        QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource));
     if (!d->texture->create())
         return fail(QStringLiteral("Couldn't create a %1 x %2 image (out of video memory?).").arg(size.width()).arg(size.height()));
     d->target.reset(d->rhi->newTextureRenderTarget({ QRhiColorAttachment(d->texture.get()) }));
     d->rp.reset(d->target->newCompatibleRenderPassDescriptor());
     d->target->setRenderPassDescriptor(d->rp.get());
     d->target->create();
+    d->renderer.setLinearOutput(linear); // before initialize(): the display textures' format
     d->renderer.initialize(d->rhi.get(), d->target.get());
     d->rendererReady = true;
     d->renderer.setGridLinesVisible(false);
@@ -208,6 +218,30 @@ QImage ImageRenderSession::render(const Scene &scene, OrbitCamera camera, const 
         return {};
     }
     return image;
+}
+
+double ImageRenderSession::frameMilliseconds(const Scene &scene, OrbitCamera camera, int frames, double *gpuMs)
+{
+    if (gpuMs)
+        *gpuMs = -1.0;
+    if (!d || !d->rendererReady || frames <= 0)
+        return -1.0;
+    camera.shiftX = 0.0f;
+    QElapsedTimer timer;
+    timer.start();
+    double gpu = 0.0;
+    int gpuFrames = 0;
+    for (int i = 0; i < frames; ++i) {
+        if (!d->frame(scene, camera, nullptr))
+            return -1.0;
+        if (d->gpuSeconds > 0.0) {
+            gpu += d->gpuSeconds;
+            ++gpuFrames;
+        }
+    }
+    if (gpuMs && gpuFrames > 0)
+        *gpuMs = gpu * 1000.0 / gpuFrames;
+    return double(timer.nsecsElapsed()) / 1e6 / frames;
 }
 
 void ImageRenderSession::end()

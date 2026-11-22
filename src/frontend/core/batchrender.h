@@ -4,12 +4,22 @@
 
 // Rendering from the command line, without the editor window:
 //
-//   Lune.exe --render scene.lune [image.png]
+//   Lune.exe --render scene.lune [image.png | image.pfm]
+//   Lune.exe --export-mitsuba scene.lune folder
 //
 // The scene's final image (what F4 writes) at the frame saved with the scene: from its scene
 // camera (the saved viewport camera without one), at the size of its Render Settings (1920 x
 // 1080 when they follow the viewport), with its exposure, tonemapper and the viewport's Sky
 // and Post toggles. Without a file name it goes where F4 would put it.
 //
+// A .pfm file gets the linear radiance instead (float, no exposure, tonemapping or effects:
+// for comparisons with a path tracer), and stdout gets "frame_ms <ms>", the average time of a
+// frame (30 frames, each waited for), and "gpu_ms <ms>", the GPU's part (where the backend has
+// timestamps).
+//
 // `args`: what follows "--render". Returns the process exit code (0: written).
 int renderFromCommandLine(const QStringList &args);
+
+// The scene as a Mitsuba 3 scene in `folder` (MitsubaExport), from the camera and at the size
+// --render uses. `args`: what follows "--export-mitsuba".
+int exportMitsubaFromCommandLine(const QStringList &args);

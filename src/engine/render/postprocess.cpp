@@ -96,7 +96,7 @@ PostProcessor::Target PostProcessor::newTarget(const QSize &size, QRhiTexture::F
 }
 
 void PostProcessor::resize(const QSize &pixelSize, QRhiTexture::Format hdrFormat, QRhiTexture *depth,
-                           QRhiRenderPassDescriptor *ldrRp)
+                           QRhiRenderPassDescriptor *ldrRp, QRhiTexture::Format ldrFormat)
 {
     m_srbs.clear(); // they point at the old textures
     m_pixelSize = pixelSize;
@@ -112,7 +112,7 @@ void PostProcessor::resize(const QSize &pixelSize, QRhiTexture::Format hdrFormat
         if (i < BloomLevels - 1)
             m_bloomUp[size_t(i)] = newTarget(level, hdrFormat, true);
     }
-    m_ldr = newTarget(pixelSize, QRhiTexture::RGBA8, false);
+    m_ldr = newTarget(pixelSize, ldrFormat, false);
 
     if (!m_layout) {
         using B = QRhiShaderResourceBinding;

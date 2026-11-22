@@ -51,6 +51,7 @@ add_library(lune_engine STATIC
     src/engine/io/meshimport.cpp
     src/engine/io/hdrimage.cpp
     src/engine/io/sceneio.cpp
+    src/engine/io/mitsubaexport.cpp
     src/engine/io/imageloader.cpp
     src/engine/render/camera.cpp
     src/engine/render/renderer.cpp
