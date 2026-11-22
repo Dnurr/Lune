@@ -105,6 +105,7 @@ Resources:
   offset), since the scene's ones sample the textures they write. Clip and blend
   materials cast with all of `mesh.frag`'s bindings (their shader has its declarations),
   with 1x1 stand-ins for the shadow maps, plus the view at binding 20.
+- Spectral tables: bindings 25–27, uploaded once (`SpectralTables`).
 - Refraction: bindings 21–23 (scene color, back faces, scene distance) and the camera at
   the end of the lights block (`sceneViewProj`, `sceneInfo`). These textures are made once
   and resized in place, so the slots' binding sets keep pointing at them.
@@ -253,13 +254,46 @@ screen-sized maps are filled before it goes on with the blend ones:
 `sceneUv(world)` in `mesh.frag` gives a point's texture coordinates in them and its view
 depth, on every backend. A ray entering the front face at view depth `d` and refracted
 travels about `sceneBackFaces.w - d` inside before the back face, where it is refracted
-again and read from `sceneColor` (off screen: from the environment).
+again. From there it marches along the new direction (growing steps, then a bisection)
+until it passes behind `sceneDistance`, and reads `sceneColor` at that point (off screen:
+from the environment). The mip is the larger of the roughness blur and the ray's
+footprint (screen derivatives of where it reads), so the rim of a sphere, which squeezes
+a wide view into a few pixels, doesn't alias.
 
 Limits: one refractive layer (blend surfaces see the opaque scene only, not each other,
 nor particles or fluid volumes, which come later); the back faces are the nearest of all
 closed blend meshes, so overlapping ones share them; open meshes (a pane) have no back
 face and are treated as thin; the copy costs a full-screen copy and its mips per frame,
-only when blend surfaces are drawn.
+only when blend surfaces are drawn; the march only knows the nearest opaque surface per
+pixel, so a ray grazing a surface can flicker between hitting it and passing behind.
+
+## Spectral tables
+
+Refraction and absorption can be computed per wavelength (dispersion, the colors of thick
+glass), and the rest of the frame stays RGB. Two tables make the round trip, bound to
+every mesh (`SpectralTables`, `src/engine/spectral/`):
+
+| Binding | Table | Holds |
+|---|---|---|
+| 25 `spectralCie` | 2D, 471 x 1, RGBA32F | texel i = 360 + i nm: the CIE 1931 colour-matching functions (2 degree observer) in rgb, D65 in a, divided by the integral of y bar x D65 so white integrates to Y = 1 |
+| 26 `spectralRgbTable` | 3D, 64 x 64 x 192, RGBA32F | the Jakob-Hanika coefficients: a color in 0..1 becomes the smooth spectrum `sigmoid(c0 l^2 + c1 l + c2)` (l in nm), 0..1, whose color under D65 is that color |
+| 27 `spectralSampler` | nearest, clamped | both are read with `texelFetch`; the lookups interpolate in full float |
+
+`mesh.frag` reads them with `spectralCieAt(lambda)`, `spectralCoefficients(rgb)` and
+`spectralEval(c, lambda)`, and has `XYZ_TO_LINEAR_SRGB`; its comment shows the integral
+back to RGB. Lune's working space is linear sRGB (Rec.709 primaries, D65 white), the
+space of Mitsuba's and pbrt's sRGB tables, which the table reproduces (same method, same
+resolution), so spectra match the path tracer's.
+
+- The CIE data are the CIE's own data sets at 1 nm (`ciedata.cpp`, generated, with their
+  DOIs), D65 included.
+- The coefficient table (Jakob and Hanika 2019, *A Low-Dimensional Function Space for
+  Efficient Spectral Upsampling*) is optimized at build time by `lune_rgb2spec`
+  (`tools/rgb2spec.cpp`, ~10 s): Gauss-Newton in CIELAB for each of 3 x 64^3 colors,
+  each row walked from the middle outward from the previous solution. It's embedded at
+  `:/spectral/rgb2spec_srgb.bin` (9 MB). Over a 13^3 grid of the RGB cube, the colors come
+  back from their spectra within 0.0005 (`tst_spectral`); on the GPU within ~0.0002.
+- Grays skip the table: the flat spectrum, exact.
 
 ## Viewport shading
 
@@ -531,9 +565,9 @@ Uniform blocks use `std140`, binding 0; textures start at binding 1. Meshes use 
 for the lights block, 2 for the environment block, 3–5 for the environment maps, 6 for
 the shadow block, 7–10 for the shadow atlases, 11–18 for the material textures, 19 for
 the translucency map (20: the shadow view of `shadow_material.vert`) and 21–23 for
-refraction, 24 for the material textures' shared sampler. The material textures are
-images without samplers (`texture2D`), so `mesh.frag` uses 12 sampler slots: Direct3D 11
-has 16 per shader stage. A block shared by
+refraction, 24 for the material textures' shared sampler, 25–27 for the spectral tables
+(two images, one sampler). The material textures are images without samplers
+(`texture2D`), so `mesh.frag` uses 13 sampler slots: Direct3D 11 has 16 per shader stage. A block shared by
 several shaders must be declared identically in each (see `mesh.vert`, `mesh.frag`,
 `outline.vert`, `outline.frag`, `shadow.vert`, `shadow_material.vert`; `mesh.frag` and
 `background.frag` for the environment block).

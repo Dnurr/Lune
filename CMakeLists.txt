@@ -11,6 +11,28 @@ find_package(Qt6 REQUIRED COMPONENTS Gui Widgets ShaderTools)
 include(cmake/dependencies.cmake)
 
 # ---------------------------------------------------------------------------
+# lune_spectral: CIE data and RGB to spectrum uplifting. Plain C++, no Qt, so the
+# build-time table generator below can use it.
+# ---------------------------------------------------------------------------
+add_library(lune_spectral STATIC
+    src/engine/spectral/spectral.cpp
+    src/engine/spectral/ciedata.cpp
+)
+target_include_directories(lune_spectral PUBLIC src)
+
+# lune_rgb2spec: optimizes the RGB to spectrum table at build time (a few seconds).
+add_executable(lune_rgb2spec tools/rgb2spec.cpp)
+target_link_libraries(lune_rgb2spec PRIVATE lune_spectral)
+set(LUNE_RGB2SPEC_TABLE "${CMAKE_CURRENT_BINARY_DIR}/spectral/rgb2spec_srgb.bin")
+add_custom_command(OUTPUT "${LUNE_RGB2SPEC_TABLE}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/spectral"
+    COMMAND lune_rgb2spec 64 "${LUNE_RGB2SPEC_TABLE}"
+    DEPENDS lune_rgb2spec
+    COMMENT "Optimizing the RGB to spectrum table"
+    VERBATIM)
+add_custom_target(lune_rgb2spec_table DEPENDS "${LUNE_RGB2SPEC_TABLE}")
+
+# ---------------------------------------------------------------------------
 # lune_engine: scene data, file formats and rendering. No Qt Widgets.
 # ---------------------------------------------------------------------------
 add_library(lune_engine STATIC
@@ -40,12 +62,13 @@ add_library(lune_engine STATIC
     src/engine/render/particles.cpp
     src/engine/render/fluids.cpp
     src/engine/render/shadernames.cpp
+    src/engine/render/spectraltables.cpp
 )
 # Includes are relative to src/: "engine/scene/scene.h", "frontend/core/selection.h"
 target_include_directories(lune_engine PUBLIC src)
 # QRhi headers (<rhi/qrhi.h>) are semi-public and ship with the GuiPrivate target
 # ShaderTools: node materials compile mesh.frag again at runtime (QShaderBaker)
-target_link_libraries(lune_engine PUBLIC Qt6::Gui Qt6::GuiPrivate PRIVATE cgltf Qt6::ShaderToolsPrivate)
+target_link_libraries(lune_engine PUBLIC Qt6::Gui Qt6::GuiPrivate lune_spectral PRIVATE cgltf Qt6::ShaderToolsPrivate)
 
 # ---------------------------------------------------------------------------
 # lune_editor_core: editor logic that doesn't need widgets (selection, undo
@@ -162,6 +185,17 @@ qt6_add_shaders(Lune "shaders"
         src/engine/render/shaders/fluid_shadow.vert
         src/engine/render/shaders/fluid_shadow.frag
 )
+# The RGB to spectrum table, made by lune_rgb2spec above: :/spectral/rgb2spec_srgb.bin
+# (SpectralTables). Floats don't compress, so it's stored as is.
+set_source_files_properties("${LUNE_RGB2SPEC_TABLE}" PROPERTIES GENERATED TRUE)
+add_dependencies(Lune lune_rgb2spec_table)
+qt_add_resources(Lune "spectral"
+    PREFIX "/spectral"
+    BASE "${CMAKE_CURRENT_BINARY_DIR}/spectral"
+    OPTIONS --no-compress
+    FILES "${LUNE_RGB2SPEC_TABLE}"
+)
+
 # Compute shaders need GLSL ES 3.1 / GLSL 4.3 where the backend is OpenGL.
 qt6_add_shaders(Lune "compute_shaders"
     PREFIX "/shaders"

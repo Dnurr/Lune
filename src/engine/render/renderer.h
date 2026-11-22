@@ -18,6 +18,7 @@
 #include "particles.h"
 #include "postprocess.h"
 #include "shadowmaps.h"
+#include "spectraltables.h"
 #include "texturecache.h"
 
 class OrbitCamera;
@@ -303,6 +304,7 @@ private:
     ShadowMaps m_shadows; // shadow atlases, bindings 6..10 of every mesh SRB
     TextureCache m_textures; // material images, bindings 11..18 of the mesh SRBs
 
+    SpectralTables m_spectral; // CIE functions and RGB to spectrum table, bindings 25..27
     IblMaps m_ibl; // environment cubemaps and BRDF LUT, bindings 3..5 of every mesh SRB
 
     PostProcessor m_post; // post-processing targets and passes

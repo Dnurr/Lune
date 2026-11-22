@@ -202,6 +202,8 @@ GltfMaterial readMaterial(const cgltf_data *data, const cgltf_material &m, const
         if (m.volume.attenuation_distance > 0.0f && m.volume.attenuation_distance < 1e30f)
             g.attenuationDistance = m.volume.attenuation_distance;
     }
+    if (m.has_dispersion)
+        g.dispersion = m.dispersion.dispersion;
     return g;
 }
 

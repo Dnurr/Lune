@@ -69,8 +69,11 @@ NodeType outputNode()
     PortDesc transmission { QStringLiteral("transmission"), PortType::Float, false, true, 0.0f, 0.0, 1.0, true };
     PortDesc attenuationColor { QStringLiteral("attenuationColor"), PortType::Vec3, true, true, QVector3D(1.0f, 1.0f, 1.0f) };
     PortDesc attenuationDistance { QStringLiteral("attenuationDistance"), PortType::Float, false, true, 1.0f, 0.01, 10.0, true };
-    t.inputs = { baseColor, roughness, metallic, normal, occlusion, emission, alpha, absorption,
-                 subsurface, subsurfaceColor, subsurfaceRadius, ior, transmission, attenuationColor, attenuationDistance };
+    // Spectral refraction: how much the ior changes with the wavelength (20 / Abbe number,
+    // glTF's KHR_materials_dispersion); 0 = none.
+    PortDesc dispersion { QStringLiteral("dispersion"), PortType::Float, false, true, 0.0f, 0.0, 1.0, true };
+    t.inputs = { baseColor, roughness, metallic, normal, occlusion, emission, alpha, absorption, subsurface,
+                 subsurfaceColor, subsurfaceRadius, ior, transmission, attenuationColor, attenuationDistance, dispersion };
     return t;
 }
 

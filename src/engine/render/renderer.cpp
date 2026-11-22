@@ -165,6 +165,7 @@ void Renderer::initialize(QRhi *rhi, QRhiRenderTarget *target)
         m_shadows.initialize(m_rhi);
         m_fluids.setShadowMaps(&m_shadows);
         m_textures.initialize(m_rhi);
+        m_spectral.initialize(m_rhi);
 
         // Screen-sized textures every mesh binding set references: made here (1x1), resized
         // in place by createSizeDependentResources().
@@ -505,6 +506,7 @@ void Renderer::release()
     m_distanceRt.reset();
     m_distanceTex.reset();
     m_distanceRp.reset();
+    m_spectral.release();
     m_distanceUbuf.reset();
     m_sceneKeepRt.reset();
     m_sceneKeepRp.reset();
@@ -803,6 +805,10 @@ QList<QRhiShaderResourceBinding> Renderer::meshBindings(QRhiBuffer *entityUnifor
     b.append(B::sampledTexture(22, fs, m_backFaceTex.get(), m_sampler.get()));
     b.append(B::sampledTexture(23, fs, m_distanceTex ? m_distanceTex.get() : m_textures.fallback(TextureFallback::White),
                                m_sampler.get()));
+    // Spectral tables: two images sharing a nearest sampler (read with texelFetch).
+    b.append(B::texture(25, fs, m_spectral.cie()));
+    b.append(B::texture(26, fs, m_spectral.table()));
+    b.append(B::sampler(27, fs, m_spectral.sampler()));
     return b;
 }
 
@@ -851,6 +857,7 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
 
     QRhiResourceUpdateBatch *rub = m_rhi->nextResourceUpdateBatch();
     m_textures.beginFrame(rub); // images decoded since the last frame
+    m_spectral.upload(rub);     // once
     if (m_textures.takeErrorsChanged())
         m_materialErrorsChanged = true; // the UI shows image errors with the material's
     const QSize blurSize = m_blurA->pixelSize();

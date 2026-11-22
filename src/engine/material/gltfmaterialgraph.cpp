@@ -183,6 +183,8 @@ NodeGraph graphFromGltf(const GltfMaterial &m, const NodeLibrary &library)
         b.setOutput(QStringLiteral("attenuationColor"), toSRGB(m.attenuationColor));
         b.setOutput(QStringLiteral("attenuationDistance"), m.attenuationDistance);
     }
+    if (m.dispersion > 0.0f)
+        b.setOutput(QStringLiteral("dispersion"), m.dispersion);
 
     // Emission
     if (!m.emissiveFactor.isNull()) {

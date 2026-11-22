@@ -87,6 +87,10 @@ For blend materials, glass and liquids that bend what's behind them:
   traveling that far (world units) inside, like glTF's volume extension. Thick parts get
   darker and more saturated than thin ones (Beer-Lambert).
 
+- **dispersion** (default 0): how much the ior changes with the wavelength, splitting
+  white light into colors; glTF's convention, 20 divided by the Abbe number (about 0.33
+  for crown glass, 0.36 diamond, 1 for dense flint).
+
 They take effect once `mesh.frag` uses them (see [below](#refraction-in-meshfrag)). The
 renderer side is in [rendering.md](rendering.md#refraction).
 
@@ -105,6 +109,7 @@ to the scene as node graphs and puts them in the new entity's slots, in one undo
 | `alphaMode` MASK / BLEND, `alphaCutoff` | alpha mode Clip / Blend and its cutoff; base color texture's alpha x base color factor's alpha, into Alpha (OPAQUE leaves alpha unlinked) |
 | `KHR_materials_transmission` | transmission factor (x R of its texture) into Transmission; the material becomes Blend |
 | `KHR_materials_ior`, `KHR_materials_volume` | IOR; attenuation color and distance (the thickness factor is not read: the renderer measures the thickness) |
+| `KHR_materials_dispersion` | dispersion |
 
 Factors of 1 add no Multiply node; without a texture the factor is the output's value.
 Images inside the file (`.glb`, data URIs) are referenced as `model.glb#image<N>`.
@@ -264,14 +269,33 @@ A `TODO` at the end of `main()` marks the place. The steps of a two-interface re
 3. **Exit**: refract again with the back face's normal (pointing out, so flip it):
    `T2 = refract(T1, -Nback, ior)`; zero means total internal reflection (reflect instead,
    or fall back to the environment).
-4. **Read**: project a point a little along `T2` with `sceneUv()` and sample `sceneColor`
-   there; the lod from the roughness blurs it (mips up to `sceneInfo.w`). Off screen or
+4. **Read**: march along `T2` until a point is behind `sceneDistance` (its `sceneUv().z`
+   larger than the map at its uv), refine it with a bisection, and sample `sceneColor`
+   there; the lod from the roughness blurs it (mips up to `sceneInfo.w`), the lod from the
+   screen derivatives of the read position keeps it from aliasing. Off screen or
    behind the camera: `prefilteredMap` in direction `T2`.
 5. **Absorb**: Beer-Lambert over the distance inside, `exp(-sigma * d)` with
    `sigma = -log(attenuationColor) / attenuationDistance`.
 6. **Combine**: Fresnel decides how much is reflected (the specular and environment terms
    already there) and how much goes through; the transmitted light replaces the diffuse
    share by `transmission`. Write alpha 1: the scene behind is already in the color.
+
+### Spectral refraction in mesh.frag
+
+With the spectral tables (declared under `sceneUv()`, see
+[rendering.md](rendering.md#spectral-tables)) steps 3–5 can run per wavelength, for N
+wavelengths spread over 360..830 nm (jittered per pixel, so few are enough):
+
+1. **Dispersion**: the ior at each wavelength from `surf.ior` (at 587.6 nm) and
+   `surf.dispersion` (20 / Abbe number), e.g. Cauchy's `n = A + B / lambda^2` fitted to
+   the Abbe number's definition (the comment on `surf.dispersion` has it). Each
+   wavelength refracts its own way and reads `sceneColor` at its own point.
+2. **Absorption**: `attenuationColor` as a spectrum,
+   `spectralEval(spectralCoefficients(c), lambda)`, gives `sigma(lambda)` the same way as
+   in RGB.
+3. **Back to RGB**: the light read for each wavelength, uplifted (it can be brighter than
+   1: see the comment in `mesh.frag`), times the absorption, weighted with
+   `spectralCieAt()` and summed; `XYZ_TO_LINEAR_SRGB` turns the sum into the color.
 
 ### Normal maps
 

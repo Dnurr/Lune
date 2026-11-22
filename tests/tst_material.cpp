@@ -169,7 +169,8 @@ private slots:
         QVERIFY(c.code.contains("s.transmission = materialParams[12].x;"));
         QVERIFY(c.code.contains("s.attenuationColor = materialParams[13].xyz;"));
         QVERIFY(c.code.contains("s.attenuationDistance = materialParams[14].x;"));
-        QCOMPARE(int(c.params.size()), 15);
+        QVERIFY(c.code.contains("s.dispersion = materialParams[15].x;"));
+        QCOMPARE(int(c.params.size()), 16);
         QVERIFY(c.params[9].color);
         QVERIFY(c.params[13].color);
         QVERIFY(c.params[1].color);
@@ -589,6 +590,7 @@ void node_oldsampler(sampler2D image, out vec3 color) { color = vec3(0.0); }
         m.ior = 1.33f;
         m.attenuationColor = QVector3D(1.0f, 0.5f, 0.25f);
         m.attenuationDistance = 0.2f;
+        m.dispersion = 0.33f;
         NodeGraph g = graphFromGltf(m, lib);
         int out = 0;
         for (const GraphNode &n : g.nodes)
@@ -597,6 +599,7 @@ void node_oldsampler(sampler2D image, out vec3 color) { color = vec3(0.0); }
         QCOMPARE(g.node(out)->values["transmission"].toFloat(), 0.9f);
         QCOMPARE(g.node(out)->values["ior"].toFloat(), 1.33f);
         QCOMPARE(g.node(out)->values["attenuationDistance"].toFloat(), 0.2f);
+        QCOMPARE(g.node(out)->values["dispersion"].toFloat(), 0.33f);
         const QVector3D c = g.node(out)->values["attenuationColor"].value<QVector3D>();
         QCOMPARE(c.x(), 1.0f); // stored sRGB
         QVERIFY(c.y() > 0.5f && c.z() > 0.25f);
@@ -615,6 +618,9 @@ void node_oldsampler(sampler2D image, out vec3 color) { color = vec3(0.0); }
         m.attenuationDistance = 0.0f;
         g = graphFromGltf(m, lib);
         QVERIFY(!g.node(out)->values.contains("attenuationDistance"));
+        m.dispersion = 0.0f;
+        g = graphFromGltf(m, lib);
+        QVERIFY(!g.node(out)->values.contains("dispersion"));
     }
 };
 

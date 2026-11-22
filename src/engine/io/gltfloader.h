@@ -28,12 +28,14 @@ struct GltfMaterial
     // Alpha: baseColorFactor.w times the base color texture's alpha.
     enum Alpha { Opaque, Mask, Blend } alphaMode = Opaque;
     float alphaCutoff = 0.5f;                // Mask: alpha below it is cut away
-    // KHR_materials_transmission, _ior, _volume (thickness is not read: the renderer measures it).
+    // KHR_materials_transmission, _ior, _volume (thickness is not read: the renderer measures it),
+    // _dispersion.
     float transmissionFactor = 0.0f;
     QString transmissionTexture;             // linear: R = transmission
     float ior = 1.5f;
     QVector3D attenuationColor { 1, 1, 1 };  // linear
     float attenuationDistance = 0.0f;        // world units; 0 = none (glTF: infinite)
+    float dispersion = 0.0f;                 // 20 / Abbe number; 0 = none
 };
 
 struct GltfModel
