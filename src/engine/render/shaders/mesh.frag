@@ -572,6 +572,100 @@ vec3 debugValue(vec3 value)
     return mix(value / 12.92, pow((value + 0.055) / 1.055, vec3(2.4)), step(0.04045, value));
 }
 
+float Cauchy(float ior, float dispersion, float lambda)
+{
+    float lambdaUm = lambda * 1e-3;
+
+    const float invLambda = 1.0 / (0.5876 * 0.5876);
+    const float invDiff   = 1.0 / (1.0 / (0.4861 * 0.4861) - 1.0 / (0.6563 * 0.6563));
+
+    float invV = dispersion * 0.05;
+
+    float b = (ior - 1.0) * invV * invDiff;
+    float a = ior - b * invLambda;
+
+    return a + b / (lambdaUm * lambdaUm);
+}
+
+vec3 RefractedLight(vec3 V, vec3 N, float ior, float roughness, vec4 back, float thick)
+{
+    vec3 t1 = refract(-V, N, 1.0 / ior);
+    vec3 front = sceneUv(v_world);
+    vec3 P1 = v_world + t1 * thick;
+    vec3 Nb = textureLod(sceneBackFaces, sceneUv(P1).xy, 0.0).xyz;
+    vec3 t2 = -V;
+    if (back.w > 0.0 && dot(Nb, Nb) > 0.5)
+    {
+        Nb = normalize(Nb);
+        t2 = refract(t1, -Nb, ior);
+        if (dot(t2, t2) < 1e-6) t2 = reflect(t1, -Nb);
+    }
+
+    // Where the ray leaving the back face meets the opaque scene: march along t2 and stop
+    // at the first point that is farther from the camera than the scene at its pixel.
+    // The steps grow (finer near the glass, reaching ~20 units in 24 steps), then a
+    // bisection between the last point in front and the first one behind sharpens the
+    // edges. Without the scene distance there's nothing to compare with: a fixed distance.
+    float behind = 1.0;
+    if (sceneInfo.z > 0.5)
+    {
+        float sFront = 0.0;     // last distance along t2 still in front of the scene
+        float sBack = -1.0;     // first one behind it (< 0: not found)
+        float s = 0.0;
+        float stepLen = 0.05;
+        for (int k = 0; k < 24; k++)
+        {
+            s += stepLen;
+            stepLen *= 1.2;
+            vec3 q = sceneUv(P1 + t2 * s);
+            if (q.z <= 0.0 || any(lessThan(q.xy, vec2(0.0))) || any(greaterThan(q.xy, vec2(1.0))))
+                break;          // off screen: the environment answers below
+            if (q.z > textureLod(sceneDistance, q.xy, 0.0).r)
+            {
+                sBack = s;
+                break;
+            }
+            sFront = s;
+        }
+        if (sBack > 0.0)
+        {
+            for (int k = 0; k < 5; k++)
+            {
+                float mid = 0.5 * (sFront + sBack);
+                vec3 q = sceneUv(P1 + t2 * mid);
+                if (q.z > textureLod(sceneDistance, q.xy, 0.0).r) sBack = mid;
+                else sFront = mid;
+            }
+            behind = sBack;
+        }
+        else
+        {
+            behind = max(s, 1.0); // nothing hit: as far as the march went
+        }
+    }
+    vec3 P2 = P1 + t2 * behind;
+    vec3 proj = sceneUv(P2);
+
+    // Blur: a cone of width roughness^2 over the path after the front face, in pixels.
+    float spread = roughness * roughness;
+    float radius = (thick + behind) * spread;
+    vec3 side = normalize(cross(V, abs(V.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+    float pixels = length((sceneUv(P2 + side * radius).xy - proj.xy) * viewport.xy);
+
+    // Anti-aliasing: near the rim neighbouring pixels read far-apart texels of sceneColor
+    // (the sphere squeezes a wide view into a few pixels); pick the mip whose texels are
+    // that far apart, as the GPU does on its own for ordinary textures.
+    vec2 du = dFdx(proj.xy) * viewport.xy;
+    vec2 dv = dFdy(proj.xy) * viewport.xy;
+    float footprint = sqrt(max(dot(du, du), dot(dv, dv)));
+
+    float lod = clamp(log2(max(max(pixels, footprint), 1.0)), 0.0, sceneInfo.w);
+
+    bool onScreen = proj.z > 0.0 && all(greaterThan(proj.xy, vec2(0.0))) && all(lessThan(proj.xy, vec2(1.0)));
+    return onScreen ? textureLod(sceneColor, proj.xy, lod).rgb
+               : textureLod(prefilteredMap, toEnvironment(t2), roughness * envParams.y).rgb * envParams.x;
+}
+
 // Cook-Torrance PBR Model
 void main()
 {
@@ -631,6 +725,8 @@ void main()
     vec3 diffuse = vec3(0.0);
     vec3 specular = vec3(0.0);
 
+    vec3 F = vec3(0.0);
+
     for (int i = 0; i < lightCount.x; i++)
     {
         vec3 radiance = lights[i].color.rgb * lights[i].color.w;
@@ -649,7 +745,7 @@ void main()
 
         float D = DistGGX(N, H, roughness * roughness);
         float G = GeomSmith(N, V, L, (roughness + 1.0) * (roughness + 1.0) / 8.0);
-        vec3 F = Fresnel(max(dot(H, V), 0.0), F0);
+        F = Fresnel(max(dot(H, V), 0.0), F0);
 
         float NdotL = max(dot(N, L), 0.0);
         
@@ -704,89 +800,43 @@ void main()
     float outAlpha = surf.alpha;
     if (material.w > 1.5 && sceneInfo.y > 0.5 && surf.transmission > 0.0)
     {
-        vec3 t1 = refract(-V, N, 1.0 / surf.ior);
         vec3 front = sceneUv(v_world);
         vec4 back = textureLod(sceneBackFaces, front.xy, 0.0);
         float thick = back.w > 0.0 ? max(back.w - front.z, 0.0) : 0.0;
-        vec3 P1 = v_world + t1 * thick;
-        vec3 Nb = textureLod(sceneBackFaces, sceneUv(P1).xy, 0.0).xyz;
-        vec3 t2 = -V;
-        if (back.w > 0.0 && dot(Nb, Nb) > 0.5)
+
+        vec3 transmitted;
+        if (surf.dispersion <= 0.0)
         {
-            Nb = normalize(Nb);
-            t2 = refract(t1, -Nb, surf.ior);
-            if (dot(t2, t2) < 1e-6) t2 = reflect(t1, -Nb);
+            vec3 sc = RefractedLight(V, N, surf.ior, surf.roughness, back, thick);
+            vec3 sigma = -log(max(surf.attenuationColor, vec3(1e-4))) / surf.attenuationDistance;
+            transmitted = sc * exp(-sigma * thick);
+        }
+        else
+        {
+            const int SAMPLES = 16;
+            float size = (SPECTRAL_LAMBDA_MAX - SPECTRAL_LAMBDA_MIN) / float(SAMPLES);
+            vec3 cAtt = spectralCoefficients(clamp(surf.attenuationColor, 0.0, 1.0));
+            vec3 xyz = vec3(0.0);
+            vec3 white = vec3(0.0);
+            for (int i = 0; i < SAMPLES; i++)
+            {
+                float lambda = SPECTRAL_LAMBDA_MIN + (float(i) + 0.5) * size;
+                vec3 sc = RefractedLight(V, N, Cauchy(surf.ior, surf.dispersion, lambda), surf.roughness, back, thick);
+
+                float m = 2.0 * max(max(max(sc.r, sc.g), sc.b), 1e-6);
+                float S = spectralEval(spectralCoefficients(sc / m), lambda) * m;
+
+                float sigma = -log(max(spectralEval(cAtt, lambda), 1e-4)) / surf.attenuationDistance;
+                S *= exp(-sigma * thick);
+
+                vec4 cie = spectralCieAt(lambda);
+                xyz += cie.xyz * cie.w * S;
+                white += cie.xyz * cie.w;
+            }
+            transmitted = (XYZ_TO_LINEAR_SRGB * xyz) / (XYZ_TO_LINEAR_SRGB * white);
         }
 
-        // Where the ray leaving the back face meets the opaque scene: march along t2 and stop
-        // at the first point that is farther from the camera than the scene at its pixel.
-        // The steps grow (finer near the glass, reaching ~20 units in 24 steps), then a
-        // bisection between the last point in front and the first one behind sharpens the
-        // edges. Without the scene distance there's nothing to compare with: a fixed distance.
-        float behind = 1.0;
-        if (sceneInfo.z > 0.5)
-        {
-            float sFront = 0.0;     // last distance along t2 still in front of the scene
-            float sBack = -1.0;     // first one behind it (< 0: not found)
-            float s = 0.0;
-            float stepLen = 0.05;
-            for (int k = 0; k < 24; k++)
-            {
-                s += stepLen;
-                stepLen *= 1.2;
-                vec3 q = sceneUv(P1 + t2 * s);
-                if (q.z <= 0.0 || any(lessThan(q.xy, vec2(0.0))) || any(greaterThan(q.xy, vec2(1.0))))
-                    break;          // off screen: the environment answers below
-                if (q.z > textureLod(sceneDistance, q.xy, 0.0).r)
-                {
-                    sBack = s;
-                    break;
-                }
-                sFront = s;
-            }
-            if (sBack > 0.0)
-            {
-                for (int k = 0; k < 5; k++)
-                {
-                    float mid = 0.5 * (sFront + sBack);
-                    vec3 q = sceneUv(P1 + t2 * mid);
-                    if (q.z > textureLod(sceneDistance, q.xy, 0.0).r) sBack = mid;
-                    else sFront = mid;
-                }
-                behind = sBack;
-            }
-            else
-            {
-                behind = max(s, 1.0); // nothing hit: as far as the march went
-            }
-        }
-        vec3 P2 = P1 + t2 * behind;
-        vec3 proj = sceneUv(P2);
-
-        // Blur: a cone of width roughness^2 over the path after the front face, in pixels.
-        float spread = surf.roughness * surf.roughness;
-        float radius = (thick + behind) * spread;
-        vec3 side = normalize(cross(V, abs(V.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
-        float pixels = length((sceneUv(P2 + side * radius).xy - proj.xy) * viewport.xy);
-
-        // Anti-aliasing: near the rim neighbouring pixels read far-apart texels of sceneColor
-        // (the sphere squeezes a wide view into a few pixels); pick the mip whose texels are
-        // that far apart, as the GPU does on its own for ordinary textures.
-        vec2 du = dFdx(proj.xy) * viewport.xy;
-        vec2 dv = dFdy(proj.xy) * viewport.xy;
-        float footprint = sqrt(max(dot(du, du), dot(dv, dv)));
-
-        float lod = clamp(log2(max(max(pixels, footprint), 1.0)), 0.0, sceneInfo.w);
-
-        bool onScreen = proj.z > 0.0 && all(greaterThan(proj.xy, vec2(0.0))) && all(lessThan(proj.xy, vec2(1.0)));
-        vec3 sc = onScreen ? textureLod(sceneColor, proj.xy, lod).rgb
-                   : textureLod(prefilteredMap, toEnvironment(t2), surf.roughness * envParams.y).rgb * envParams.x;
-        vec3 sigma = -log(max(surf.attenuationColor, vec3(1e-4))) / surf.attenuationDistance;
-        vec3 bl = exp(-sigma * thick);
-
-        vec3 transmitted = sc * bl * (1.0 - kS);
-        diffuse = mix(diffuse, transmitted, surf.transmission);
-        outAlpha = 1.0;
+        diffuse = mix(diffuse, transmitted * (1.0 - kS), surf.transmission);
     }
     
     final += diffuse + specular;
