@@ -167,7 +167,7 @@ Smoke, fire, dust and other gas simulations on a 3D grid (Eulerian), rendered by
 ## 7. Translucent materials and spectral rendering (current phase)
 
 Glass, liquids and smoke rendered in real time without a path tracer, validated against one
-(Mitsuba): the internship theme. Spectral only where it shows (refraction, absorption,
+(Mitsuba). Spectral only where it shows (refraction, absorption,
 dispersion); the rest of the frame stays RGB.
 
 - [x] Scene color behind transparent objects: a copy of the opaque scene with mips, back-face depth and normals of closed blend meshes, the scene's view depth (Claude)
@@ -181,6 +181,12 @@ dispersion); the rest of the frame stays RGB.
 - [ ] Caustics from refractive objects: caustic maps from the light (both)
   - [x] Views fitted to the glass, glass and receiver maps from the light, photon splatting, the map in mesh.frag's bindings (Claude)
   - [ ] The photon's path through the glass, and the map in the shading (Author)
+- [ ] Hybrid rendering: compute ray tracing against a BVH of the glass only, for the specular
+      paths rasterization approximates (exact exits, internal bounces, glass behind glass):
+      caustic photons first, then refraction from the camera. Compared on each scene:
+      screen space vs traced vs Mitsuba, error against time
+  - [ ] BVH of the glass meshes (SAH, built on the CPU), storage buffers, instance transforms, the compute passes (Claude)
+  - [ ] BVH traversal, ray-triangle intersection, the paths (refraction, Fresnel, bounces) (Author)
 
 ## 8. Output
 
