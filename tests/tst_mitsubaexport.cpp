@@ -122,6 +122,14 @@ private slots:
         QVERIFY(xml.contains(QStringLiteral("<rgb name=\"intensity\" value=\"5, 5, 5\"/>")));
         // No environment entity: Lune shows the editor sky, so the environment is hidden.
         QVERIFY(xml.contains(QStringLiteral("<boolean name=\"hide_emitters\" value=\"true\"/>")));
+        // The markers the comparison splits the emitters with, around the right ones.
+        const qsizetype envBegin = xml.indexOf(QStringLiteral("<!-- lune:environment begin -->"));
+        const qsizetype envEnd = xml.indexOf(QStringLiteral("<!-- lune:environment end -->"));
+        const qsizetype lightsBegin = xml.indexOf(QStringLiteral("<!-- lune:lights begin -->"));
+        const qsizetype lightsEnd = xml.indexOf(QStringLiteral("<!-- lune:lights end -->"));
+        QVERIFY(envBegin >= 0 && envEnd > envBegin && lightsBegin > envEnd && lightsEnd > lightsBegin);
+        QVERIFY(xml.mid(envBegin, envEnd - envBegin).contains(QStringLiteral("type=\"envmap\"")));
+        QVERIFY(xml.mid(lightsBegin, lightsEnd - lightsBegin).contains(QStringLiteral("<emitter type=\"point\">")));
 
         // The cube's 24 vertices and 12 triangles.
         const QString ply = dir.filePath(QStringLiteral("meshes/000.ply"));

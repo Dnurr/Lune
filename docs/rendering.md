@@ -557,6 +557,35 @@ space as PLY, the environment as `environment.hdr`, and `lune_mitsuba.json`. In 
 3. Mitsuba renders at 16, 32, ... samples per pixel, timed, for the error against the
    reference over time.
 
+**Light through glass.** A path tracer reaches a light by aiming a shadow ray at it, and
+the shadow ray stops at any surface, glass included. It finds light that comes through glass
+only by chance: a bounce off the floor has to hit the light itself. For a small sphere that
+converges very slowly (at 2048 spp the shadow of clear glass is still nearly black); for a
+point or a sun it never happens. So by default the reference is a hybrid, chosen per pixel by
+what the camera sees first (`MitsubaScene` in the script):
+
+- glass, transparent surfaces and the background: the path tracer, with every light;
+- any other surface: the path tracer with only the environment, plus Mitsuba's particle
+  tracer (`ptracer`) with the other lights. The particle tracer follows light from the
+  lights, so it finds the light that comes through glass, shadows and caustics included.
+
+The exporter marks the environment and the lights in `scene.xml`
+(`<!-- lune:environment begin -->`, `<!-- lune:lights begin -->`) so the script can render
+them apart. The split has three reasons:
+
+- the particle tracer can't see glass from the camera;
+- its environment light is several times too bright (Mitsuba 3.9);
+- with the other lights it matches the path tracer exactly (checked on the lit floor).
+
+Its limits, which the script prints and `report.json` lists:
+
+- it ignores media, so the shadow of absorbing glass is too bright: validate caustics with
+  clear glass (`demos/glass_caustics.lune`);
+- it ignores the sensor's band, so it runs once, with glass at its base ior, and caustics have
+  no dispersion.
+
+`--no-hybrid` renders with the path tracer only.
+
 It writes `lune.png` and `mitsuba.png` through the scene's own tonemapper and exposure,
 `difference.png`, `compare.png` (the three side by side), `error_vs_time.png`, `report.json`
 and the linear images. The errors are measured on linear radiance, over the pixels Mitsuba
@@ -580,8 +609,8 @@ Mitsuba has no wheels for Python 3.14 yet. The CUDA variant needs an NVIDIA GPU,
 variant needs LLVM installed.
 
 Times: Lune's is the GPU time of one frame. Mitsuba's is wall time after its kernels are
-compiled. In banded renders this includes about 0.2 s of overhead per band, which is why
-its curve starts at about 3 s.
+compiled, for every render the reference needs (hybrid: three). In banded renders this
+includes about 0.2 s of overhead per band, which is why its curve then starts at about 3 s.
 
 ## Glass panels
 

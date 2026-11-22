@@ -15,6 +15,9 @@ class Scene;
 //   environment.hdr    the environment (its image, or Lune's sky/ground gradient)
 //   lune_mitsuba.json  what scene.xml can't say: size, background, the dispersive materials
 //
+// In scene.xml the environment and the lights sit between "<!-- lune:environment begin/end -->"
+// and "<!-- lune:lights begin/end -->" comments, so the comparison can render them apart.
+//
 // What maps to what:
 //   camera             perspective, the same eye, direction, up, vertical field of view
 //   point light        a sphere of radius `size` with the same intensity, linear color x

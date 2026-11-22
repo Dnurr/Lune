@@ -454,12 +454,15 @@ bool write(const Scene &scene, const OrbitCamera &camera, const QSize &size, boo
     o << "            <string name=\"values\" value=\"1, 1\"/>\n";
     o << "        </spectrum>\n";
     o << "    </sensor>\n\n";
+    // The markers let tools/compare_mitsuba.py render the environment and the lights apart.
+    o << "    <!-- lune:environment begin -->\n";
     o << "    <emitter type=\"envmap\">\n";
     o << "        <string name=\"filename\" value=\"environment.hdr\"/>\n";
     o << "        <float name=\"scale\" value=\"" << num(environment.intensity) << "\"/>\n";
     o << "        <transform name=\"to_world\">\n            <matrix value=\"" << envMatrix.join(QLatin1Char(' ')) << "\"/>\n        </transform>\n";
-    o << "    </emitter>\n\n";
-    o << lights << "\n" << shapes;
+    o << "    </emitter>\n";
+    o << "    <!-- lune:environment end -->\n\n";
+    o << "    <!-- lune:lights begin -->\n" << lights << "    <!-- lune:lights end -->\n\n" << shapes;
     o << "</scene>\n";
     o.flush();
 

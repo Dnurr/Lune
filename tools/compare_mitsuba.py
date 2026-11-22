@@ -4,10 +4,9 @@
 
 1. Lune exports the scene for Mitsuba (Lune.exe --export-mitsuba) and renders its linear
    radiance (Lune.exe --render out.pfm), printing its frame time.
-2. Mitsuba renders the reference (a spectral variant; on the GPU when it can). Mitsuba's
-   dielectric has no spectral ior, so dispersive glass is rendered in wavelength bands: each band
-   a render whose sensor sees only that band and whose glass has the ior of the band's middle
-   (Cauchy, as mesh.frag); the bands add up to the image.
+2. Mitsuba renders the reference (a spectral variant; on the GPU when it can): path tracing,
+   with the light that reaches surfaces through glass (shadows, caustics) from a particle
+   tracer, and dispersive glass in wavelength bands (see MitsubaScene).
 3. Mitsuba renders again at fewer samples per pixel, timed: its error (relative MSE)
    against the reference over time, next to Lune's error and the GPU time of its frame.
 
@@ -30,6 +29,7 @@ images.
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -127,46 +127,128 @@ def pick_variant(mi, wanted):
     sys.exit('No spectral Mitsuba variant could be set.')
 
 
-class MitsubaScene:
-    """The exported scene: one Mitsuba scene, or one per wavelength band with dispersion."""
+PASS_SPP = 256  # samples per render call: Dr.Jit runs out of memory on large ones (ptracer)
 
-    def __init__(self, mi, folder, bands):
+
+def _drop_block(xml, tag):
+    """scene.xml without what MitsubaExport put between <!-- lune:<tag> begin/end -->."""
+    return re.sub(rf'<!-- lune:{tag} begin -->.*?<!-- lune:{tag} end -->', '', xml, flags=re.S)
+
+
+class MitsubaScene:
+    """The exported scene as Mitsuba renders it: the reference and its timed renders.
+
+    Hybrid (the default): a path tracer can't find light that reaches a surface through glass
+    from a small light (a sphere: rarely, its shadow converges very slowly) or a point or
+    directional one (never: its shadow stays black). A particle tracer (ptracer) follows light
+    from the lights instead, and finds those paths and their caustics, but can't see glass
+    from the camera, and its environment light is wrong (several times too bright: Mitsuba
+    3.9). So the reference is, per pixel, by what the camera sees first:
+        glass, transparent surfaces, background   path tracer, every light
+        any other surface                         path tracer with the environment only
+                                                  + particle tracer with the other lights
+    The particle tracer ignores media (no absorption inside glass: absorbing glass's shadow
+    is too bright) and the sensor's spectral band (it runs once, glass at its base ior: no
+    dispersion in caustics).
+
+    Dispersive glass: Mitsuba's dielectric has no spectral ior, so the path-traced parts are
+    rendered in wavelength bands, each with a sensor that sees only its band and glass with
+    the ior of the band's middle (Cauchy, as mesh.frag); the bands add up to the image.
+    """
+
+    def __init__(self, mi, folder, bands, hybrid=True):
         self.mi = mi
-        info = json.load(open(os.path.join(folder, 'lune_mitsuba.json')))
-        self.info = info
-        xml = os.path.join(folder, 'scene.xml')
-        dispersive = info.get('dispersive', [])
-        if not dispersive:
-            self.scenes = [mi.load_file(xml)]
-            self.bands = []
-            return
-        lo, hi = 360.0, 830.0
-        edges = np.linspace(lo, hi, bands + 1)
-        self.bands = list(zip(edges[:-1], edges[1:]))
-        self.scenes = []
-        for a, b in self.bands:
-            lam = 0.5 * (a + b) * 1e-3
-            params = {'wmin': str(a), 'wmax': str(b)}
-            for d in dispersive:
-                params[d['parameter']] = str(d['a'] + d['b'] / (lam * lam))
-            self.scenes.append(mi.load_file(xml, **params))
+        self.info = json.load(open(os.path.join(folder, 'lune_mitsuba.json')))
+        xml_path = os.path.join(folder, 'scene.xml')
+        xml = open(xml_path, encoding='utf-8').read()
+        self.hybrid = hybrid and '<!-- lune:lights begin -->' in xml
+        dispersive = self.info.get('dispersive', [])
+
+        self.bands = []
+        band_params = [{}]
+        if dispersive:
+            edges = np.linspace(360.0, 830.0, bands + 1)
+            self.bands = list(zip(edges[:-1], edges[1:]))
+            band_params = []
+            for a, b in self.bands:
+                lam = 0.5 * (a + b) * 1e-3
+                params = {'wmin': str(a), 'wmax': str(b)}
+                for d in dispersive:
+                    params[d['parameter']] = str(d['a'] + d['b'] / (lam * lam))
+                band_params.append(params)
+
+        def load(path):
+            return [mi.load_file(path, **p) for p in band_params]
+
+        self.full = load(xml_path)
+        self.env = self.lights = None
+        self.surface = None
+        if self.hybrid:
+            env_xml = re.sub(r'\s*<emitter type="area">.*?</emitter>', '', _drop_block(xml, 'lights'), flags=re.S)
+            env_path = os.path.join(folder, 'scene_environment.xml')
+            open(env_path, 'w', encoding='utf-8').write(env_xml)
+            self.env = load(env_path)
+            lights_xml = re.sub(r'<integrator type="\w+">', '<integrator type="ptracer">',
+                                _drop_block(xml, 'environment'))
+            lights_path = os.path.join(folder, 'scene_lights.xml')
+            open(lights_path, 'w', encoding='utf-8').write(lights_xml)
+            self.lights = mi.load_file(lights_path)
+            self.surface = self._surface_mask(self.full[0])
+
+    def _surface_mask(self, scene):
+        """Pixels whose center sees a surface that is neither glass nor transparent first."""
+        mi = self.mi
+        dr = __import__('drjit')
+        film = scene.sensors()[0].film()
+        w, h = film.crop_size()
+        idx = dr.arange(mi.UInt32, w * h)
+        pos = mi.Point2f((mi.Float(idx % w) + 0.5) / w, (mi.Float(idx // w) + 0.5) / h)
+        ray, _ = scene.sensors()[0].sample_ray(0.0, 0.5, pos, mi.Point2f(0.5, 0.5))
+        si = scene.ray_intersect(ray)
+        flags = si.bsdf().flags()
+        see_through = mi.has_flag(flags, mi.BSDFFlags.Transmission) | mi.has_flag(flags, mi.BSDFFlags.Null)
+        return np.array(si.is_valid() & ~see_through).reshape(h, w)
+
+    def _render(self, scene, spp, seed):
+        dr = __import__('drjit')
+        total, done, k = None, 0, 0
+        while done < spp:
+            n = min(PASS_SPP, spp - done)
+            img = self.mi.render(scene, spp=n, seed=seed * 7919 + k)
+            dr.eval(img)
+            dr.sync_thread()
+            arr = np.array(img) * n
+            total = arr if total is None else total + arr
+            done += n
+            k += 1
+        return total / spp
+
+    def _banded(self, scenes, spp, seed):
+        per = max(1, spp // len(scenes))
+        total = sum(self._render(s, per, seed * 1000 + i) for i, s in enumerate(scenes))
+        if len(scenes) > 1:
+            total[..., 3] /= len(scenes)  # coverage, not a sum
+        return total
 
     def render(self, spp, seed=0):
         """RGBA (alpha in the last channel) and the seconds it took (kernels already compiled)."""
-        dr = __import__('drjit')
-        per = max(1, spp // len(self.scenes))
         start = time.perf_counter()
-        total = None
-        for i, scene in enumerate(self.scenes):
-            img = self.mi.render(scene, spp=per, seed=seed * 1000 + i)
-            dr.eval(img)
-            dr.sync_thread()
-            arr = np.array(img)
-            total = arr if total is None else total + arr
-        seconds = time.perf_counter() - start
-        if len(self.scenes) > 1:
-            total[..., 3] /= len(self.scenes)  # coverage, not a sum
-        return total, seconds
+        img = self._banded(self.full, spp, seed)
+        if self.hybrid:
+            env = self._banded(self.env, spp, seed + 500)
+            lights = self._render(self.lights, spp, seed + 900)
+            m = self.surface[..., None]
+            img[..., :3] = np.where(m, env[..., :3] + lights[..., :3], img[..., :3])
+        return img, time.perf_counter() - start
+
+    def notes(self):
+        """What the reference can't do for this scene."""
+        n = []
+        if self.hybrid and self.info.get('media'):
+            n.append('the particle tracer ignores absorbing media: shadows of absorbing glass are too bright')
+        if self.hybrid and self.bands:
+            n.append('caustics come from the particle tracer: no dispersion in them')
+        return n
 
 
 # --- Comparison ---------------------------------------------------------------------------------
@@ -205,6 +287,8 @@ def main():
     p.add_argument('--lune', default=os.path.join(ROOT, 'build', 'Lune.exe'), help='Lune executable')
     p.add_argument('--variant', help='Mitsuba variant (default: cuda_ad_spectral, else llvm, else scalar)')
     p.add_argument('--no-series', action='store_true', help="skip the error/time series")
+    p.add_argument('--no-hybrid', action='store_true',
+                   help='path tracing only (no particle tracer for the light through glass)')
     args = p.parse_args()
 
     scene_path = os.path.abspath(args.scene)
@@ -230,10 +314,14 @@ def main():
     import mitsuba as mi
     variant = pick_variant(mi, args.variant)
     print(f'Mitsuba {mi.__version__} ({variant}): loading')
-    ms = MitsubaScene(mi, folder, args.bands)
+    ms = MitsubaScene(mi, folder, args.bands, hybrid=not args.no_hybrid)
     if ms.bands:
         print(f'  dispersive glass: {len(ms.bands)} wavelength bands')
-    ms.render(len(ms.scenes))  # compiles the kernels
+    if ms.hybrid:
+        print(f'  hybrid: particle tracer on {ms.surface.mean() * 100:.0f}% of the pixels')
+    for note in ms.notes():
+        print(f'  note: {note}')
+    ms.render(len(ms.full))  # compiles the kernels
 
     print(f'Mitsuba: reference, {args.spp} spp')
     ref_rgba, ref_seconds = ms.render(args.spp, seed=1)
@@ -250,7 +338,7 @@ def main():
     series = []
     if not args.no_series:
         print('Mitsuba: error over time')
-        spp = max(1, len(ms.scenes))
+        spp = max(1, len(ms.full))
         while spp <= args.spp // 4:
             img, seconds = ms.render(spp, seed=2 + len(series))
             e = errors(img[..., :3], ref, mask, exposure, tonemapper)
@@ -309,7 +397,7 @@ def main():
         'exposure': exposure,
         'lune': {'frame_ms': frame_ms, 'gpu_ms': times.get('gpu_ms'), **lune_err},
         'mitsuba': {'variant': variant, 'version': mi.__version__, 'spp': args.spp, 'seconds': ref_seconds,
-                    'bands': len(ms.bands)},
+                    'bands': len(ms.bands), 'hybrid': ms.hybrid, 'notes': ms.notes()},
         'series': series,
         'masked_background': not background,
         'export_warnings': ms.info.get('warnings', []),
