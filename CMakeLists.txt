@@ -64,6 +64,7 @@ add_library(lune_engine STATIC
     src/engine/render/fluids.cpp
     src/engine/render/shadernames.cpp
     src/engine/render/spectraltables.cpp
+    src/engine/render/causticmaps.cpp
 )
 # Includes are relative to src/: "engine/scene/scene.h", "frontend/core/selection.h"
 target_include_directories(lune_engine PUBLIC src)
@@ -181,6 +182,11 @@ qt6_add_shaders(Lune "shaders"
         src/engine/render/shaders/particle.frag
         src/engine/render/shaders/scene_distance.frag
         src/engine/render/shaders/back_faces.frag
+        src/engine/render/shaders/caustic_receiver.frag
+        src/engine/render/shaders/caustic_back.frag
+        src/engine/render/shaders/caustic_photon.vert
+        src/engine/render/shaders/caustic_splat.frag
+        src/engine/render/shaders/caustic_resolve.frag
         src/engine/render/shaders/fluid_volume.vert
         src/engine/render/shaders/fluid_volume.frag
         src/engine/render/shaders/fluid_shadow.vert
@@ -262,6 +268,7 @@ qt6_add_resources(Lune "shadersrc"
         src/engine/render/shaders/mesh.frag
         src/engine/render/shaders/material_nodes.glsl
         src/engine/render/shaders/shadow_material.glsl
+        src/engine/render/shaders/caustic_material.glsl
         src/engine/render/shaders/particles.comp
         src/engine/render/shaders/particle_nodes.glsl
         src/engine/render/shaders/fluid_volume.frag

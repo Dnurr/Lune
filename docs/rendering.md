@@ -106,6 +106,8 @@ Resources:
   materials cast with all of `mesh.frag`'s bindings (their shader has its declarations),
   with 1x1 stand-ins for the shadow maps, plus the view at binding 20.
 - Spectral tables: bindings 25–27, uploaded once (`SpectralTables`).
+- Caustics: bindings 28 (the caustic map, an image read through the material sampler 24)
+  and 29 (its views), from `CausticMaps`.
 - Refraction: bindings 21–23 (scene color, back faces, scene distance) and the camera at
   the end of the lights block (`sceneViewProj`, `sceneInfo`). These textures are made once
   and resized in place, so the slots' binding sets keep pointing at them.
@@ -294,6 +296,64 @@ resolution), so spectra match the path tracer's.
   `:/spectral/rgb2spec_srgb.bin` (9 MB). Over a 13^3 grid of the RGB cube, the colors come
   back from their spectra within 0.0005 (`tst_spectral`); on the GPU within ~0.0002.
 - Grays skip the table: the flat spectrum, exact.
+
+## Caustics
+
+Glass bends the light that goes through it: behind it the light is missing (its shadow)
+except where it lands focused (the bright spot of a glass ball). `CausticMaps`
+(`causticmaps.h`) computes both together for up to 2 lights (the first ones with shadows on
+that see the glass from outside its bounds), from closed blend meshes whose material has
+transmission (> 0, or linked).
+
+Per light, one view fitted to the glass:
+
+- point lights: a perspective view from the light;
+- directional lights: an orthographic one along the light.
+
+The view is the glass's bounding sphere seen from the light, made `Margin` (1.6) times wider
+so that light bent outward still lands in it, and it reaches as far as the scene does.
+Resolution 512 x 512. Two views share atlases 1024 x 512, one region each.
+
+The passes, after the shadow maps, all in the views' space:
+
+| Pass | Target | What |
+|---|---|---|
+| 1. receivers | `receiverMap`, RGBA32F | opaque surfaces (`caustic_receiver.frag`): world position, axis depth |
+| 2. back | `glassBack`, RGBA32F | the glass's far side, front faces culled (`caustic_back.frag`): normal (out), axis depth |
+| 3. front | `glassFront0..3` (MRT) | the glass's near side through its material (`caustic_material.glsl`, built like the shadow variant): position, axis depth / normal, ior / attenuationColor, transmission / attenuationDistance, dispersion, roughness |
+| 4. photons | accumulation, RGBA16F | `caustic_photon.vert`: one instance per texel; where it sees glass, it follows the light through to a receiver and draws a 3-sigma quad there, which `caustic_splat.frag` fills with a Gaussian (sigma 0.75 texels, sum ~1); added up |
+| 5. resolve | `causticMap`, RGBA16F | rgb = the photons, a = the glass's front axis depth (0: no glass) |
+
+The geometry passes use `shadow_material.vert`. Its view block (binding 20, a dynamic offset
+per view) starts with the clip matrix and `(forward, dot(eye, forward))`, from which a
+fragment gets its **axis depth**: the distance along the view's axis, the same measure for
+both kinds of view. The photon pass sees the whole view block: `viewToUv` (world to atlas uv,
+divided by w), the eye, the region.
+
+Normalization: without glass every photon would land on its own texel with weight 1, and
+each texel would collect 1. So `causticMap.rgb` is the light through glass relative to the
+unblocked light, in any view: a texel covers the same solid angle (point lights) or area
+(directional ones) wherever it lands. With the placeholder photon (straight through, weight
+= transmission) the map is 0.999 behind clear glass on `demos/glass_caustics.lune`, on both
+Direct3D 11 and OpenGL.
+
+`mesh.frag` reads it with `causticLookup(i, p)` (the caustics block): the light through glass
+at p, the glass's front axis depth and p's own. p is behind the glass when its axis depth is
+beyond the glass's.
+
+What the photons do (the path through the glass, the weight) and how `mesh.frag` uses the map
+are the Author's (see "Caustics" in [materials.md](materials.md#caustics-author)).
+
+Debugging: with `LUNE_DUMP_CAUSTICS=<folder>` set, the first frame with caustics writes its
+maps there as `.pfm`: `map`, `receivers`, `back`, `front0` and `front1`, each in two files,
+rgb and `_alpha`.
+
+Limits:
+
+- 2 lights, 512^2 photons each;
+- glass doesn't receive caustics, and glass behind glass isn't seen (one front, one back per
+  texel);
+- RGB only: no dispersion in caustics yet.
 
 ## Viewport shading
 
@@ -661,7 +721,7 @@ for the lights block, 2 for the environment block, 3–5 for the environment map
 the shadow block, 7–10 for the shadow atlases, 11–18 for the material textures, 19 for
 the translucency map (20: the shadow view of `shadow_material.vert`) and 21–23 for
 refraction, 24 for the material textures' shared sampler, 25–27 for the spectral tables
-(two images, one sampler). The material textures are images without samplers
+(two images, one sampler), 28–29 for the caustics (an image, a block). The material textures are images without samplers
 (`texture2D`), so `mesh.frag` uses 13 sampler slots: Direct3D 11 has 16 per shader stage. A block shared by
 several shaders must be declared identically in each (see `mesh.vert`, `mesh.frag`,
 `outline.vert`, `outline.frag`, `shadow.vert`, `shadow_material.vert`; `mesh.frag` and

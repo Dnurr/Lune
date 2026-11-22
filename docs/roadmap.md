@@ -179,6 +179,8 @@ dispersion); the rest of the frame stays RGB.
 - [x] Mitsuba export of a scene (meshes, glass, lights, camera) and a comparison script: difference image, error against time (Claude)
 - [ ] Liquids from particles: screen-space fluid rendering (depth splats, smoothing, thickness) shaded like glass (Claude: passes, Author: smoothing and shading)
 - [ ] Caustics from refractive objects: caustic maps from the light (both)
+  - [x] Views fitted to the glass, glass and receiver maps from the light, photon splatting, the map in mesh.frag's bindings (Claude)
+  - [ ] The photon's path through the glass, and the map in the shading (Author)
 
 ## 8. Output
 

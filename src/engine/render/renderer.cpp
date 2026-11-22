@@ -163,6 +163,7 @@ void Renderer::initialize(QRhi *rhi, QRhiRenderTarget *target)
         m_particles.initialize(m_rhi);
         m_fluids.initialize(m_rhi);
         m_shadows.initialize(m_rhi);
+        m_caustics.initialize(m_rhi);
         m_fluids.setShadowMaps(&m_shadows);
         m_textures.initialize(m_rhi);
         m_spectral.initialize(m_rhi);
@@ -202,6 +203,12 @@ void Renderer::initialize(QRhi *rhi, QRhiRenderTarget *target)
             m_shadowLayoutSrb->setBindings(b.cbegin(), b.cend());
         }
         m_shadowLayoutSrb->create();
+        m_causticLayoutSrb.reset(m_rhi->newShaderResourceBindings());
+        {
+            const auto b = causticBindings(m_layoutUbuf.get(), fallbackTextures());
+            m_causticLayoutSrb->setBindings(b.cbegin(), b.cend());
+        }
+        m_causticLayoutSrb->create();
         m_outlineLayoutSrb.reset(m_rhi->newShaderResourceBindings());
         m_outlineLayoutSrb->setBindings({ B::uniformBuffer(0, stages, m_layoutUbuf.get()) });
         m_outlineLayoutSrb->create();
@@ -533,6 +540,7 @@ void Renderer::release()
     m_overlaySrb.reset();
     m_meshLayoutSrb.reset();
     m_shadowLayoutSrb.reset();
+    m_causticLayoutSrb.reset();
     m_outlineLayoutSrb.reset();
     m_backgroundSrb.reset();
     for (auto &s : m_blurSrbs)
@@ -562,6 +570,7 @@ void Renderer::release()
     m_envUbuf.reset();
     m_backgroundUbuf.reset();
     m_shadows.release();
+    m_caustics.release();
     m_ibl.release();
     m_post.release();
     m_textures.release();
@@ -616,6 +625,11 @@ void Renderer::bindTextures(GpuSlot &slot, const TextureSet &textures)
         slot.shadowSrb->setBindings(shadow.cbegin(), shadow.cend());
         slot.shadowSrb->create();
     }
+    if (slot.causticSrb) {
+        const auto caustic = causticBindings(slot.uniforms.get(), textures);
+        slot.causticSrb->setBindings(caustic.cbegin(), caustic.cend());
+        slot.causticSrb->create();
+    }
 }
 
 QRhiShaderResourceBindings *Renderer::slotShadowSrb(GpuSlot &slot)
@@ -627,6 +641,17 @@ QRhiShaderResourceBindings *Renderer::slotShadowSrb(GpuSlot &slot)
         slot.shadowSrb->create();
     }
     return slot.shadowSrb.get();
+}
+
+QRhiShaderResourceBindings *Renderer::slotCausticSrb(GpuSlot &slot)
+{
+    if (!slot.causticSrb) {
+        slot.causticSrb.reset(m_rhi->newShaderResourceBindings());
+        const auto bindings = causticBindings(slot.uniforms.get(), slot.textures);
+        slot.causticSrb->setBindings(bindings.cbegin(), bindings.cend());
+        slot.causticSrb->create();
+    }
+    return slot.causticSrb.get();
 }
 
 Renderer::TextureSet Renderer::fallbackTextures() const
@@ -652,6 +677,10 @@ Renderer::GpuEntity &Renderer::gpuEntity(EntityId id, int slotCount)
         const auto shadow = m_shadows.casterBindings(uniforms);
         g.shadowSrb->setBindings(shadow.cbegin(), shadow.cend());
         g.shadowSrb->create();
+        g.causticSrb.reset(m_rhi->newShaderResourceBindings());
+        const auto caustic = m_caustics.casterBindings(uniforms);
+        g.causticSrb->setBindings(caustic.cbegin(), caustic.cend());
+        g.causticSrb->create();
         it = m_entities.emplace(id, std::move(g)).first;
     }
     GpuEntity &g = it->second;
@@ -779,6 +808,31 @@ QRhiGraphicsPipeline *Renderer::shadowPipeline(MaterialShader &s, const QString 
     return s.shadowError.isEmpty() ? pipeline.get() : nullptr;
 }
 
+QRhiGraphicsPipeline *Renderer::causticPipeline(MaterialShader &s, const QString &code, bool mirrored, QString *error)
+{
+    if (!s.causticCompiled) {
+        s.causticCompiled = true;
+        if (m_causticMaterialSource.isEmpty()) {
+            QFile f(QStringLiteral(":/shadersrc/caustic_material.glsl"));
+            if (f.open(QIODevice::ReadOnly))
+                m_causticMaterialSource = QString::fromUtf8(f.readAll());
+        }
+        const QString source = MaterialCompiler::shadowSource(m_meshFragSource, code, m_causticMaterialSource);
+        if (source.isEmpty() || m_causticMaterialSource.isEmpty())
+            s.causticError = QStringLiteral("The material's caustic shader can't be built.");
+        else
+            s.causticFragment = compileFragment(source, QStringLiteral("material caustics"), &s.causticError);
+    }
+    auto &pipeline = s.causticPipelines[mirrored ? 1 : 0];
+    if (s.causticError.isEmpty() && !pipeline) {
+        pipeline = m_caustics.createMaterialPipeline(s.causticFragment, m_causticLayoutSrb.get(), mirrored);
+        if (!pipeline)
+            s.causticError = QStringLiteral("The material's caustic pipeline couldn't be created.");
+    }
+    *error = s.causticError;
+    return s.causticError.isEmpty() ? pipeline.get() : nullptr;
+}
+
 bool Renderer::takeMaterialErrorsChanged()
 {
     const bool changed = m_particles.takeErrorsChanged() | m_materialErrorsChanged;
@@ -811,6 +865,7 @@ QList<QRhiShaderResourceBinding> Renderer::meshBindings(QRhiBuffer *entityUnifor
     b.append(B::texture(25, fs, m_spectral.cie()));
     b.append(B::texture(26, fs, m_spectral.table()));
     b.append(B::sampler(27, fs, m_spectral.sampler()));
+    b.append(m_caustics.meshBindings()); // 28, 29
     return b;
 }
 
@@ -818,6 +873,13 @@ QList<QRhiShaderResourceBinding> Renderer::casterBindings(QRhiBuffer *entityUnif
 {
     QList<QRhiShaderResourceBinding> b = meshBindings(entityUniforms, textures, true);
     b.append(m_shadows.materialViewBinding());
+    return b;
+}
+
+QList<QRhiShaderResourceBinding> Renderer::causticBindings(QRhiBuffer *entityUniforms, const TextureSet &textures) const
+{
+    QList<QRhiShaderResourceBinding> b = meshBindings(entityUniforms, textures, true);
+    b.append(m_caustics.materialViewBinding());
     return b;
 }
 
@@ -995,6 +1057,9 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
     std::vector<SurfaceDraw> surfaces;
     std::vector<BackFaceDraw> backFaces;
     std::vector<ShadowMaps::Caster> casters;
+    // Caustic maps: opaque receivers, and the glass (closed blend meshes with transmission).
+    std::vector<CausticMaps::Draw> causticReceivers, glassBacks, glassFronts;
+    QVector3D glassMin(1e30f, 1e30f, 1e30f), glassMax(-1e30f, -1e30f, -1e30f);
     int boundTextures = 0;
     QVector3D boundsMin(1e30f, 1e30f, 1e30f), boundsMax(-1e30f, -1e30f, -1e30f); // of every drawn mesh, world space
 
@@ -1009,6 +1074,10 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
         const NodeGraph *graph = nullptr;
         AlphaMode alphaMode = AlphaMode::Opaque;
         float alphaCutoff = 0.5f;
+        // Glass for the caustic maps: blend, with transmission (> 0 or linked), and its front
+        // pass's pipelines ([mirrored]; null if they don't compile: no caustics from it).
+        bool glass = false;
+        std::array<QRhiGraphicsPipeline *, 2> causticPipes {};
     };
     QHash<MaterialId, FrameMaterial> frameMaterials;
     QHash<MaterialId, QString> errors;
@@ -1031,6 +1100,25 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
                     QString cullError;
                     fm.cullFrontPipe = scenePipeline(shader, true, &cullError, CullFront);
                     fm.cullBackPipe = scenePipeline(shader, true, &cullError, CullBack);
+                }
+                if (fm.pipe && fm.alphaMode == AlphaMode::Blend) {
+                    // Transmission: linked (unknown here: count it), or its value.
+                    for (const GraphNode &n : m->graph.nodes) {
+                        if (n.type != QLatin1String(NodeLibrary::OutputType))
+                            continue;
+                        const NodeType *type = NodeLibrary::instance().outputType();
+                        const PortDesc *port = type ? type->input(QStringLiteral("transmission")) : nullptr;
+                        fm.glass = m->graph.linkTo(n.id, QStringLiteral("transmission"))
+                            || (port && MaterialCompiler::inputValue(n, *port).toFloat() > 0.0f);
+                        break;
+                    }
+                    if (fm.glass) {
+                        QString causticError;
+                        fm.causticPipes[0] = causticPipeline(shader, fm.compiled.code, false, &causticError);
+                        fm.causticPipes[1] = causticPipeline(shader, fm.compiled.code, true, &causticError);
+                        if (!causticError.isEmpty() && error.isEmpty())
+                            error = QStringLiteral("Caustics: ") + causticError; // still drawn, no caustics
+                    }
                 }
                 if (fm.pipe && fm.alphaMode != AlphaMode::Opaque) {
                     QString shadowError;
@@ -1157,10 +1245,26 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
                             surfaces.push_back({ &gm, sm.firstIndex, sm.indexCount, gs.srb.get(),
                                                  mirrored ? fm->cullFrontPipe : fm->cullBackPipe, blend, distance2 });
                             backFaces.push_back({ &gm, sm.firstIndex, sm.indexCount, ge.outlineSrb.get(), mirrored });
+                            if (fm->glass && fm->causticPipes[0] && fm->causticPipes[1] && !wireOnly) {
+                                glassBacks.push_back({ gm.vertices.get(), gm.indices.get(), sm.firstIndex, sm.indexCount,
+                                                       ge.causticSrb.get(), mirrored });
+                                glassFronts.push_back({ gm.vertices.get(), gm.indices.get(), sm.firstIndex, sm.indexCount,
+                                                        slotCausticSrb(gs), mirrored, fm->causticPipes[0], fm->causticPipes[1] });
+                                const QVector3D &lo = e.mesh->boundsMin, &hi = e.mesh->boundsMax;
+                                for (int c = 0; c < 8; ++c) {
+                                    const QVector3D p = model.map(QVector3D(c & 1 ? hi.x() : lo.x(), c & 2 ? hi.y() : lo.y(),
+                                                                            c & 4 ? hi.z() : lo.z()));
+                                    glassMin = QVector3D(qMin(glassMin.x(), p.x()), qMin(glassMin.y(), p.y()), qMin(glassMin.z(), p.z()));
+                                    glassMax = QVector3D(qMax(glassMax.x(), p.x()), qMax(glassMax.y(), p.y()), qMax(glassMax.z(), p.z()));
+                                }
+                            }
                         } else {
                             surfaces.push_back({ &gm, sm.firstIndex, sm.indexCount, gs.srb.get(),
                                                  fm ? fm->pipe : m_meshPipe.get(), blend, distance2 });
                         }
+                        if (!blend) // what the light through glass can fall on
+                            causticReceivers.push_back({ gm.vertices.get(), gm.indices.get(), sm.firstIndex, sm.indexCount,
+                                                         ge.causticSrb.get(), mirrored });
                         QRhiGraphicsPipeline *shadowPipe = fm ? fm->shadowPipe : nullptr;
                         slotShadows.push_back({ sm.firstIndex, sm.indexCount, shadowPipe,
                                                 shadowPipe ? slotShadowSrb(gs) : nullptr, shadowPipe && blend });
@@ -1237,6 +1341,15 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
         shadowCamera.farPlane = camera.farPlane;
         shadowCamera.shiftX = camera.shiftX;
         m_shadows.prepare(rub, shadowLights, shadowCamera, boundsMin, boundsMax, !draws.empty());
+    }
+    // --- Caustic maps: views from the lights (with shadows on) fitted to the glass ---
+    {
+        std::vector<CausticMaps::Light> causticLights;
+        for (const ShadowMaps::Light &l : shadowLights)
+            if (l.shadows)
+                causticLights.push_back({ l.lightIndex, l.point, l.position, l.direction });
+        const bool hasGlass = !glassFronts.empty() && !dataView && sceneLights;
+        m_caustics.prepare(rub, causticLights, hasGlass, glassMin, glassMax, boundsMin, boundsMax);
     }
 
     // --- Overlay ---
@@ -1331,7 +1444,7 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
     m_stats = {};
     m_stats.meshes = int(draws.size());
     m_stats.textures = boundTextures;
-    m_stats.renderPasses = 8 + m_shadows.passCount() + iblPasses + (post ? m_post.passCount() : 0);
+    m_stats.renderPasses = 8 + m_shadows.passCount() + m_caustics.passCount() + iblPasses + (post ? m_post.passCount() : 0);
     m_stats.drawCalls = 8 + iblPasses + (overlayCount > 0 ? 1 : 0) + (showBackground ? 1 : 0) + (post ? m_post.passCount() : 0);
     for (const SurfaceDraw &s : surfaces) {
         m_stats.drawCalls += 1;
@@ -1434,6 +1547,10 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
     if (m_fluids.shadowDrawCount() > 0)
         fluidShadows = [this](QRhiCommandBuffer *c) { m_fluids.drawShadows(c); };
     m_shadows.render(cb, rub, casters, fluidShadows);
+    // The light through glass, from the lights with caustics (after the shadows: nothing reads
+    // the maps in between).
+    m_caustics.render(cb, causticReceivers, glassBacks, glassFronts);
+    m_stats.drawCalls += m_caustics.viewCount() * int(causticReceivers.size() + glassBacks.size() + glassFronts.size() + 2);
 
     // 1. Scene (HDR, linear): environment and grid as background (no depth), opaque meshes,
     //    see-through ones far to near, selection outline

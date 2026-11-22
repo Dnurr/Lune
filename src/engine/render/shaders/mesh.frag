@@ -301,6 +301,60 @@ layout(binding = 17) uniform texture2D materialTexture6;
 layout(binding = 18) uniform texture2D materialTexture7; // MaterialCompiler::MaxTextures = 8
 layout(binding = 24) uniform sampler materialSampler;
 
+// ---------------------------------------------------------------------------
+// Caustics (Claude: declarations and lookup; CausticMaps, docs/rendering.md).
+//
+// Up to 2 lights have caustics: a view from the light fitted to the glass (closed blend meshes
+// with transmission), in which photons follow the light through the glass to the surfaces it
+// falls on. causticMap holds, per texel of that view (an atlas, one region per view):
+//   rgb  the light that came THROUGH glass, relative to the unblocked light: 1 = as much as
+//        if there were no glass, > 1 focused (the bright spot), 0 none (the shadow)
+//   a    the axis depth of the glass's near side, 0 where there's no glass
+// causticLookup(i, p) reads it for lights[i] at a world position. A receiver is behind the
+// glass when its axis depth is beyond `glassDepth`: the light there didn't come straight but
+// only as `light` (opaque shadows still from the shadow atlases; the glass's translucent
+// shadow in shadowTranslucency is the old approximation of the same thing). Linear filtering
+// (materialSampler, clamped to the region by the lookup).
+// ---------------------------------------------------------------------------
+layout(binding = 28) uniform texture2D causticMap;
+layout(std140, binding = 29) uniform causticBuf {
+    ivec4 causticSlot[2];        // per lights[i]: view causticSlot[i / 4][i % 4], -1 = no caustics
+    mat4 causticToUv[2];         // world -> atlas uv of the view (q.xy / q.w)
+    vec4 causticForward[2];      // xyz the view's axis, w dot(eye, axis): axis depth = dot(p, xyz) - w
+    vec4 causticRegion[2];       // the view's uv rectangle in the atlas (xy min, zw max, half a texel in)
+    vec4 causticInfo;            // x: views in use, yz: one texel in uv
+};
+
+struct CausticSample
+{
+    vec3 light;       // causticMap.rgb at p: the light through glass (relative, see above)
+    float glassDepth; // the glass's near axis depth there, 0 = no glass in the way
+    float axisDepth;  // p's own axis depth: behind the glass when axisDepth > glassDepth
+};
+
+// Whether lights[light] has caustics at p (p inside its view); if so, what causticMap says there.
+bool causticLookup(int light, vec3 p, out CausticSample s)
+{
+    s.light = vec3(1.0);
+    s.glassDepth = 0.0;
+    s.axisDepth = 0.0;
+    int slot = causticSlot[light / 4][light % 4];
+    if (slot < 0)
+        return false;
+    vec4 q = causticToUv[slot] * vec4(p, 1.0);
+    if (q.w <= 0.0)
+        return false;
+    vec2 uv = q.xy / q.w;
+    vec4 r = causticRegion[slot];
+    if (any(lessThan(uv, r.xy)) || any(greaterThan(uv, r.zw)))
+        return false;
+    vec4 c = texture(sampler2D(causticMap, materialSampler), uv);
+    s.light = c.rgb;
+    s.glassDepth = c.a;
+    s.axisDepth = dot(p, causticForward[slot].xyz) - causticForward[slot].w;
+    return true;
+}
+
 struct Surface
 {
     vec3 baseColor;  // linear

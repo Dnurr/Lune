@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "engine/material/materialcompiler.h"
+#include "causticmaps.h"
 #include "engine/scene/entity.h"
 #include "fluids.h"
 #include "iblmaps.h"
@@ -212,11 +213,14 @@ private:
         TextureSet textures {};                          // what srb binds at 11..18
         // Shadow passes of a clip or blend material (casterBindings below); made when first needed.
         std::unique_ptr<QRhiShaderResourceBindings> shadowSrb;
+        // Caustic maps' glass front pass of a glass material (causticBindings below); likewise.
+        std::unique_ptr<QRhiShaderResourceBindings> causticSrb;
     };
     struct GpuEntity
     {
         std::vector<GpuSlot> materialSlots; // one per submesh; materialSlots[0]'s uniforms also serve the passes below
         std::unique_ptr<QRhiShaderResourceBindings> shadowSrb; // shadow passes (ShadowMaps::casterBindings)
+        std::unique_ptr<QRhiShaderResourceBindings> causticSrb; // caustic receivers and glass backs (CausticMaps::casterBindings)
         // Selection outline: entity uniforms only. Not the scene SRB: on Direct3D 11 the
         // registers of a binding set are resolved for the first pipeline that uses it, and
         // mesh.frag and outline.frag put the entity block in different registers.
@@ -239,6 +243,9 @@ private:
     // (ShadowMaps::meshBindings(true)), plus the shadow view.
     QList<QRhiShaderResourceBinding> casterBindings(QRhiBuffer *entityUniforms, const TextureSet &textures) const;
     QRhiShaderResourceBindings *slotShadowSrb(GpuSlot &slot);
+    // The same for a glass material's caustic front pass: the caustic view instead of the shadow one.
+    QList<QRhiShaderResourceBinding> causticBindings(QRhiBuffer *entityUniforms, const TextureSet &textures) const;
+    QRhiShaderResourceBindings *slotCausticSrb(GpuSlot &slot);
 
     // A node material shader, by generated code. Scene pipelines are rebuilt after
     // initialize() (they reference the scene render pass); compiled shaders are kept. The
@@ -255,6 +262,11 @@ private:
         QShader shadowFragment;
         QString shadowError;
         std::unique_ptr<QRhiGraphicsPipeline> clipShadowPipeline, translucentShadowPipeline;
+        // Caustic maps: the glass front pass (caustic_material.glsl), [mirrored].
+        bool causticCompiled = false;
+        QShader causticFragment;
+        QString causticError;
+        std::array<std::unique_ptr<QRhiGraphicsPipeline>, 2> causticPipelines;
     };
     // GLSL (for the backend in use) -> shader, or an invalid one and `error`.
     QShader compileFragment(const QString &source, const QString &name, QString *error) const;
@@ -269,11 +281,16 @@ private:
     // Its shadow pipeline (clip: depth atlases, translucent: translucency map); nullptr
     // (and `error` set) if it doesn't compile.
     QRhiGraphicsPipeline *shadowPipeline(MaterialShader &shader, const QString &code, bool translucent, QString *error);
+    // Its caustic front pipeline (`mirrored`: for a flipped winding); nullptr (and `error`) if it
+    // doesn't compile.
+    QRhiGraphicsPipeline *causticPipeline(MaterialShader &shader, const QString &code, bool mirrored, QString *error);
 
     std::unordered_map<QString, MaterialShader> m_materialShaders;
     QString m_meshFragSource;      // mesh.frag as GLSL, with the material markers
     QString m_shadowMaterialSource; // shadow_material.glsl
+    QString m_causticMaterialSource; // caustic_material.glsl
     std::unique_ptr<QRhiShaderResourceBindings> m_shadowLayoutSrb; // layout of the slots' shadowSrb
+    std::unique_ptr<QRhiShaderResourceBindings> m_causticLayoutSrb; // layout of the slots' causticSrb
     QHash<MaterialId, QString> m_materialErrors;
     bool m_materialErrorsChanged = false;
 
@@ -307,6 +324,7 @@ private:
     std::unique_ptr<QRhiBuffer> m_backgroundUbuf;
 
     ShadowMaps m_shadows; // shadow atlases, bindings 6..10 of every mesh SRB
+    CausticMaps m_caustics; // light through glass, bindings 28..29 of every mesh SRB
     TextureCache m_textures; // material images, bindings 11..18 of the mesh SRBs
 
     SpectralTables m_spectral; // CIE functions and RGB to spectrum table, bindings 25..27

@@ -1,0 +1,526 @@
+#include "causticmaps.h"
+#include "shadernames.h"
+
+#include "engine/scene/mesh.h"
+
+#include <QFile>
+#include <QFloat16>
+#include <rhi/qrhi.h>
+
+#include <cmath>
+#include <cstddef>
+#include <cstring>
+
+namespace
+{
+// One view (binding ViewBinding of the geometry passes, binding 1 of the photon pass), std140.
+// The geometry passes see only its start, laid out like shadow_material.vert's block: the
+// clip matrix, then (forward, dot(eye, forward)).
+constexpr int kViewClip = 0;      // mat4  world -> clip space (corrected)
+constexpr int kViewForward = 16;  // vec4  xyz forward (unit), w dot(eye, forward)
+constexpr int kViewToUv = 20;     // mat4  world -> atlas uv (divide by w)
+constexpr int kViewEye = 36;      // vec4  xyz eye, w 1 point light / 0 directional
+constexpr int kViewRegion = 40;   // vec4  region in atlas texels: xy origin, zw size
+constexpr int kViewAtlas = 44;    // vec4  xy atlas size in texels, zw 1 / size
+constexpr int kViewFloats = 48;
+constexpr quint32 kViewSize = kViewFloats * 4;
+
+// causticBuf of mesh.frag (binding UniformBinding), std140. Offsets in floats.
+constexpr int kMeshSlot = 0;                                       // ivec4[2]: lights[i] -> view (-1 none)
+constexpr int kMeshToUv = kMeshSlot + 8;                           // mat4[MaxViews]
+constexpr int kMeshForward = kMeshToUv + 16 * CausticMaps::MaxViews; // vec4[MaxViews]
+constexpr int kMeshRegion = kMeshForward + 4 * CausticMaps::MaxViews; // vec4[MaxViews]: uv rect, xy min zw max
+constexpr int kMeshInfo = kMeshRegion + 4 * CausticMaps::MaxViews;  // vec4: x views, yz texel size (uv)
+constexpr int kMeshFloats = kMeshInfo + 4;
+static_assert(CausticMaps::MaxLights == 8, "causticSlot holds 8 lights in two ivec4");
+
+QShader loadShader(const QString &name)
+{
+    QFile f(QStringLiteral(":/shaders/") + name + QStringLiteral(".qsb"));
+    if (!f.open(QIODevice::ReadOnly)) {
+        qWarning("CausticMaps: missing shader %s", qPrintable(name));
+        return {};
+    }
+    return withReflectedMemberNames(QShader::fromSerialized(f.readAll()));
+}
+
+void putMat4(float *dst, const QMatrix4x4 &m)
+{
+    std::memcpy(dst, m.constData(), 16 * sizeof(float)); // column-major, as std140 mat4
+}
+
+QRhiVertexInputLayout meshInput()
+{
+    // Everything shadow_material.vert reads (like mesh.vert).
+    QRhiVertexInputLayout input;
+    input.setBindings({ { quint32(sizeof(MeshVertex)) } });
+    input.setAttributes({ { 0, 0, QRhiVertexInputAttribute::Float3, quint32(offsetof(MeshVertex, position)) },
+                          { 0, 1, QRhiVertexInputAttribute::Float3, quint32(offsetof(MeshVertex, normal)) },
+                          { 0, 2, QRhiVertexInputAttribute::Float2, quint32(offsetof(MeshVertex, uv)) },
+                          { 0, 3, QRhiVertexInputAttribute::Float4, quint32(offsetof(MeshVertex, tangent)) } });
+    return input;
+}
+
+// Any unit vector perpendicular to `v`.
+QVector3D perpendicular(const QVector3D &v)
+{
+    const QVector3D axis = std::abs(v.y()) < 0.9f ? QVector3D(0, 1, 0) : QVector3D(1, 0, 0);
+    return QVector3D::crossProduct(axis, v).normalized();
+}
+} // namespace
+
+CausticMaps::CausticMaps() = default;
+CausticMaps::~CausticMaps() = default;
+
+void CausticMaps::initialize(QRhi *rhi)
+{
+    m_rhi = rhi;
+    m_viewStride = quint32(m_rhi->ubufAligned(int(kViewSize)));
+    m_viewUbuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, m_viewStride * MaxViews));
+    m_viewUbuf->create();
+    m_meshUbuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, kMeshFloats * 4));
+    m_meshUbuf->create();
+    m_layoutUbuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 1024));
+    m_layoutUbuf->create();
+    m_nearest.reset(m_rhi->newSampler(QRhiSampler::Nearest, QRhiSampler::Nearest, QRhiSampler::None,
+                                      QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
+    m_nearest->create();
+
+    const QSize atlas(MaxViews * Resolution, Resolution);
+    const bool float32 = m_rhi->isTextureFormatSupported(QRhiTexture::RGBA32F, QRhiTexture::RenderTarget);
+    const QRhiTexture::Format precise = float32 ? QRhiTexture::RGBA32F : QRhiTexture::RGBA16F;
+    auto target = [&](QRhiTexture::Format format, const char *name) {
+        std::unique_ptr<QRhiTexture> t(m_rhi->newTexture(format, atlas, 1, QRhiTexture::RenderTarget));
+        t->setName(name);
+        t->create();
+        return t;
+    };
+    m_receiver = target(precise, "Caustics receivers");
+    m_back = target(precise, "Caustics glass back");
+    m_front0 = target(precise, "Caustics glass front 0");
+    m_front1 = target(QRhiTexture::RGBA16F, "Caustics glass front 1");
+    m_front2 = target(QRhiTexture::RGBA16F, "Caustics glass front 2");
+    m_front3 = target(QRhiTexture::RGBA16F, "Caustics glass front 3");
+    m_accum = target(QRhiTexture::RGBA16F, "Caustics accumulation");
+    // Filtered by mesh.frag (linear): half floats filter everywhere.
+    m_map = target(QRhiTexture::RGBA16F, "Caustic map");
+    m_depth.reset(m_rhi->newRenderBuffer(QRhiRenderBuffer::DepthStencil, atlas));
+    m_depth->create();
+
+    auto colorTarget = [&](std::initializer_list<QRhiColorAttachment> colors, bool depth,
+                           std::unique_ptr<QRhiTextureRenderTarget> &rt, std::unique_ptr<QRhiRenderPassDescriptor> &rp) {
+        QRhiTextureRenderTargetDescription desc;
+        desc.setColorAttachments(colors);
+        if (depth)
+            desc.setDepthStencilBuffer(m_depth.get());
+        rt.reset(m_rhi->newTextureRenderTarget(desc));
+        rp.reset(rt->newCompatibleRenderPassDescriptor());
+        rt->setRenderPassDescriptor(rp.get());
+        rt->create();
+    };
+    colorTarget({ QRhiColorAttachment(m_receiver.get()) }, true, m_receiverRt, m_receiverRp);
+    colorTarget({ QRhiColorAttachment(m_back.get()) }, true, m_backRt, m_backRp);
+    colorTarget({ QRhiColorAttachment(m_front0.get()), QRhiColorAttachment(m_front1.get()),
+                  QRhiColorAttachment(m_front2.get()), QRhiColorAttachment(m_front3.get()) },
+                true, m_frontRt, m_frontRp);
+    colorTarget({ QRhiColorAttachment(m_accum.get()) }, false, m_accumRt, m_accumRp);
+    colorTarget({ QRhiColorAttachment(m_map.get()) }, false, m_mapRt, m_mapRp);
+
+    using B = QRhiShaderResourceBinding;
+    const auto stages = B::VertexStage | B::FragmentStage;
+    m_casterLayout.reset(m_rhi->newShaderResourceBindings());
+    m_casterLayout->setBindings({ B::uniformBuffer(0, stages, m_layoutUbuf.get()),
+                                  B::uniformBufferWithDynamicOffset(ViewBinding, stages, m_viewUbuf.get(), kViewSize) });
+    m_casterLayout->create();
+    m_photonSrb.reset(m_rhi->newShaderResourceBindings());
+    m_photonSrb->setBindings({ B::uniformBufferWithDynamicOffset(1, B::VertexStage, m_viewUbuf.get(), kViewSize),
+                               B::sampledTexture(2, B::VertexStage, m_front0.get(), m_nearest.get()),
+                               B::sampledTexture(3, B::VertexStage, m_front1.get(), m_nearest.get()),
+                               B::sampledTexture(4, B::VertexStage, m_front2.get(), m_nearest.get()),
+                               B::sampledTexture(5, B::VertexStage, m_front3.get(), m_nearest.get()),
+                               B::sampledTexture(6, B::VertexStage, m_back.get(), m_nearest.get()),
+                               B::sampledTexture(7, B::VertexStage, m_receiver.get(), m_nearest.get()) });
+    m_photonSrb->create();
+    m_resolveSrb.reset(m_rhi->newShaderResourceBindings());
+    m_resolveSrb->setBindings({ B::sampledTexture(0, B::FragmentStage, m_accum.get(), m_nearest.get()),
+                                B::sampledTexture(1, B::FragmentStage, m_front0.get(), m_nearest.get()) });
+    m_resolveSrb->create();
+
+    m_geometryVs = loadShader(QStringLiteral("shadow_material.vert"));
+    createPipelines();
+    m_cleared = false;
+    m_views.clear();
+}
+
+void CausticMaps::createPipelines()
+{
+    for (int mirrored = 0; mirrored < 2; ++mirrored) {
+        // Receivers: every opaque surface, two-sided (the nearest per texel).
+        std::unique_ptr<QRhiGraphicsPipeline> r(m_rhi->newGraphicsPipeline());
+        r->setShaderStages({ { QRhiShaderStage::Vertex, m_geometryVs },
+                             { QRhiShaderStage::Fragment, loadShader(QStringLiteral("caustic_receiver.frag")) } });
+        r->setVertexInputLayout(meshInput());
+        r->setShaderResourceBindings(m_casterLayout.get());
+        r->setRenderPassDescriptor(m_receiverRp.get());
+        r->setCullMode(QRhiGraphicsPipeline::None);
+        r->setDepthTest(true);
+        r->setDepthWrite(true);
+        r->create();
+        m_receiverPipes[size_t(mirrored)] = std::move(r);
+
+        // Glass back faces: front faces culled (a mirrored model matrix flips the winding).
+        std::unique_ptr<QRhiGraphicsPipeline> b(m_rhi->newGraphicsPipeline());
+        b->setShaderStages({ { QRhiShaderStage::Vertex, m_geometryVs },
+                             { QRhiShaderStage::Fragment, loadShader(QStringLiteral("caustic_back.frag")) } });
+        b->setVertexInputLayout(meshInput());
+        b->setShaderResourceBindings(m_casterLayout.get());
+        b->setRenderPassDescriptor(m_backRp.get());
+        b->setCullMode(mirrored ? QRhiGraphicsPipeline::Back : QRhiGraphicsPipeline::Front);
+        b->setDepthTest(true);
+        b->setDepthWrite(true);
+        b->create();
+        m_backPipes[size_t(mirrored)] = std::move(b);
+    }
+
+    // Photons: 6 vertices (a quad) per instance, no vertex buffer; added up.
+    m_photonPipe.reset(m_rhi->newGraphicsPipeline());
+    m_photonPipe->setShaderStages({ { QRhiShaderStage::Vertex, loadShader(QStringLiteral("caustic_photon.vert")) },
+                                    { QRhiShaderStage::Fragment, loadShader(QStringLiteral("caustic_splat.frag")) } });
+    m_photonPipe->setShaderResourceBindings(m_photonSrb.get());
+    m_photonPipe->setRenderPassDescriptor(m_accumRp.get());
+    QRhiGraphicsPipeline::TargetBlend add;
+    add.enable = true;
+    add.srcColor = QRhiGraphicsPipeline::One;
+    add.dstColor = QRhiGraphicsPipeline::One;
+    add.srcAlpha = QRhiGraphicsPipeline::One;
+    add.dstAlpha = QRhiGraphicsPipeline::One;
+    m_photonPipe->setTargetBlends({ add });
+    m_photonPipe->create();
+
+    m_resolvePipe.reset(m_rhi->newGraphicsPipeline());
+    m_resolvePipe->setShaderStages({ { QRhiShaderStage::Vertex, loadShader(QStringLiteral("fullscreen.vert")) },
+                                     { QRhiShaderStage::Fragment, loadShader(QStringLiteral("caustic_resolve.frag")) } });
+    m_resolvePipe->setShaderResourceBindings(m_resolveSrb.get());
+    m_resolvePipe->setRenderPassDescriptor(m_mapRp.get());
+    m_resolvePipe->create();
+}
+
+void CausticMaps::release()
+{
+    m_receiverPipes = {};
+    m_backPipes = {};
+    m_photonPipe.reset();
+    m_resolvePipe.reset();
+    m_casterLayout.reset();
+    m_photonSrb.reset();
+    m_resolveSrb.reset();
+    m_receiverRt.reset();
+    m_backRt.reset();
+    m_frontRt.reset();
+    m_accumRt.reset();
+    m_mapRt.reset();
+    m_receiverRp.reset();
+    m_backRp.reset();
+    m_frontRp.reset();
+    m_accumRp.reset();
+    m_mapRp.reset();
+    m_depth.reset();
+    m_receiver.reset();
+    m_back.reset();
+    m_front0.reset();
+    m_front1.reset();
+    m_front2.reset();
+    m_front3.reset();
+    m_accum.reset();
+    m_map.reset();
+    m_nearest.reset();
+    m_viewUbuf.reset();
+    m_meshUbuf.reset();
+    m_layoutUbuf.reset();
+    m_geometryVs = {};
+    m_views.clear();
+    m_rhi = nullptr;
+}
+
+QList<QRhiShaderResourceBinding> CausticMaps::meshBindings() const
+{
+    using B = QRhiShaderResourceBinding;
+    return { B::texture(MapBinding, B::FragmentStage, m_map.get()),
+             B::uniformBuffer(UniformBinding, B::FragmentStage, m_meshUbuf.get()) };
+}
+
+QList<QRhiShaderResourceBinding> CausticMaps::casterBindings(QRhiBuffer *entityUniforms) const
+{
+    using B = QRhiShaderResourceBinding;
+    const auto stages = B::VertexStage | B::FragmentStage;
+    return { B::uniformBuffer(0, stages, entityUniforms), materialViewBinding() };
+}
+
+QRhiShaderResourceBinding CausticMaps::materialViewBinding() const
+{
+    using B = QRhiShaderResourceBinding;
+    return B::uniformBufferWithDynamicOffset(ViewBinding, B::VertexStage | B::FragmentStage, m_viewUbuf.get(), kViewSize);
+}
+
+std::unique_ptr<QRhiGraphicsPipeline> CausticMaps::createMaterialPipeline(const QShader &fragment,
+                                                                          QRhiShaderResourceBindings *layout,
+                                                                          bool mirrored) const
+{
+    std::unique_ptr<QRhiGraphicsPipeline> p(m_rhi->newGraphicsPipeline());
+    p->setShaderStages({ { QRhiShaderStage::Vertex, m_geometryVs }, { QRhiShaderStage::Fragment, fragment } });
+    p->setVertexInputLayout(meshInput());
+    p->setShaderResourceBindings(layout);
+    p->setRenderPassDescriptor(m_frontRp.get());
+    p->setCullMode(mirrored ? QRhiGraphicsPipeline::Front : QRhiGraphicsPipeline::Back);
+    p->setDepthTest(true);
+    p->setDepthWrite(true);
+    p->setTargetBlends({ {}, {}, {}, {} }); // four targets, no blending
+    if (!p->create())
+        return nullptr;
+    return p;
+}
+
+QMatrix4x4 CausticMaps::clipToRegion(const QRectF &viewport) const
+{
+    // As ShadowMaps::clipToTile: clip space -> texture coordinates of the atlas (v flipped where
+    // texture rows and clip-space y disagree), then into the view's region.
+    const float vScale = m_rhi->isYUpInFramebuffer() == m_rhi->isYUpInNDC() ? 0.5f : -0.5f;
+    QMatrix4x4 toTexture;
+    toTexture.translate(0.5f, 0.5f, 0.0f);
+    toTexture.scale(0.5f, vScale, 1.0f);
+    const float w = float(MaxViews * Resolution), h = float(Resolution);
+    const float u0 = float(viewport.x()) / w, u1 = float(viewport.x() + viewport.width()) / w;
+    float v0 = float(viewport.y()) / h, v1 = float(viewport.y() + viewport.height()) / h;
+    if (!m_rhi->isYUpInFramebuffer()) {
+        const float top = 1.0f - v1;
+        v1 = 1.0f - v0;
+        v0 = top;
+    }
+    QMatrix4x4 toRegion;
+    toRegion.translate(u0, v0, 0.0f);
+    toRegion.scale(u1 - u0, v1 - v0, 1.0f);
+    return toRegion * toTexture;
+}
+
+void CausticMaps::prepare(QRhiResourceUpdateBatch *rub, const std::vector<Light> &lights, bool hasGlass,
+                          const QVector3D &glassMin, const QVector3D &glassMax, const QVector3D &sceneMin,
+                          const QVector3D &sceneMax)
+{
+    m_views.clear();
+    float mesh[kMeshFloats] = {};
+    qint32 lightViews[8];
+    std::fill(std::begin(lightViews), std::end(lightViews), -1);
+
+    if (hasGlass) {
+        const QVector3D center = (glassMin + glassMax) * 0.5f;
+        const float radius = qMax(1e-3f, (glassMax - glassMin).length() * 0.5f);
+        const QMatrix4x4 corr = m_rhi->clipSpaceCorrMatrix();
+        for (const Light &l : lights) {
+            if (int(m_views.size()) == MaxViews)
+                break;
+            View v;
+            v.lightIndex = l.lightIndex;
+            v.point = l.point;
+            QMatrix4x4 projection, view;
+            float nearPlane = 0.0f, farPlane = 0.0f;
+            if (l.point) {
+                const float d = (center - l.position).length();
+                if (d < radius * 1.05f)
+                    continue; // the light is inside the glass's bounds: no view sees it all
+                v.eye = l.position;
+                v.forward = (center - l.position) / d;
+                const float halfAngle = std::asin(qMin(radius * Margin / d, 0.98f));
+                // Receivers go as far as the scene does.
+                for (int c = 0; c < 8; ++c) {
+                    const QVector3D corner(c & 1 ? sceneMax.x() : sceneMin.x(), c & 2 ? sceneMax.y() : sceneMin.y(),
+                                           c & 4 ? sceneMax.z() : sceneMin.z());
+                    farPlane = qMax(farPlane, QVector3D::dotProduct(corner - v.eye, v.forward));
+                }
+                farPlane = qMax(farPlane, d + radius) * 1.01f;
+                nearPlane = qMax(farPlane * 1e-4f, (d - radius) * 0.9f);
+                projection.perspective(qRadiansToDegrees(2.0f * halfAngle), 1.0f, nearPlane, farPlane);
+            } else {
+                v.forward = l.direction.normalized();
+                // From behind the scene, along the light: everything between is in the view.
+                float lo = 1e30f, hi = -1e30f;
+                for (int c = 0; c < 8; ++c) {
+                    const QVector3D corner(c & 1 ? sceneMax.x() : sceneMin.x(), c & 2 ? sceneMax.y() : sceneMin.y(),
+                                           c & 4 ? sceneMax.z() : sceneMin.z());
+                    const float t = QVector3D::dotProduct(corner - center, v.forward);
+                    lo = qMin(lo, t);
+                    hi = qMax(hi, t);
+                }
+                lo = qMin(lo, -radius) - 1.0f;
+                hi = qMax(hi, radius) + 1.0f;
+                v.eye = center + v.forward * lo;
+                nearPlane = 0.0f;
+                farPlane = hi - lo;
+                const float half = radius * Margin;
+                projection.ortho(-half, half, -half, half, nearPlane, farPlane);
+            }
+            view.lookAt(v.eye, v.eye + v.forward, perpendicular(v.forward));
+            v.clip = corr * projection * view;
+            const int k = int(m_views.size());
+            v.viewport = QRectF(k * Resolution, 0, Resolution, Resolution);
+            v.toUv = clipToRegion(v.viewport) * v.clip;
+            m_views.push_back(v);
+            if (l.lightIndex >= 0 && l.lightIndex < 8)
+                lightViews[l.lightIndex] = k;
+        }
+    }
+
+    // Per view (geometry and photon passes).
+    for (size_t k = 0; k < m_views.size(); ++k) {
+        const View &v = m_views[k];
+        float data[kViewFloats] = {};
+        putMat4(data + kViewClip, v.clip);
+        data[kViewForward + 0] = v.forward.x();
+        data[kViewForward + 1] = v.forward.y();
+        data[kViewForward + 2] = v.forward.z();
+        data[kViewForward + 3] = QVector3D::dotProduct(v.eye, v.forward);
+        putMat4(data + kViewToUv, v.toUv);
+        data[kViewEye + 0] = v.eye.x();
+        data[kViewEye + 1] = v.eye.y();
+        data[kViewEye + 2] = v.eye.z();
+        data[kViewEye + 3] = v.point ? 1.0f : 0.0f;
+        data[kViewRegion + 0] = float(k) * Resolution;
+        data[kViewRegion + 1] = 0.0f;
+        data[kViewRegion + 2] = Resolution;
+        data[kViewRegion + 3] = Resolution;
+        data[kViewAtlas + 0] = float(MaxViews * Resolution);
+        data[kViewAtlas + 1] = float(Resolution);
+        data[kViewAtlas + 2] = 1.0f / float(MaxViews * Resolution);
+        data[kViewAtlas + 3] = 1.0f / float(Resolution);
+        rub->updateDynamicBuffer(m_viewUbuf.get(), quint32(k) * m_viewStride, kViewSize, data);
+
+        putMat4(mesh + kMeshToUv + 16 * int(k), v.toUv);
+        float *f = mesh + kMeshForward + 4 * int(k);
+        f[0] = v.forward.x();
+        f[1] = v.forward.y();
+        f[2] = v.forward.z();
+        f[3] = QVector3D::dotProduct(v.eye, v.forward);
+        // The region's uv rectangle, half a texel in: linear filtering must not read the
+        // neighbor region.
+        const float w = float(MaxViews * Resolution), h = float(Resolution);
+        float *r = mesh + kMeshRegion + 4 * int(k);
+        r[0] = (float(k) * Resolution + 0.5f) / w;
+        r[1] = 0.5f / h;
+        r[2] = (float(k + 1) * Resolution - 0.5f) / w;
+        r[3] = (Resolution - 0.5f) / h;
+    }
+    std::memcpy(mesh + kMeshSlot, lightViews, sizeof(lightViews));
+    mesh[kMeshInfo + 0] = float(m_views.size());
+    mesh[kMeshInfo + 1] = 1.0f / float(MaxViews * Resolution);
+    mesh[kMeshInfo + 2] = 1.0f / float(Resolution);
+    rub->updateDynamicBuffer(m_meshUbuf.get(), 0, kMeshFloats * 4, mesh);
+}
+
+void CausticMaps::render(QRhiCommandBuffer *cb, const std::vector<Draw> &receivers, const std::vector<Draw> &glassBacks,
+                         const std::vector<Draw> &glassFronts)
+{
+    const QColor none = QColor::fromRgbF(0, 0, 0, 0);
+    if (m_views.empty()) {
+        if (!m_cleared) { // once, so mesh.frag reads zeros (no views: it doesn't use the map)
+            cb->beginPass(m_mapRt.get(), none, { 1.0f, 0 });
+            cb->endPass();
+            m_cleared = true;
+        }
+        return;
+    }
+    m_cleared = true;
+
+    auto drawAll = [&](const std::vector<Draw> &draws, auto pipelineFor) {
+        for (size_t k = 0; k < m_views.size(); ++k) {
+            const QRectF &vp = m_views[k].viewport;
+            const QRhiCommandBuffer::DynamicOffset offset(ViewBinding, quint32(k) * m_viewStride);
+            for (const Draw &d : draws) {
+                QRhiGraphicsPipeline *pipe = pipelineFor(d);
+                if (!pipe || d.indexCount == 0)
+                    continue;
+                cb->setGraphicsPipeline(pipe);
+                cb->setViewport({ float(vp.x()), float(vp.y()), float(vp.width()), float(vp.height()) });
+                cb->setShaderResources(d.srb, 1, &offset);
+                const QRhiCommandBuffer::VertexInput vin(d.vertices, 0);
+                cb->setVertexInput(0, 1, &vin, d.indices, 0, QRhiCommandBuffer::IndexUInt32);
+                cb->drawIndexed(d.indexCount, 1, d.firstIndex);
+            }
+        }
+    };
+
+    // 1-3. Receivers, glass back faces, glass front faces (cleared to 0: w = 0 where nothing is).
+    cb->beginPass(m_receiverRt.get(), none, { 1.0f, 0 });
+    drawAll(receivers, [&](const Draw &d) { return m_receiverPipes[d.mirrored ? 1 : 0].get(); });
+    cb->endPass();
+    cb->beginPass(m_backRt.get(), none, { 1.0f, 0 });
+    drawAll(glassBacks, [&](const Draw &d) { return m_backPipes[d.mirrored ? 1 : 0].get(); });
+    cb->endPass();
+    cb->beginPass(m_frontRt.get(), none, { 1.0f, 0 });
+    drawAll(glassFronts, [&](const Draw &d) { return d.mirrored ? d.mirroredPipeline : d.pipeline; });
+    cb->endPass();
+
+    // 4. Photons: one instance per texel of each view, splatted into its region.
+    cb->beginPass(m_accumRt.get(), none, { 1.0f, 0 });
+    for (size_t k = 0; k < m_views.size(); ++k) {
+        const QRectF &vp = m_views[k].viewport;
+        const QRhiCommandBuffer::DynamicOffset offset(1, quint32(k) * m_viewStride);
+        cb->setGraphicsPipeline(m_photonPipe.get());
+        cb->setViewport({ float(vp.x()), float(vp.y()), float(vp.width()), float(vp.height()) });
+        cb->setShaderResources(m_photonSrb.get(), 1, &offset);
+        cb->draw(6, quint32(Resolution * Resolution));
+    }
+    cb->endPass();
+
+    // 5. Resolve: the light through glass, and the glass's front depth.
+    cb->beginPass(m_mapRt.get(), none, { 1.0f, 0 });
+    cb->setGraphicsPipeline(m_resolvePipe.get());
+    cb->setViewport({ 0, 0, float(MaxViews * Resolution), float(Resolution) });
+    cb->setShaderResources(m_resolveSrb.get());
+    cb->draw(3);
+    cb->endPass();
+
+    // Debugging: LUNE_DUMP_CAUSTICS=<folder> writes this frame's maps there, once per run, as
+    // .pfm (rgb; alpha in a second file): map (the light through glass, the views side by side),
+    // receivers, back, front0, front1.
+    static const QString dumpFolder = qEnvironmentVariable("LUNE_DUMP_CAUSTICS");
+    static bool dumped = false;
+    if (!dumpFolder.isEmpty() && !dumped) {
+        dumped = true;
+        const bool yUp = m_rhi->isYUpInFramebuffer();
+        QRhiResourceUpdateBatch *rub = m_rhi->nextResourceUpdateBatch();
+        const std::pair<QRhiTexture *, const char *> maps[] = { { m_map.get(), "map" }, { m_receiver.get(), "receivers" },
+                                                                 { m_back.get(), "back" }, { m_front0.get(), "front0" },
+                                                                 { m_front1.get(), "front1" } };
+        for (const auto &[texture, name] : maps) {
+            auto *result = new QRhiReadbackResult;
+            const bool half = texture->format() == QRhiTexture::RGBA16F;
+            const QString base = dumpFolder + QLatin1Char('/') + QLatin1String(name);
+            result->completed = [result, half, yUp, base] {
+                const QSize size = result->pixelSize;
+                for (int pass = 0; pass < 2; ++pass) { // rgb, then alpha
+                    QFile f(base + (pass ? QStringLiteral("_alpha.pfm") : QStringLiteral(".pfm")));
+                    if (!f.open(QIODevice::WriteOnly))
+                        continue;
+                    f.write(QStringLiteral("%1\n%2 %3\n-1.0\n").arg(pass ? "Pf" : "PF").arg(size.width()).arg(size.height()).toLatin1());
+                    for (int row = 0; row < size.height(); ++row) {
+                        // PFM rows go from the bottom; texture rows from the top (bottom where y-up).
+                        const int y = yUp ? row : size.height() - 1 - row;
+                        for (int x = 0; x < size.width(); ++x) {
+                            const size_t i = (size_t(y) * size.width() + x) * 4;
+                            float v[4];
+                            for (int c = 0; c < 4; ++c)
+                                v[c] = half ? float(reinterpret_cast<const qfloat16 *>(result->data.constData())[i + c])
+                                            : reinterpret_cast<const float *>(result->data.constData())[i + c];
+                            if (pass)
+                                f.write(reinterpret_cast<const char *>(v + 3), sizeof(float));
+                            else
+                                f.write(reinterpret_cast<const char *>(v), 3 * sizeof(float));
+                        }
+                    }
+                }
+                delete result;
+            };
+            rub->readBackTexture({ texture }, result);
+        }
+        cb->resourceUpdate(rub);
+    }
+}

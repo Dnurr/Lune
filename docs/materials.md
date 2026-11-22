@@ -297,6 +297,126 @@ wavelengths spread over 360..830 nm (jittered per pixel, so few are enough):
    1: see the comment in `mesh.frag`), times the absorption, weighted with
    `spectralCieAt()` and summed; `XYZ_TO_LINEAR_SRGB` turns the sum into the color.
 
+### Caustics (Author)
+
+The renderer side is in [rendering.md](rendering.md#caustics). Two pieces are yours:
+the photon's path in `caustic_photon.vert` (`tracePhoton()`), and what a surface does with
+the map in `mesh.frag`. Check each with `demos/glass_caustics.lune`: a clear glass sphere
+(ior 1.5) lit from the side by a point light. Mitsuba (the hybrid reference) shows a dark
+ring with a bright spot in the middle:
+
+    tools\mitsuba\.venv\Scripts\python tools\compare_mitsuba.py demos\glass_caustics.lune
+
+#### 1. The photon's path (`tracePhoton()` in `caustic_photon.vert`)
+
+Each photon is one texel of the view from the light where the light meets the glass. What it
+gets:
+
+- `P`: the world point where the light enters the glass;
+- `N`: the normal there, already turned toward the light;
+- `ior`;
+- `front2`: rgb `attenuationColor`, a `transmission`;
+- `front3`: x `attenuationDistance`, y `dispersion`, z `roughness`.
+
+What it returns:
+
+- `hit`: the world point where its light lands;
+- `weight`: how much of its light gets there, per channel, between 0 and 1 (1 = all of it);
+- false if it gets nowhere.
+
+The placeholder sends it straight onto the surface behind its own texel. That's why nothing
+changes yet.
+
+The helpers above it do the lookups:
+
+- `viewUv(p)` gives `(atlas uv, axis depth)` of a point;
+- `fetchAt(map, uv)` reads a map there (the nearest texel, kept inside the view);
+- `inView(p)` tells whether a point is still in the view;
+- `lightDirection(p)` gives the direction the light travels at p.
+
+All the depths in the maps are axis depths, so `viewUv(q).z` compares with them directly. The
+steps, in order:
+
+1. **Incoming direction**: `vec3 I = lightDirection(P);`
+2. **Entering, Fresnel**: Schlick with `f0 = ((ior - 1) / (ior + 1))^2` and the cosine on the
+   air side, `cosI = -dot(I, N)`:
+   `F_in = f0 + (1 - f0) * pow(1 - cosI, 5)`. What goes in is `1 - F_in`. The reflected
+   part is lost here: it lights nothing behind the glass.
+3. **Refract in**: `vec3 t1 = refract(I, N, 1.0 / ior);`
+4. **Where it leaves: the march inside**. Same idea as your `ExitDistance()` in `mesh.frag`,
+   with the light's maps instead of the camera's:
+   - **First guess of the thickness**: the back's axis depth at P's texel minus P's own,
+     `fetchAt(glassBack, viewUv(P).xy).w - viewUv(P).z`.
+   - **Steps**: start at guess / 8 and grow ×1.15, about 16 of them. At each, `q = P + t1 * s`
+     and `v = viewUv(q)`. The point has left the glass when `b = fetchAt(glassBack, v.xy)` has
+     `b.w <= 0.0` (off the glass's silhouette) or `v.z > b.w` (beyond the far side). Keep
+     `sFront` (last inside) and `sBack` (first outside), then bisect 5 times between them.
+   - **The normal there**: `Nb` = `fetchAt(glassBack, viewUv(P + t1 * sFront).xy).xyz`, read
+     at the last point inside (just outside the silhouette the map is empty). It points out
+     of the glass.
+   - **Length inside**: `L = sBack`.
+5. **Refract out**: `vec3 t2 = refract(t1, -Nb, ior);`. Total internal reflection
+   (`dot(t2, t2) < 1e-6`): return false, the photon is lost. That's a fine first version;
+   later you can follow `reflect(t1, -Nb)` with one more march inside.
+6. **Leaving, Fresnel**: the same Schlick with `cosT = dot(t2, Nb)` (air side again).
+   `T_out = 1 - F_out`.
+7. **Absorption**: `vec3 sigma = -log(max(front2.rgb, vec3(1e-4))) / front3.x;` and
+   `exp(-sigma * L)`. Same Beer-Lambert as refraction.
+8. **Where it lands: the march outside**. As your `SceneAlong()`, against `receiverMap`. From
+   `P1 = P + t1 * L` along `t2`:
+   - start at 0.05 and grow ×1.2, about 24 steps;
+   - `v = viewUv(P1 + t2 * s)`;
+   - stop if `!inView(...)` (it left the view: return false);
+   - a step is behind the receiver when `r = fetchAt(receiverMap, v.xy)` has `r.w > 0.0` and
+     `v.z > r.w`;
+   - bisect 5 times, and `hit` is the point you end on.
+9. **Weight**: `weight = front2.a * (1 - F_in) * (1 - F_out) * exp(-sigma * L);` (`front2.a`
+   is the transmission). Return true.
+
+To check it, run with `LUNE_DUMP_CAUSTICS=<folder>` and look at `map.pfm`:
+
+- behind the sphere the map should go to 0 at the rim (the dark ring) and well above 1 in the
+  middle (the focus);
+- the total over the region (`map.sum()`) can't exceed the placeholder's (energy only gets
+  lost), and with clear glass it stays a bit below it: the two Fresnel losses, larger toward the
+  sphere's rim, where the light grazes it.
+
+#### 2. Using the map in `mesh.frag`
+
+In the light loop, for each light `i` the surface asks:
+
+```glsl
+CausticSample cs;
+if (causticLookup(i, v_world, cs)) { ... }
+```
+
+Inside the `if`:
+
+1. **Behind the glass?** `bool behind = cs.glassDepth > 0.0 && cs.axisDepth > cs.glassDepth + bias;`
+   A bias of a few hundredths of a unit keeps the glass's own surface, and the receiver
+   touching it, out.
+2. **The light that arrives**: behind the glass, none comes straight; what arrives is
+   `cs.light`. Elsewhere, the straight light plus whatever was focused there: light bent
+   outward can land on lit floor too.
+   `vec3 causticFactor = (behind ? vec3(0.0) : vec3(1.0)) + cs.light;`
+   But `cs.light` is 0 wherever no photon landed, and everywhere outside the glass's region
+   the map is 0, so `causticFactor` is 1 there.
+3. **Into the light**: multiply it into the light's shadow, the one `diffuse` and
+   `specular` use: `shadow *= causticFactor;`. The opaque shadow still comes from the
+   atlases.
+
+   The translucent shadow (`shadowTranslucency`) also has the glass in it, as
+   `baseColor * (1 - absorption)`. For clear glass (base color white, absorption 0) that's 1,
+   so nothing counts twice; for a tinted glass you can skip it when `causticLookup` says the
+   point is behind the glass.
+
+Limits of the approximation, good to know when comparing:
+
+- the light from a caustic arrives from a slightly different direction than the light's, but
+  the shading uses `L`;
+- linear filtering mixes the glass depth with 0 at the glass's silhouette, so its edges may
+  show a thin line.
+
 ### Normal maps
 
 Meshes carry a tangent per vertex (from the glTF file, or computed from the UVs), and

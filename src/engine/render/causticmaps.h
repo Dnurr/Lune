@@ -1,0 +1,148 @@
+#pragma once
+
+#include <QList>
+#include <QMatrix4x4>
+#include <QRectF>
+#include <QVector3D>
+#include <array>
+#include <memory>
+#include <vector>
+#include <rhi/qshader.h>
+
+class QRhi;
+class QRhiBuffer;
+class QRhiCommandBuffer;
+class QRhiGraphicsPipeline;
+class QRhiRenderBuffer;
+class QRhiRenderPassDescriptor;
+class QRhiResourceUpdateBatch;
+class QRhiSampler;
+class QRhiShaderResourceBinding;
+class QRhiShaderResourceBindings;
+class QRhiTexture;
+class QRhiTextureRenderTarget;
+
+// Caustic maps: the light that glass (closed blend meshes with transmission) bends onto the
+// surfaces behind it, and the shadow it leaves. Per light with caustics (up to MaxViews), a
+// view from the light fitted to the glass casters' bounds (perspective for point lights,
+// orthographic for directional ones, with a margin around the glass):
+//
+//   1. receivers  the opaque scene's depth from the light: receiverMap = (world position, axis depth)
+//   2. back       the glass's far side, the nearest per texel: glassBack = (normal out, axis depth)
+//   3. front      the glass's near side through its material (caustic_material.glsl, MRT):
+//                   glassFront0 = (world position, axis depth)     glassFront1 = (normal, ior)
+//                   glassFront2 = (attenuationColor, transmission) glassFront3 = (attenuationDistance,
+//                                                                    dispersion, roughness, 1)
+//   4. photons    one per texel of the view (Resolution^2): caustic_photon.vert follows the
+//                 light through the glass to the receiver it falls on and splats a small
+//                 Gaussian there (caustic_splat.frag), added up in the accumulation map
+//   5. resolve    causticMap = (light that came through glass, glass's front axis depth)
+//
+// "Axis depth": distance along the view's axis, dot(p, forward) - dot(eye, forward), the same
+// measure for both kinds of view. Normalization: without glass, each photon would fall on its
+// own texel and each texel would get 1; so causticMap.rgb is the light through glass relative
+// to the unblocked light (1 = as if there were no glass, > 1 focused, 0 none).
+//
+// All views share atlases MaxViews * Resolution wide, Resolution high: view k is the region
+// x in [k * Resolution, (k + 1) * Resolution).
+//
+// mesh.frag reads causticMap (binding MapBinding, through the material textures' sampler)
+// and causticBuf (UniformBinding): see the caustics block there.
+class CausticMaps
+{
+public:
+    static constexpr int MaxViews = 2;
+    static constexpr int Resolution = 512;
+    static constexpr int MapBinding = 28;     // causticMap in mesh.frag
+    static constexpr int UniformBinding = 29; // causticBuf in mesh.frag
+    static constexpr int ViewBinding = 20;    // the view in the geometry passes (as shadow_material.vert's)
+    static constexpr int MaxLights = 8;       // Renderer::MaxLights, MAX_LIGHTS in mesh.frag
+    // How much wider than the glass's bounds a view is: light bent outward still lands inside.
+    static constexpr float Margin = 1.6f;
+
+    // A light of the frame, at index `lightIndex` in mesh.frag's lights[].
+    struct Light
+    {
+        int lightIndex = 0;
+        bool point = false;
+        QVector3D position;  // point lights
+        QVector3D direction; // directional lights: where the light shines (unit)
+    };
+
+    // A range of triangles drawn in the geometry passes. `srb`: casterBindings() for the
+    // built-in passes (receivers, back faces); for glass fronts, the material's SRB (mesh
+    // bindings for casters + materialViewBinding()), with `pipeline` from createMaterialPipeline().
+    struct Draw
+    {
+        QRhiBuffer *vertices = nullptr;
+        QRhiBuffer *indices = nullptr;
+        quint32 firstIndex = 0;
+        quint32 indexCount = 0;
+        QRhiShaderResourceBindings *srb = nullptr;
+        bool mirrored = false;
+        QRhiGraphicsPipeline *pipeline = nullptr; // glass fronts (cull back faces; mirrored: front)
+        QRhiGraphicsPipeline *mirroredPipeline = nullptr;
+    };
+
+    CausticMaps();
+    ~CausticMaps();
+
+    void initialize(QRhi *rhi);
+    void release();
+
+    // Bindings MapBinding and UniformBinding of every mesh SRB.
+    QList<QRhiShaderResourceBinding> meshBindings() const;
+    // A built-in caster's SRB in the geometry passes: entity uniforms (0) and the view (ViewBinding).
+    QList<QRhiShaderResourceBinding> casterBindings(QRhiBuffer *entityUniforms) const;
+    // The view, for the SRBs of material glass fronts (ViewBinding, dynamic offset per view).
+    QRhiShaderResourceBinding materialViewBinding() const;
+    // A pipeline for a material's caustic fragment shader (mesh.frag's declarations + the material
+    // + caustic_material.glsl), front faces only (`mirrored`: back faces, for a flipped winding).
+    std::unique_ptr<QRhiGraphicsPipeline> createMaterialPipeline(const QShader &fragment, QRhiShaderResourceBindings *layout,
+                                                                 bool mirrored) const;
+
+    // Picks the lights with caustics (the first MaxViews of `lights` that see the glass from
+    // outside its bounds), fits their views to the glass's bounds (and the scene's, for how
+    // far the receivers go) and writes the uniforms. No glass: no views.
+    void prepare(QRhiResourceUpdateBatch *rub, const std::vector<Light> &lights, bool hasGlass, const QVector3D &glassMin,
+                 const QVector3D &glassMax, const QVector3D &sceneMin, const QVector3D &sceneMax);
+    int viewCount() const { return int(m_views.size()); }
+    // Records the passes (nothing without views; the map is then cleared once, so it's valid).
+    void render(QRhiCommandBuffer *cb, const std::vector<Draw> &receivers, const std::vector<Draw> &glassBacks,
+                const std::vector<Draw> &glassFronts);
+    int passCount() const { return m_views.empty() ? 0 : 5; }
+
+private:
+    struct View
+    {
+        int lightIndex = 0;
+        bool point = false;
+        QVector3D eye, forward;
+        QMatrix4x4 clip; // world -> clip space, corrected for the backend
+        QMatrix4x4 toUv; // world -> atlas uv (divide by w)
+        QRectF viewport; // in the atlases, QRhi convention
+    };
+    void createPipelines();
+    QMatrix4x4 clipToRegion(const QRectF &viewport) const;
+
+    QRhi *m_rhi = nullptr;
+    bool m_cleared = false; // the map was cleared once (frames without views read it)
+    std::vector<View> m_views;
+    quint32 m_viewStride = 0;
+
+    std::unique_ptr<QRhiBuffer> m_viewUbuf;   // per view, aligned (dynamic offsets)
+    std::unique_ptr<QRhiBuffer> m_meshUbuf;   // causticBuf of mesh.frag
+    std::unique_ptr<QRhiBuffer> m_layoutUbuf; // layout SRBs only
+    std::unique_ptr<QRhiSampler> m_nearest;
+
+    // Targets (all atlas-sized; one depth buffer for the geometry passes).
+    std::unique_ptr<QRhiTexture> m_receiver, m_back, m_front0, m_front1, m_front2, m_front3, m_accum, m_map;
+    std::unique_ptr<QRhiRenderBuffer> m_depth;
+    std::unique_ptr<QRhiTextureRenderTarget> m_receiverRt, m_backRt, m_frontRt, m_accumRt, m_mapRt;
+    std::unique_ptr<QRhiRenderPassDescriptor> m_receiverRp, m_backRp, m_frontRp, m_accumRp, m_mapRp;
+
+    std::unique_ptr<QRhiShaderResourceBindings> m_casterLayout, m_photonSrb, m_resolveSrb;
+    std::array<std::unique_ptr<QRhiGraphicsPipeline>, 2> m_receiverPipes, m_backPipes; // [mirrored]
+    std::unique_ptr<QRhiGraphicsPipeline> m_photonPipe, m_resolvePipe;
+    QShader m_geometryVs;
+};
