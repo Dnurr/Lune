@@ -766,6 +766,7 @@ vec3 RefractedLight(vec3 V, vec3 N, float ior, float roughness, vec4 back, inout
 // Cook-Torrance PBR Model
 void main()
 {
+    CausticSample cs;
     Surface surf = materialSurface();
     if (surf.alpha < material.z) discard;
     
@@ -824,6 +825,8 @@ void main()
 
     vec3 F = vec3(0.0);
 
+    vec3 causticFactor = vec3(0.0);
+
     for (int i = 0; i < lightCount.x; i++)
     {
         vec3 radiance = lights[i].color.rgb * lights[i].color.w;
@@ -856,6 +859,13 @@ void main()
         if (slot >= 0)
             shadow = Shadow(i, int(lights[i].position.w), Ng, thickness);
         else thickness = surf.subsurfaceRadius;
+        if (causticLookup(i, v_world, cs))
+        {
+            if (cs.glassDepth == 0) causticFactor = vec3(1.0) + cs.light;
+            else if (cs.axisDepth > cs.glassDepth + 0.02) causticFactor = cs.light;
+            else causticFactor = vec3(1.0);
+            shadow *= causticFactor;
+        }
         shadowSum += shadow;
 
         vec3 Lt = L + N * 0.2;

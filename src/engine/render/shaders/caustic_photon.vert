@@ -91,14 +91,98 @@ vec3 lightDirection(vec3 p)
 // ---------------------------------------------------------------------------------------------
 bool tracePhoton(vec3 P, vec3 N, float ior, vec4 front2, vec4 front3, out vec3 hit, out vec3 weight)
 {
-    // Placeholder: straight through, no refraction and no loss but the transmission, onto the
-    // surface behind its own texel. The caustic map is then 1 behind clear glass: as before
-    // caustics, but the pipeline is complete (causticMap's debug view shows it).
-    vec4 r = texelFetch(receiverMap, photonTexel(), 0);
-    if (r.w <= 0.0)
-        return false;
-    hit = r.xyz;
-    weight = vec3(front2.a);
+    vec3 I     = lightDirection(P);
+    float F0   = ((ior - 1.0) / (ior + 1.0)) * ((ior - 1.0) / (ior + 1.0));
+    float cosI = -dot(I, N);
+
+    float F1 = F0 + (1.0 - F0) * pow(1.0 - cosI, 5.0);
+
+    vec3 t1 = refract(I, N, 1.0 / ior);
+    
+    vec3 Nb = vec3(0.0);
+
+    float sFront = 0.0;
+    float sBack = -1.0;
+    float s = 0.0;
+    float thickness = fetchAt(glassBack, viewUv(P).xy).w - viewUv(P).z;
+    float stepLen = max(thickness, 0.02) / 8.0;
+
+    float L = thickness;
+    for (int k = 0; k < 16; k++)
+    {
+        if (!inView(P + t1 * s)) break;
+        s += stepLen;
+        stepLen *= 1.15;
+        vec3 q = viewUv(P + t1 * s);
+        if (q.z <= 0.0 || any(lessThan(q.xy, vec2(0.0))) || any(greaterThan(q.xy, vec2(1.0))))
+            break;
+        float backW = fetchAt(glassBack, q.xy).w;
+        if (backW <= 0.0 || q.z > backW) { sBack = s; break; }
+        sFront = s;
+    }
+    
+    if (sBack <= 0.0)
+    {
+        Nb = textureLod(glassBack, viewUv(P + t1 * thickness).xy, 0.0).xyz;
+    }
+    else {
+        for (int k = 0; k < 5; k++)
+        {
+            float mid = 0.5 * (sFront + sBack);
+            vec3 q = viewUv(P + t1 * mid);
+            float backW = fetchAt(glassBack, q.xy).w;
+            if (backW <= 0.0 || q.z > backW) sBack = mid;
+            else sFront = mid;
+        }
+
+        L = sBack;
+        Nb = textureLod(glassBack, viewUv(P + t1 * sFront).xy, 0.0).xyz;
+    }
+
+    vec3 t2 = refract(t1, -Nb, ior);
+    if (dot(t2, t2) < 1e-6) return false;
+
+    float cosT = dot(t2, Nb);
+
+    float F2 = F0 + (1.0 - F0) * pow(1.0 - cosT, 5.0);
+
+    vec3 sigma = -log(max(front2.rgb, vec3(1e-4))) / front3.x;
+    vec3 absorbed = exp(-sigma * L);
+
+    vec3 P1 = P + t1 * L;
+    s = 0.0;
+    sFront = 0.0;
+    sBack = -1.0;
+    stepLen = 0.05;
+
+    for (int k = 0; k < 24; k++)
+    {
+        s += stepLen;
+        stepLen *= 1.2;
+        vec3 q = P1 + t2 * s;
+        if (!inView(q)) return false;
+        vec3 v = viewUv(q);
+        vec4 r = fetchAt(receiverMap, v.xy);
+        if (r.w > 0.0 && v.z > r.w)
+        {
+            sBack = s; break;
+        }
+        sFront = s;
+    }
+
+    if (sBack < 0.0) return false;
+
+    for (int k = 0; k < 5; k++)
+    {
+        float mid = 0.5 * (sFront + sBack);
+        vec3 v = viewUv(P1 + t2 * mid);
+        vec4 r = fetchAt(receiverMap, v.xy);
+        if (r.w > 0.0 && v.z > r.w) sBack = mid;
+        else sFront = mid;
+    }
+
+    hit = P1 + t2 * sBack;
+    weight = front2.a * (1.0 - F1) * (1.0 - F2) * absorbed;
     return true;
 }
 
