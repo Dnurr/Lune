@@ -183,10 +183,17 @@ dispersion); the rest of the frame stays RGB.
   - [ ] The photon's path through the glass, and the map in the shading (Author)
 - [ ] Hybrid rendering: compute ray tracing against a BVH of the glass only, for the specular
       paths rasterization approximates (exact exits, internal bounces, glass behind glass):
-      caustic photons first, then refraction from the camera. Compared on each scene:
-      screen space vs traced vs Mitsuba, error against time
-  - [ ] BVH of the glass meshes (SAH, built on the CPU), storage buffers, instance transforms, the compute passes (Claude)
+      caustic photons first, then a shadow ray per pixel (exact glass shadow edges), then
+      refraction from the camera. Compared on each scene: screen space vs traced vs Mitsuba,
+      error against time. Two levels, so it can grow to the whole scene (a progressive final
+      render): a BVH per mesh, built once; the instances (mesh, transform, material) every
+      frame, picked by their material (glass: blend with transmission > 0 or linked)
+  - [ ] BVH per mesh (SAH, built on the CPU), instances per frame, storage buffers, the compute passes (Claude)
   - [ ] BVH traversal, ray-triangle intersection, the paths (refraction, Fresnel, bounces) (Author)
+- [ ] Dispersive caustics: photons per wavelength band, each with its Cauchy ior, colored by the
+      CIE functions; after the traced photons (the bands' paths differ by a fraction of a texel,
+      below the screen-space maps' noise). Reference: Mitsuba's particle tracer per band, with
+      the light's spectrum limited to the band (the tracer ignores the sensor's band)
 
 ## 8. Output
 
