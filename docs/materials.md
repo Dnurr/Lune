@@ -300,14 +300,14 @@ wavelengths spread over 360..830 nm (jittered per pixel, so few are enough):
 ### Caustics (Author)
 
 The renderer side is in [rendering.md](rendering.md#caustics). Two pieces are yours:
-the photon's path in `caustic_photon.vert` (`tracePhoton()`), and what a surface does with
+the photon's path in `caustic_trace.frag` (`tracePhoton()`), and what a surface does with
 the map in `mesh.frag`. Check each with `demos/glass_caustics.lune`: a clear glass sphere
 (ior 1.5) lit from the side by a point light. Mitsuba (the hybrid reference) shows a dark
 ring with a bright spot in the middle:
 
     tools\mitsuba\.venv\Scripts\python tools\compare_mitsuba.py demos\glass_caustics.lune
 
-#### 1. The photon's path (`tracePhoton()` in `caustic_photon.vert`)
+#### 1. The photon's path (`tracePhoton()` in `caustic_trace.frag`)
 
 Each photon is one texel of the view from the light where the light meets the glass. What it
 gets:
@@ -395,7 +395,8 @@ Inside the `if`:
 1. **Behind the glass?** `bool behind = cs.glassDepth > 0.0 && cs.axisDepth > cs.glassDepth + bias;`
    A bias of a few hundredths of a unit keeps the glass's own surface, and the receiver
    touching it, out.
-2. **The light that arrives**, three cases:
+2. **The light that arrives**, three cases (each with its share of p, `cs.clear`, `cs.behind`
+   and `cs.front`, which add up to 1):
    - no glass in that texel (`cs.glassDepth == 0`): the straight light, plus whatever was
      bent onto it (light bent outward can land on lit floor): `1 + cs.light`;
    - behind the glass: none comes straight, only what came through: `cs.light`;
@@ -405,6 +406,14 @@ Inside the `if`:
 
    `cs.light` is 0 wherever no photon landed, so outside the caustics the factor is 1 (or 0
    in the glass's shadow).
+
+   Blend them by those shares:
+   `vec3 causticFactor = cs.clear * (vec3(1.0) + cs.light) + cs.behind * cs.light + cs.front * vec3(1.0);`.
+   `causticLookup` asks the question of the 4 nearest texels and weights the answers
+   bilinearly (with `CAUSTIC_BIAS`, 0.02, as the bias), so the shadow's edge is smooth
+   instead of stepped: one decision per texel (comparing `cs.axisDepth` with
+   `cs.glassDepth` yourself) shows the texels, which a low light stretches into long strips
+   on the floor.
 3. **Into the light**: multiply it into the light's shadow, the one `diffuse` and
    `specular` use: `shadow *= causticFactor;`. The opaque shadow still comes from the
    atlases.

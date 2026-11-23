@@ -184,8 +184,9 @@ qt6_add_shaders(Lune "shaders"
         src/engine/render/shaders/back_faces.frag
         src/engine/render/shaders/caustic_receiver.frag
         src/engine/render/shaders/caustic_back.frag
-        src/engine/render/shaders/caustic_photon.vert
-        src/engine/render/shaders/caustic_splat.frag
+        src/engine/render/shaders/caustic_trace.frag
+        src/engine/render/shaders/caustic_beam.vert
+        src/engine/render/shaders/caustic_beam.frag
         src/engine/render/shaders/caustic_resolve.frag
         src/engine/render/shaders/fluid_volume.vert
         src/engine/render/shaders/fluid_volume.frag

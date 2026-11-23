@@ -24,8 +24,8 @@ class QRhiTextureRenderTarget;
 
 // Caustic maps: the light that glass (closed blend meshes with transmission) bends onto the
 // surfaces behind it, and the shadow it leaves. Per light with caustics (up to MaxViews), a
-// view from the light fitted to the glass casters' bounds (perspective for point lights,
-// orthographic for directional ones, with a margin around the glass):
+// view from the light fitted to the glass casters' bounds as the light sees them (perspective
+// for point lights, orthographic for directional ones, Margin times wider than those bounds):
 //
 //   1. receivers  the opaque scene's depth from the light: receiverMap = (world position, axis depth)
 //   2. back       the glass's far side, the nearest per texel: glassBack = (normal out, axis depth)
@@ -33,10 +33,15 @@ class QRhiTextureRenderTarget;
 //                   glassFront0 = (world position, axis depth)     glassFront1 = (normal, ior)
 //                   glassFront2 = (attenuationColor, transmission) glassFront3 = (attenuationDistance,
 //                                                                    dispersion, roughness, 1)
-//   4. photons    one per texel of the view (Resolution^2): caustic_photon.vert follows the
-//                 light through the glass to the receiver it falls on and splats a small
-//                 Gaussian there (caustic_splat.frag), added up in the accumulation map
-//   5. resolve    causticMap = (light that came through glass, glass's front axis depth)
+//   4. trace      one photon per texel of the view (Resolution^2): caustic_trace.frag follows the
+//                 light through the glass to the receiver it falls on (tracePhoton):
+//                   hitMap0 = (where it lands, 1; 0 where it doesn't)  hitMap1 = (its weight)
+//   5. beams      each cell of 2 x 2 neighboring photons is a beam of light: caustic_beam.vert
+//                 draws the quad their 4 landing points span, with the cell's light spread over
+//                 its area (wide where the light spreads, small and bright where it focuses);
+//                 a cell smaller than about a texel becomes a Gaussian splat instead (so the
+//                 focus isn't lost between pixel centers). Added up in the accumulation map
+//   6. resolve    causticMap = (light that came through glass, glass's front axis depth)
 //
 // "Axis depth": distance along the view's axis, dot(p, forward) - dot(eye, forward), the same
 // measure for both kinds of view. Normalization: without glass, each photon would fall on its
@@ -53,12 +58,14 @@ class CausticMaps
 public:
     static constexpr int MaxViews = 2;
     static constexpr int Resolution = 512;
+    static constexpr int AccumScale = 2; // the beams' accumulation map: this times the resolution
     static constexpr int MapBinding = 28;     // causticMap in mesh.frag
     static constexpr int UniformBinding = 29; // causticBuf in mesh.frag
     static constexpr int ViewBinding = 20;    // the view in the geometry passes (as shadow_material.vert's)
     static constexpr int MaxLights = 8;       // Renderer::MaxLights, MAX_LIGHTS in mesh.frag
-    // How much wider than the glass's bounds a view is: light bent outward still lands inside.
-    static constexpr float Margin = 1.6f;
+    // How much wider than the glass's bounds (as the light sees them) a view is: light bent
+    // outward still lands inside.
+    static constexpr float Margin = 1.3f;
 
     // A light of the frame, at index `lightIndex` in mesh.frag's lights[].
     struct Light
@@ -110,7 +117,7 @@ public:
     // Records the passes (nothing without views; the map is then cleared once, so it's valid).
     void render(QRhiCommandBuffer *cb, const std::vector<Draw> &receivers, const std::vector<Draw> &glassBacks,
                 const std::vector<Draw> &glassFronts);
-    int passCount() const { return m_views.empty() ? 0 : 5; }
+    int passCount() const { return m_views.empty() ? 0 : 6; }
 
 private:
     struct View
@@ -136,13 +143,13 @@ private:
     std::unique_ptr<QRhiSampler> m_nearest;
 
     // Targets (all atlas-sized; one depth buffer for the geometry passes).
-    std::unique_ptr<QRhiTexture> m_receiver, m_back, m_front0, m_front1, m_front2, m_front3, m_accum, m_map;
+    std::unique_ptr<QRhiTexture> m_receiver, m_back, m_front0, m_front1, m_front2, m_front3, m_hit0, m_hit1, m_accum, m_map;
     std::unique_ptr<QRhiRenderBuffer> m_depth;
-    std::unique_ptr<QRhiTextureRenderTarget> m_receiverRt, m_backRt, m_frontRt, m_accumRt, m_mapRt;
-    std::unique_ptr<QRhiRenderPassDescriptor> m_receiverRp, m_backRp, m_frontRp, m_accumRp, m_mapRp;
+    std::unique_ptr<QRhiTextureRenderTarget> m_receiverRt, m_backRt, m_frontRt, m_traceRt, m_accumRt, m_mapRt;
+    std::unique_ptr<QRhiRenderPassDescriptor> m_receiverRp, m_backRp, m_frontRp, m_traceRp, m_accumRp, m_mapRp;
 
-    std::unique_ptr<QRhiShaderResourceBindings> m_casterLayout, m_photonSrb, m_resolveSrb;
+    std::unique_ptr<QRhiShaderResourceBindings> m_casterLayout, m_traceSrb, m_beamSrb, m_resolveSrb;
     std::array<std::unique_ptr<QRhiGraphicsPipeline>, 2> m_receiverPipes, m_backPipes; // [mirrored]
-    std::unique_ptr<QRhiGraphicsPipeline> m_photonPipe, m_resolvePipe;
+    std::unique_ptr<QRhiGraphicsPipeline> m_tracePipe, m_beamPipe, m_resolvePipe;
     QShader m_geometryVs;
 };

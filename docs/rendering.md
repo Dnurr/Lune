@@ -310,8 +310,9 @@ Per light, one view fitted to the glass:
 - point lights: a perspective view from the light;
 - directional lights: an orthographic one along the light.
 
-The view is the glass's bounding sphere seen from the light, made `Margin` (1.6) times wider
-so that light bent outward still lands in it, and it reaches as far as the scene does.
+The view is fitted to the corners of the glass's bounds as the light sees them (an
+asymmetric frustum, or an orthographic box across the light), made `Margin` (1.3) times
+wider so that light bent outward still lands in it, and it reaches as far as the scene does.
 Resolution 512 x 512. Two views share atlases 1024 x 512, one region each.
 
 The passes, after the shadow maps, all in the views' space:
@@ -321,32 +322,38 @@ The passes, after the shadow maps, all in the views' space:
 | 1. receivers | `receiverMap`, RGBA32F | opaque surfaces (`caustic_receiver.frag`): world position, axis depth |
 | 2. back | `glassBack`, RGBA32F | the glass's far side, front faces culled (`caustic_back.frag`): normal (out), axis depth |
 | 3. front | `glassFront0..3` (MRT) | the glass's near side through its material (`caustic_material.glsl`, built like the shadow variant): position, axis depth / normal, ior / attenuationColor, transmission / attenuationDistance, dispersion, roughness |
-| 4. photons | accumulation, RGBA16F | `caustic_photon.vert`: one instance per texel; where it sees glass, it follows the light through to a receiver and draws a 3-sigma quad there, which `caustic_splat.frag` fills with a Gaussian (sigma 0.75 texels, sum ~1); added up |
-| 5. resolve | `causticMap`, RGBA16F | rgb = the photons, a = the glass's front axis depth (0: no glass) |
+| 4. trace | `hitMap0` RGBA32F, `hitMap1` RGBA16F | `caustic_trace.frag`, a fullscreen triangle per view region: one photon per texel; where it sees glass, `tracePhoton()` follows the light through to a receiver: where it lands (w 1; 0 lost), its weight |
+| 5. beams | accumulation, RGBA16F, twice the resolution | `caustic_beam.vert/.frag`: one instance per cell of 2 x 2 neighboring photons; the cell's light (their average weight, one texel's worth) spread over the quad their 4 landing points span, so the receivers are covered without gaps; a cell under 0.5 texels^2 (the focus) becomes a Gaussian (sigma 0.75 texels) with the same light, and a cell over 24 texels on a side (across a discontinuity) is dropped; added up |
+| 6. resolve | `causticMap`, RGBA16F | rgb = the beams, averaged 2 x 2, a = the glass's front axis depth (0: no glass) |
 
 The geometry passes use `shadow_material.vert`. Its view block (binding 20, a dynamic offset
 per view) starts with the clip matrix and `(forward, dot(eye, forward))`, from which a
 fragment gets its **axis depth**: the distance along the view's axis, the same measure for
-both kinds of view. The photon pass sees the whole view block: `viewToUv` (world to atlas uv,
+both kinds of view. The trace and beam passes see the whole view block: `viewToUv` (world to atlas uv,
 divided by w), the eye, the region.
 
-Normalization: without glass every photon would land on its own texel with weight 1, and
-each texel would collect 1. So `causticMap.rgb` is the light through glass relative to the
+Normalization: without glass every cell would land on its own texel with weight 1, and
+each texel would collect 1. The beams conserve the light: on `demos/glass_caustics.lune` the
+map adds up to the landed photons' weights within 1%. The accumulation map is twice the
+resolution because a quad lights the pixels whose centers it covers: one of a couple of
+texels gets one texel too many or too few, a fine grid that the 2 x 2 average removes. So `causticMap.rgb` is the light through glass relative to the
 unblocked light, in any view: a texel covers the same solid angle (point lights) or area
 (directional ones) wherever it lands. With the placeholder photon (straight through, weight
 = transmission) the map is 0.999 behind clear glass on `demos/glass_caustics.lune`, on both
 Direct3D 11 and OpenGL.
 
 `mesh.frag` reads it with `causticLookup(i, p)` (the caustics block): the light through glass
-at p, the glass's front axis depth and p's own. p is behind the glass when its axis depth is
-beyond the glass's.
+at p, the glass's front axis depth and p's own, and how much of p is in each case (no glass,
+behind it, in front of it), asked of the 4 nearest texels and blended bilinearly like a
+filtered shadow test. With a low light the shadow is stretched over the floor, each texel
+of the view a long strip there: one test per texel would show its steps.
 
 What the photons do (the path through the glass, the weight) and how `mesh.frag` uses the map
 are the Author's (see "Caustics" in [materials.md](materials.md#caustics-author)).
 
 Debugging: with `LUNE_DUMP_CAUSTICS=<folder>` set, the first frame with caustics writes its
-maps there as `.pfm`: `map`, `receivers`, `back`, `front0` and `front1`, each in two files,
-rgb and `_alpha`.
+maps there as `.pfm`: `map`, `receivers`, `back`, `front0`, `front1`, `hits` and `weights`
+(the photons'), each in two files, rgb and `_alpha`.
 
 Limits:
 

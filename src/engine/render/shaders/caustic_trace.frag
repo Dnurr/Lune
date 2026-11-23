@@ -1,16 +1,17 @@
 #version 440
 
-// Caustic maps, pass 4 (CausticMaps): photons. One instance per texel of a caustic view (the
-// view from a light, fitted to the glass): where that texel sees glass, a beam of the light
-// enters it there. The instance follows it through the glass to the surface it falls on
-// (tracePhoton), and draws a small quad there (6 vertices) that caustic_splat.frag fills with
-// a Gaussian; all photons add up in the accumulation map, which becomes causticMap.rgb.
+// Caustic maps, pass 4 (CausticMaps): photons. One per texel of a caustic view (the view from a
+// light, fitted to the glass), drawn as a fullscreen triangle over the view's region: where the
+// texel sees glass, a beam of the light enters it there. tracePhoton() follows it through the
+// glass to the surface it falls on; the pass writes where (hitMap0 = (hit, 1), 0 where it lands
+// nowhere) and how much of it (hitMap1 = (weight, 0)). caustic_beam.vert then spreads the light
+// of each cell of 2 x 2 neighboring photons over the quad their landing points span.
 //
 // Normalization: without glass every photon would land on its own texel with weight 1, so a
 // texel would collect 1 = "as much light as if nothing were in the way". A photon's weight is
 // the share of its beam that gets through: (1 - F) at each surface, Beer-Lambert inside.
-layout(location = 0) out vec2 v_offset; // texels from where the photon lands
-layout(location = 1) out vec3 v_weight; // its light (1 = an unblocked texel's)
+layout(location = 0) out vec4 hitMap0; // xyz: where the photon lands (world), w: 1 (0: nowhere)
+layout(location = 1) out vec4 hitMap1; // rgb: its weight (1 = an unblocked texel's light)
 
 // This view (CausticMaps: the same block as the geometry passes' view, all of it).
 layout(std140, binding = 1) uniform viewBuf {
@@ -32,18 +33,14 @@ layout(binding = 5) uniform sampler2D glassFront3; // x attenuationDistance, y d
 layout(binding = 6) uniform sampler2D glassBack;   // xyz normal of the glass's far side (pointing OUT), w axis depth
 layout(binding = 7) uniform sampler2D receiverMap; // xyz world position of the opaque surface, w axis depth
 
-// The Gaussian's width, in texels (caustic_splat.frag has the same).
-const float SPLAT_SIGMA = 0.75;
-
 // ---------------------------------------------------------------------------------------------
 // Helpers (Claude)
 // ---------------------------------------------------------------------------------------------
 
-// This instance's texel in the atlas.
+// This photon's texel in the atlas (the pixel being drawn: the viewport is the view's region).
 ivec2 photonTexel()
 {
-    int res = int(viewRegion.z);
-    return ivec2(viewRegion.xy) + ivec2(gl_InstanceIndex % res, gl_InstanceIndex / res);
+    return ivec2(gl_FragCoord.xy);
 }
 
 // World position -> vec3(atlas uv, axis depth).
@@ -53,7 +50,7 @@ vec3 viewUv(vec3 p)
     return vec3(q.xy / q.w, dot(p, viewForward.xyz) - viewForward.w);
 }
 
-// Whether an atlas uv is inside this view's region (and in front of a point light).
+// Whether a point is inside this view's region (and in front of a point light).
 bool inView(vec3 p)
 {
     vec4 q = viewToUv * vec4(p, 1.0);
@@ -189,10 +186,9 @@ bool tracePhoton(vec3 P, vec3 N, float ior, vec4 front2, vec4 front3, out vec3 h
 void main()
 {
     ivec2 texel = photonTexel();
+    hitMap0 = vec4(0.0);
+    hitMap1 = vec4(0.0);
     vec4 front0 = texelFetch(glassFront0, texel, 0);
-    v_offset = vec2(0.0);
-    v_weight = vec3(0.0);
-    gl_Position = vec4(2.0, 2.0, 0.0, 1.0); // outside the clip volume: nothing drawn
     if (front0.w <= 0.0)
         return; // no glass at this texel
 
@@ -201,18 +197,6 @@ void main()
     if (!tracePhoton(front0.xyz, normalize(front1.xyz), front1.w, texelFetch(glassFront2, texel, 0),
                      texelFetch(glassFront3, texel, 0), hit, weight))
         return;
-    if (max(weight.r, max(weight.g, weight.b)) <= 0.0)
-        return;
-
-    // A quad 3 sigma wide around the landing point, in this view's clip space (the viewport is
-    // its region: one texel = 2 / size in NDC).
-    vec4 c = viewClip * vec4(hit, 1.0);
-    if (c.w <= 0.0)
-        return;
-    const vec2 corners[6] = vec2[](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0),
-                                   vec2(-1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0));
-    vec2 offset = corners[gl_VertexIndex] * 3.0 * SPLAT_SIGMA;
-    v_offset = offset;
-    v_weight = weight;
-    gl_Position = vec4(c.xy + offset * (2.0 / viewRegion.zw) * c.w, 0.0, c.w);
+    hitMap0 = vec4(hit, 1.0);
+    hitMap1 = vec4(max(weight, vec3(0.0)), 0.0);
 }

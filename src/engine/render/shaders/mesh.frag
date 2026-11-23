@@ -325,19 +325,30 @@ layout(std140, binding = 29) uniform causticBuf {
     vec4 causticInfo;            // x: views in use, yz: one texel in uv
 };
 
+const float CAUSTIC_BIAS = 0.02; // world units: behind the glass = beyond its axis depth + this
+
 struct CausticSample
 {
     vec3 light;       // causticMap.rgb at p: the light through glass (relative, see above)
     float glassDepth; // the glass's near axis depth there, 0 = no glass in the way
     float axisDepth;  // p's own axis depth: behind the glass when axisDepth > glassDepth
+    // The same question asked of the 4 nearest texels and blended (bilinear), like a filtered
+    // shadow test: how much of p is in each case. clear + behind + front = 1. Smooth where the
+    // glass's silhouette crosses the texels, instead of the texels' steps.
+    float clear;      // no glass in the way
+    float behind;     // behind the glass (beyond glassDepth + CAUSTIC_BIAS)
+    float front;      // in front of the glass, or the glass itself
 };
 
 // Whether lights[light] has caustics at p (p inside its view); if so, what causticMap says there.
 bool causticLookup(int light, vec3 p, out CausticSample s)
 {
-    s.light = vec3(1.0);
+    s.light = vec3(0.0);
     s.glassDepth = 0.0;
     s.axisDepth = 0.0;
+    s.clear = 1.0;
+    s.behind = 0.0;
+    s.front = 0.0;
     int slot = causticSlot[light / 4][light % 4];
     if (slot < 0)
         return false;
@@ -348,10 +359,28 @@ bool causticLookup(int light, vec3 p, out CausticSample s)
     vec4 r = causticRegion[slot];
     if (any(lessThan(uv, r.xy)) || any(greaterThan(uv, r.zw)))
         return false;
-    vec4 c = texture(sampler2D(causticMap, materialSampler), uv);
-    s.light = c.rgb;
-    s.glassDepth = c.a;
     s.axisDepth = dot(p, causticForward[slot].xyz) - causticForward[slot].w;
+
+    // The 4 texels around uv (kept inside the region) and their bilinear weights.
+    vec2 atlas = 1.0 / causticInfo.yz;
+    vec2 f = uv * atlas - 0.5;
+    vec2 t0 = floor(f);
+    vec2 w = f - t0;
+    vec2 lo = r.xy * atlas - 0.5, hi = r.zw * atlas - 0.5; // texel indices of the region's edges
+    s.clear = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        vec2 o = vec2(i & 1, i >> 1);
+        vec4 c = texelFetch(sampler2D(causticMap, materialSampler), ivec2(clamp(t0 + o, lo, hi)), 0);
+        float k = (o.x > 0.5 ? w.x : 1.0 - w.x) * (o.y > 0.5 ? w.y : 1.0 - w.y);
+        s.light += c.rgb * k;
+        s.glassDepth = max(s.glassDepth, c.a);
+        if (c.a <= 0.0)
+            s.clear += k;
+        else if (s.axisDepth > c.a + CAUSTIC_BIAS)
+            s.behind += k;
+        else
+            s.front += k;
+    }
     return true;
 }
 
