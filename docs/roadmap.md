@@ -188,7 +188,7 @@ dispersion); the rest of the frame stays RGB.
       error against time. Two levels, so it can grow to the whole scene (a progressive final
       render): a BVH per mesh, built once; the instances (mesh, transform, material) every
       frame, picked by their material (glass: blend with transmission > 0 or linked)
-  - [ ] BVH per mesh (SAH, built on the CPU), instances per frame, storage buffers, the compute passes (Claude)
+  - [x] BVH per mesh (SAH, built on the CPU), instances per frame, storage buffers, the compute passes (Claude)
   - [ ] BVH traversal, ray-triangle intersection, the paths (refraction, Fresnel, bounces) (Author)
 - [ ] Dispersive caustics: photons per wavelength band, each with its Cauchy ior, colored by the
       CIE functions; after the traced photons (the bands' paths differ by a fraction of a texel,

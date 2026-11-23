@@ -65,6 +65,8 @@ add_library(lune_engine STATIC
     src/engine/render/shadernames.cpp
     src/engine/render/spectraltables.cpp
     src/engine/render/causticmaps.cpp
+    src/engine/render/bvh.cpp
+    src/engine/render/rayscene.cpp
 )
 # Includes are relative to src/: "engine/scene/scene.h", "frontend/core/selection.h"
 target_include_directories(lune_engine PUBLIC src)
@@ -184,7 +186,6 @@ qt6_add_shaders(Lune "shaders"
         src/engine/render/shaders/back_faces.frag
         src/engine/render/shaders/caustic_receiver.frag
         src/engine/render/shaders/caustic_back.frag
-        src/engine/render/shaders/caustic_trace.frag
         src/engine/render/shaders/caustic_beam.vert
         src/engine/render/shaders/caustic_beam.frag
         src/engine/render/shaders/caustic_resolve.frag
@@ -228,6 +229,7 @@ qt6_add_shaders(Lune "compute_shaders"
         src/engine/render/shaders/fluid_divergence.comp
         src/engine/render/shaders/fluid_pressure.comp
         src/engine/render/shaders/fluid_project.comp
+        src/engine/render/shaders/caustic_trace.comp
 )
 
 if(WIN32)

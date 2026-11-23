@@ -1,17 +1,21 @@
 #version 440
 
-// Caustic maps, pass 4 (CausticMaps): photons. One per texel of a caustic view (the view from a
-// light, fitted to the glass), drawn as a fullscreen triangle over the view's region: where the
-// texel sees glass, a beam of the light enters it there. tracePhoton() follows it through the
-// glass to the surface it falls on; the pass writes where (hitMap0 = (hit, 1), 0 where it lands
-// nowhere) and how much of it (hitMap1 = (weight, 0)). caustic_beam.vert then spreads the light
-// of each cell of 2 x 2 neighboring photons over the quad their landing points span.
+// Caustic maps, pass 4 (CausticMaps): photons, as a compute shader. One invocation per texel of a
+// caustic view (the view from a light, fitted to the glass): where the texel sees glass, a beam
+// of the light enters it there. tracePhoton() follows it through the glass to the surface it
+// falls on; the pass writes where (hitMap0 = (hit, 1), 0 where it lands nowhere) and how much
+// of it (hitMap1 = (weight, 0)). caustic_beam.vert then spreads the light of each cell of 2 x 2
+// neighboring photons over the quad their landing points span.
 //
 // Normalization: without glass every photon would land on its own texel with weight 1, so a
 // texel would collect 1 = "as much light as if nothing were in the way". A photon's weight is
 // the share of its beam that gets through: (1 - F) at each surface, Beer-Lambert inside.
-layout(location = 0) out vec4 hitMap0; // xyz: where the photon lands (world), w: 1 (0: nowhere)
-layout(location = 1) out vec4 hitMap1; // rgb: its weight (1 = an unblocked texel's light)
+//
+// Two ways to follow the light through the glass:
+//   the maps     glassBack and receiverMap, from the light's view (marches, as tracePhoton does)
+//   the BVH      the glass's own triangles (RayScene): traceGlass() below, exact exits, internal
+//                bounces, glass behind glass
+layout(local_size_x = 8, local_size_y = 8) in;
 
 // This view (CausticMaps: the same block as the geometry passes' view, all of it).
 layout(std140, binding = 1) uniform viewBuf {
@@ -24,8 +28,8 @@ layout(std140, binding = 1) uniform viewBuf {
     vec4 viewAtlas;   // xy: atlas size in texels, zw: 1 / size
 };
 
-// The view's maps (all the atlas size; texelFetch, or fetchAt() below for any point). For each,
-// w = 0 where there's nothing.
+// The view's maps (all the atlas size; texelFetch, or fetchAt() / sampleBilinear() below for
+// any point). For each, w = 0 where there's nothing.
 layout(binding = 2) uniform sampler2D glassFront0; // xyz world position where the light enters the glass, w axis depth
 layout(binding = 3) uniform sampler2D glassFront1; // xyz the normal there (facing the light), w ior
 layout(binding = 4) uniform sampler2D glassFront2; // rgb attenuationColor, a transmission
@@ -34,13 +38,132 @@ layout(binding = 6) uniform sampler2D glassBack;   // xyz normal of the glass's 
 layout(binding = 7) uniform sampler2D receiverMap; // xyz world position of the opaque surface, w axis depth
 
 // ---------------------------------------------------------------------------------------------
-// Helpers (Claude)
+// The glass as triangles (RayScene; Claude: declarations and lookups). Two levels:
+//   rayInstances  the glass objects of this frame: matrices, world bounds, material, root node
+//   bvhNodes      every object's tree (in its own space), all in one buffer
+//   bvhTriangles  three indices into bvhVertices
+//   bvhVertices   position and normal, in the object's space
+// A node: lo.xyz / hi.xyz its box; nodeCount(n) > 0: a leaf with triangles nodeFirst(n) ..
+// nodeFirst(n) + nodeCount(n) - 1; 0: interior, children nodeFirst(n) and nodeFirst(n) + 1.
+// All the indices are already global (into these buffers): only an instance's root,
+// rayInstances[i].info.x, says where its tree starts.
+// ---------------------------------------------------------------------------------------------
+struct BvhNode
+{
+    vec4 lo; // xyz: box min, w: first child or first triangle (int bits: nodeFirst())
+    vec4 hi; // xyz: box max, w: triangle count, 0 for an interior node (int bits: nodeCount())
+};
+struct BvhVertex
+{
+    vec4 position; // object space, w 1
+    vec4 normal;   // object space, w 0
+};
+struct RayInstance
+{
+    mat4 worldToObject;
+    mat4 objectToWorld;
+    vec4 lo;        // world bounds (xyz)
+    vec4 hi;
+    vec4 material0; // rgb attenuationColor (linear), a ior
+    vec4 material1; // x transmission, y attenuationDistance, z dispersion, w roughness
+    uvec4 info;     // x root node, y tree depth, z first triangle, w triangle count
+};
+layout(std430, binding = 8) readonly buffer BvhNodes { BvhNode bvhNodes[]; };
+layout(std430, binding = 9) readonly buffer BvhVertices { BvhVertex bvhVertices[]; };
+layout(std430, binding = 10) readonly buffer BvhTriangles { uvec4 bvhTriangles[]; };
+layout(std430, binding = 11) readonly buffer RayInstances {
+    uvec4 rayInstanceCount; // x: how many
+    RayInstance rayInstances[];
+};
+
+// The deepest tree has fewer levels than this (RayScene::maxDepth(); SAH trees of a few million
+// triangles stay under 40): enough for a traversal stack.
+const int BVH_STACK = 64;
+
+layout(binding = 12, rgba32f) uniform writeonly image2D hitMap0; // xyz: where the photon lands (world), w: 1 (0: nowhere)
+layout(binding = 13, rgba16f) uniform writeonly image2D hitMap1; // rgb: its weight (1 = an unblocked texel's light)
+
+int nodeFirst(BvhNode n) { return floatBitsToInt(n.lo.w); }
+int nodeCount(BvhNode n) { return floatBitsToInt(n.hi.w); }
+
+// A triangle's corners and vertex normals (object space).
+void triangleAt(int t, out vec3 p0, out vec3 p1, out vec3 p2, out vec3 n0, out vec3 n1, out vec3 n2)
+{
+    uvec4 v = bvhTriangles[t];
+    p0 = bvhVertices[v.x].position.xyz; n0 = bvhVertices[v.x].normal.xyz;
+    p1 = bvhVertices[v.y].position.xyz; n1 = bvhVertices[v.y].normal.xyz;
+    p2 = bvhVertices[v.z].position.xyz; n2 = bvhVertices[v.z].normal.xyz;
+}
+
+// A ray, and what it hits.
+struct Ray
+{
+    vec3 origin;
+    vec3 dir;
+};
+struct Hit
+{
+    float t;        // distance along the ray (in units of its dir: world units for a unit dir)
+    vec3 position;  // world
+    vec3 normal;    // world, unit, interpolated from the vertex normals, pointing OUT of the mesh
+    int instance;   // which rayInstances[]
+    bool entering;  // the ray hit the outside of the surface (dot(dir, normal) < 0)
+};
+
+// A world ray in instance i's own space. The direction isn't normalized: a distance t along it
+// is the same point as t along the world ray, so hits compare across instances.
+Ray toObject(int i, Ray r)
+{
+    Ray o;
+    o.origin = (rayInstances[i].worldToObject * vec4(r.origin, 1.0)).xyz;
+    o.dir = mat3(rayInstances[i].worldToObject) * r.dir;
+    return o;
+}
+
+// A normal of instance i's space in the world (unit): through the inverse transpose.
+vec3 normalToWorld(int i, vec3 n)
+{
+    return normalize(transpose(mat3(rayInstances[i].worldToObject)) * n);
+}
+
+// ---------------------------------------------------------------------------------------------
+// TODO(Author): ray tracing the glass. See "Ray tracing the glass" in docs/materials.md.
+// Placeholders until then: nothing is hit (tracePhoton follows the maps, as before).
 // ---------------------------------------------------------------------------------------------
 
-// This photon's texel in the atlas (the pixel being drawn: the viewport is the view's region).
+// Whether the ray (origin o, inverse direction invDir = 1 / dir) crosses the box [lo, hi]
+// between t = 0 and tMax; tNear: where it enters it (slab test).
+bool intersectBox(vec3 o, vec3 invDir, vec3 lo, vec3 hi, float tMax, out float tNear)
+{
+    tNear = 0.0;
+    return false;
+}
+
+// Whether the ray hits triangle p0 p1 p2 at t in (tMin, tMax); t and the barycentrics of the hit
+// (uv: the weights of p1 and p2; p0's is 1 - u - v) (Moller-Trumbore).
+bool intersectTriangle(Ray r, vec3 p0, vec3 p1, vec3 p2, float tMin, float tMax, out float t, out vec2 uv)
+{
+    t = 0.0;
+    uv = vec2(0.0);
+    return false;
+}
+
+// The nearest glass surface the world ray hits at t in (tMin, tMax): every instance whose bounds
+// it crosses, its tree traversed with a stack (nearest child first), its triangles tested.
+bool traceGlass(Ray r, float tMin, float tMax, out Hit hit)
+{
+    hit.t = tMax;
+    hit.position = vec3(0.0);
+    hit.normal = vec3(0.0);
+    hit.instance = -1;
+    hit.entering = false;
+    return false;
+}
+
+// This photon's texel in the atlas (one invocation per texel of the view's region).
 ivec2 photonTexel()
 {
-    return ivec2(gl_FragCoord.xy);
+    return ivec2(viewRegion.xy) + ivec2(gl_GlobalInvocationID.xy);
 }
 
 // World position -> vec3(atlas uv, axis depth).
@@ -212,9 +335,11 @@ bool tracePhoton(vec3 P, vec3 N, float ior, vec4 front2, vec4 front3, out vec3 h
 
 void main()
 {
+    if (any(greaterThanEqual(gl_GlobalInvocationID.xy, uvec2(viewRegion.zw))))
+        return;
     ivec2 texel = photonTexel();
-    hitMap0 = vec4(0.0);
-    hitMap1 = vec4(0.0);
+    imageStore(hitMap0, texel, vec4(0.0));
+    imageStore(hitMap1, texel, vec4(0.0));
     vec4 front0 = texelFetch(glassFront0, texel, 0);
     if (front0.w <= 0.0)
         return; // no glass at this texel
@@ -224,6 +349,6 @@ void main()
     if (!tracePhoton(front0.xyz, normalize(front1.xyz), front1.w, texelFetch(glassFront2, texel, 0),
                      texelFetch(glassFront3, texel, 0), hit, weight))
         return;
-    hitMap0 = vec4(hit, 1.0);
-    hitMap1 = vec4(max(weight, vec3(0.0)), 0.0);
+    imageStore(hitMap0, texel, vec4(hit, 1.0));
+    imageStore(hitMap1, texel, vec4(max(weight, vec3(0.0)), 0.0));
 }

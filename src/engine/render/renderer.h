@@ -13,6 +13,7 @@
 
 #include "engine/material/materialcompiler.h"
 #include "causticmaps.h"
+#include "rayscene.h"
 #include "engine/scene/entity.h"
 #include "fluids.h"
 #include "iblmaps.h"
@@ -325,6 +326,7 @@ private:
 
     ShadowMaps m_shadows; // shadow atlases, bindings 6..10 of every mesh SRB
     CausticMaps m_caustics; // light through glass, bindings 28..29 of every mesh SRB
+    RayScene m_rays;        // the glass as triangles (BVHs), for compute ray tracing
     TextureCache m_textures; // material images, bindings 11..18 of the mesh SRBs
 
     SpectralTables m_spectral; // CIE functions and RGB to spectrum table, bindings 25..27

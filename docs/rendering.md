@@ -325,7 +325,7 @@ The passes, after the shadow maps, all in the views' space:
 | 1. receivers | `receiverMap`, RGBA32F | opaque surfaces (`caustic_receiver.frag`): world position, axis depth |
 | 2. back | `glassBack`, RGBA32F | the glass's far side, front faces culled (`caustic_back.frag`): normal (out), axis depth |
 | 3. front | `glassFront0..3` (MRT) | the glass's near side through its material (`caustic_material.glsl`, built like the shadow variant): position, axis depth / normal, ior / attenuationColor, transmission / attenuationDistance, dispersion, roughness |
-| 4. trace | `hitMap0` RGBA32F, `hitMap1` RGBA16F | `caustic_trace.frag`, a fullscreen triangle per view region: one photon per texel; where it sees glass, `tracePhoton()` follows the light through to a receiver: where it lands (w 1; 0 lost), its weight |
+| 4. trace | `hitMap0` RGBA32F, `hitMap1` RGBA16F (storage images) | `caustic_trace.comp`, a compute shader, 8 x 8 per workgroup: one photon per texel; where it sees glass, `tracePhoton()` follows the light through to a receiver (through the maps, or the glass's triangles: [Ray tracing](#ray-tracing)): where it lands (w 1; 0 lost), its weight |
 | 5. beams | accumulation, RGBA16F, twice the resolution | `caustic_beam.vert/.frag`: one instance per cell of 2 x 2 neighboring photons; the cell's light (their average weight, one texel's worth) spread over the quad their 4 landing points span, so the receivers are covered without gaps; a cell under 0.5 texels^2 (the focus) becomes a Gaussian (sigma 0.75 texels) with the same light, and a cell over 24 texels on a side (across a discontinuity) is dropped; added up |
 | 6. resolve | `causticMap`, RGBA16F | rgb = the beams, averaged 2 x 2, a = the glass's front axis depth (0: no glass) |
 
@@ -365,6 +365,51 @@ Limits:
 - glass doesn't receive caustics, and glass behind glass isn't seen (one front, one back per
   texel);
 - RGB only: no dispersion in caustics yet.
+
+Direct3D 11 leaves a pass's render targets bound into a following compute pass, and a texture
+still bound as one reads as zeros there (the glass's front maps did). So an empty pass on the
+map comes before the trace.
+
+## Ray tracing
+
+The first piece of hybrid rendering: rays traced in compute shaders against the glass's own
+triangles, where the maps from the light or the camera only approximate them (exact exits,
+internal bounces, glass behind glass). `RayScene` (`rayscene.h`) holds them in two levels:
+
+- **Bottom:** a BVH per mesh range (a submesh), in the mesh's own space (`Bvh::build()`,
+  `bvh.h`: binned surface area heuristic, 16 bins, up to 4 triangles per leaf). It's built
+  the first frame the range is glass and kept while it is: 250 000 triangles take a fraction
+  of a second (`tst_bvh`). All the trees share three storage buffers (nodes, vertices,
+  triangles), their indices made global when they're put together.
+- **Top:** the instances of the frame, uploaded every frame. For each one: which tree, its
+  matrices (`worldToObject`, `objectToWorld`), its world bounds, its material's values (the
+  Material Output's unlinked values: attenuation, ior, transmission, distance, dispersion,
+  roughness). Up to `MaxInstances` (64).
+
+Which instances go in is the Renderer's choice, by material: the glass slots, the same ones
+that draw into the caustic maps (closed blend meshes with transmission > 0 or linked).
+Changing a material only changes the instance list. The trees are rebuilt only for mesh ranges
+that weren't glass before, and then the buffers are uploaded again: `generation()` changes,
+and the binding sets that use them are rebuilt (`CausticMaps::updateTraceBindings()`).
+
+The layout, as `caustic_trace.comp` declares it (std430, every member a vec4, uvec4 or mat4):
+
+| Buffer | Per entry |
+|---|---|
+| `bvhNodes` (binding 8) | `vec4 lo, hi`: the box; `lo.w` the first child (interior: the children are adjacent) or the first triangle (leaf), `hi.w` the triangle count, 0 for interior (int bits) |
+| `bvhVertices` (9) | `vec4 position, normal`, object space |
+| `bvhTriangles` (10) | `uvec4`: three vertex indices |
+| `rayInstances` (11) | a `uvec4` header (count), then `mat4 worldToObject, objectToWorld; vec4 lo, hi, material0, material1; uvec4 info` (root node, depth, first triangle, count) |
+
+The shader has the lookups: `nodeFirst()`, `nodeCount()`, `triangleAt()`, `toObject()`, which
+leaves the direction unnormalized so a distance t is the same in both spaces, and
+`normalToWorld()`. The traversal and the intersections are the Author's (`intersectBox()`,
+`intersectTriangle()`, `traceGlass()`, placeholders that hit nothing until then): see "Ray
+tracing the glass" in [materials.md](materials.md#ray-tracing-the-glass-author).
+
+Checked with a brute-force probe over the triangles (a temporary shader, not kept): a ray from
+the light to each texel's glass entry point hits the glass exactly there, with the same normal,
+on the sphere and on the 250 000-triangle monkey.
 
 ## Viewport shading
 

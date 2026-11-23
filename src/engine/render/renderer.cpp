@@ -94,6 +94,34 @@ QRhiVertexInputLayout meshInputLayout()
 }
 } // namespace
 
+// A glass slot as a ray scene instance: its mesh range, matrix and the Material Output's
+// unlinked values (a linked input: its typed value).
+static RayScene::Instance glassInstance(const MeshPtr &mesh, int slot, const QMatrix4x4 &model, const NodeGraph &graph)
+{
+    RayScene::Instance inst;
+    inst.mesh = mesh;
+    inst.submesh = slot;
+    inst.model = model;
+    const NodeType *type = NodeLibrary::instance().outputType();
+    for (const GraphNode &n : graph.nodes) {
+        if (n.type != QLatin1String(NodeLibrary::OutputType) || !type)
+            continue;
+        auto value = [&](const char *name) {
+            const PortDesc *port = type->input(QString::fromLatin1(name));
+            return port ? MaterialCompiler::inputValue(n, *port) : QVariant();
+        };
+        const QVector3D c = value("attenuationColor").value<QVector3D>();
+        inst.attenuationColor = QVector3D(sRGBToLinear(c.x()), sRGBToLinear(c.y()), sRGBToLinear(c.z()));
+        inst.ior = value("ior").toFloat();
+        inst.transmission = value("transmission").toFloat();
+        inst.attenuationDistance = value("attenuationDistance").toFloat();
+        inst.dispersion = value("dispersion").toFloat();
+        inst.roughness = value("roughness").toFloat();
+        break;
+    }
+    return inst;
+}
+
 Renderer::Renderer() = default;
 
 Renderer::~Renderer() = default;
@@ -163,6 +191,8 @@ void Renderer::initialize(QRhi *rhi, QRhiRenderTarget *target)
         m_particles.initialize(m_rhi);
         m_fluids.initialize(m_rhi);
         m_shadows.initialize(m_rhi);
+        m_rays.initialize(m_rhi);
+        m_caustics.setRayScene(&m_rays);
         m_caustics.initialize(m_rhi);
         m_fluids.setShadowMaps(&m_shadows);
         m_textures.initialize(m_rhi);
@@ -571,6 +601,7 @@ void Renderer::release()
     m_backgroundUbuf.reset();
     m_shadows.release();
     m_caustics.release();
+    m_rays.release();
     m_ibl.release();
     m_post.release();
     m_textures.release();
@@ -1059,6 +1090,7 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
     std::vector<ShadowMaps::Caster> casters;
     // Caustic maps: opaque receivers, and the glass (closed blend meshes with transmission).
     std::vector<CausticMaps::Draw> causticReceivers, glassBacks, glassFronts;
+    std::vector<RayScene::Instance> glassInstances; // the same glass, as triangles
     QVector3D glassMin(1e30f, 1e30f, 1e30f), glassMax(-1e30f, -1e30f, -1e30f);
     int boundTextures = 0;
     QVector3D boundsMin(1e30f, 1e30f, 1e30f), boundsMax(-1e30f, -1e30f, -1e30f); // of every drawn mesh, world space
@@ -1250,6 +1282,7 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
                                                        ge.causticSrb.get(), mirrored });
                                 glassFronts.push_back({ gm.vertices.get(), gm.indices.get(), sm.firstIndex, sm.indexCount,
                                                         slotCausticSrb(gs), mirrored, fm->causticPipes[0], fm->causticPipes[1] });
+                                glassInstances.push_back(glassInstance(e.mesh, slot, model, *fm->graph));
                                 const QVector3D &lo = e.mesh->boundsMin, &hi = e.mesh->boundsMax;
                                 for (int c = 0; c < 8; ++c) {
                                     const QVector3D p = model.map(QVector3D(c & 1 ? hi.x() : lo.x(), c & 2 ? hi.y() : lo.y(),
@@ -1350,6 +1383,7 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
                 causticLights.push_back({ l.lightIndex, l.point, l.position, l.direction });
         const bool hasGlass = !glassFronts.empty() && !dataView && sceneLights;
         m_caustics.prepare(rub, causticLights, hasGlass, glassMin, glassMax, boundsMin, boundsMax);
+        m_rays.update(rub, hasGlass ? glassInstances : std::vector<RayScene::Instance>());
     }
 
     // --- Overlay ---

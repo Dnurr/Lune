@@ -12,7 +12,9 @@
 class QRhi;
 class QRhiBuffer;
 class QRhiCommandBuffer;
+class QRhiComputePipeline;
 class QRhiGraphicsPipeline;
+class RayScene;
 class QRhiRenderBuffer;
 class QRhiRenderPassDescriptor;
 class QRhiResourceUpdateBatch;
@@ -33,8 +35,9 @@ class QRhiTextureRenderTarget;
 //                   glassFront0 = (world position, axis depth)     glassFront1 = (normal, ior)
 //                   glassFront2 = (attenuationColor, transmission) glassFront3 = (attenuationDistance,
 //                                                                    dispersion, roughness, 1)
-//   4. trace      one photon per texel of the view (Resolution^2): caustic_trace.frag follows the
-//                 light through the glass to the receiver it falls on (tracePhoton):
+//   4. trace      one photon per texel of the view (Resolution^2), a compute shader:
+//                 caustic_trace.comp follows the light through the glass to the receiver it falls
+//                 on (tracePhoton; the glass's maps, or its triangles in the RayScene):
 //                   hitMap0 = (where it lands, 1; 0 where it doesn't)  hitMap1 = (its weight)
 //   5. beams      each cell of 2 x 2 neighboring photons is a beam of light: caustic_beam.vert
 //                 draws the quad their 4 landing points span, with the cell's light spread over
@@ -96,6 +99,8 @@ public:
 
     void initialize(QRhi *rhi);
     void release();
+    // The glass as triangles, for the trace pass (its BVH buffers; null: stand-ins). Set once.
+    void setRayScene(const RayScene *rays) { m_rays = rays; }
 
     // Bindings MapBinding and UniformBinding of every mesh SRB.
     QList<QRhiShaderResourceBinding> meshBindings() const;
@@ -130,6 +135,7 @@ private:
         QRectF viewport; // in the atlases, QRhi convention
     };
     void createPipelines();
+    void updateTraceBindings(); // the trace pass's binding set, again when the ray scene's buffers change
     QMatrix4x4 clipToRegion(const QRectF &viewport) const;
 
     QRhi *m_rhi = nullptr;
@@ -145,11 +151,15 @@ private:
     // Targets (all atlas-sized; one depth buffer for the geometry passes).
     std::unique_ptr<QRhiTexture> m_receiver, m_back, m_front0, m_front1, m_front2, m_front3, m_hit0, m_hit1, m_accum, m_map;
     std::unique_ptr<QRhiRenderBuffer> m_depth;
-    std::unique_ptr<QRhiTextureRenderTarget> m_receiverRt, m_backRt, m_frontRt, m_traceRt, m_accumRt, m_mapRt;
-    std::unique_ptr<QRhiRenderPassDescriptor> m_receiverRp, m_backRp, m_frontRp, m_traceRp, m_accumRp, m_mapRp;
+    std::unique_ptr<QRhiTextureRenderTarget> m_receiverRt, m_backRt, m_frontRt, m_accumRt, m_mapRt;
+    std::unique_ptr<QRhiRenderPassDescriptor> m_receiverRp, m_backRp, m_frontRp, m_accumRp, m_mapRp;
 
     std::unique_ptr<QRhiShaderResourceBindings> m_casterLayout, m_traceSrb, m_beamSrb, m_resolveSrb;
     std::array<std::unique_ptr<QRhiGraphicsPipeline>, 2> m_receiverPipes, m_backPipes; // [mirrored]
-    std::unique_ptr<QRhiGraphicsPipeline> m_tracePipe, m_beamPipe, m_resolvePipe;
+    std::unique_ptr<QRhiComputePipeline> m_tracePipe;
+    std::unique_ptr<QRhiGraphicsPipeline> m_beamPipe, m_resolvePipe;
+    const RayScene *m_rays = nullptr;
+    quint64 m_traceGeneration = 0;
+    std::unique_ptr<QRhiBuffer> m_standIn; // a storage buffer for the trace pass without a ray scene
     QShader m_geometryVs;
 };

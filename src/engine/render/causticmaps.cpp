@@ -1,4 +1,5 @@
 #include "causticmaps.h"
+#include "rayscene.h"
 #include "shadernames.h"
 
 #include "engine/scene/mesh.h"
@@ -101,8 +102,15 @@ void CausticMaps::initialize(QRhi *rhi)
     m_front1 = target(QRhiTexture::RGBA16F, "Caustics glass front 1");
     m_front2 = target(QRhiTexture::RGBA16F, "Caustics glass front 2");
     m_front3 = target(QRhiTexture::RGBA16F, "Caustics glass front 3");
-    m_hit0 = target(precise, "Caustics photon hits");
-    m_hit1 = target(QRhiTexture::RGBA16F, "Caustics photon weights");
+    // Written by the trace pass, a compute shader (imageStore).
+    auto storage = [&](QRhiTexture::Format format, const char *name) {
+        std::unique_ptr<QRhiTexture> t(m_rhi->newTexture(format, atlas, 1, QRhiTexture::UsedWithLoadStore));
+        t->setName(name);
+        t->create();
+        return t;
+    };
+    m_hit0 = storage(QRhiTexture::RGBA32F, "Caustics photon hits");
+    m_hit1 = storage(QRhiTexture::RGBA16F, "Caustics photon weights");
     // Twice the resolution: a beam's quad lights the pixels whose centers it covers, which for a
     // quad of a few texels over- or under-counts by a pixel (a fine grid); the resolve averages
     // 2 x 2 of these.
@@ -130,7 +138,6 @@ void CausticMaps::initialize(QRhi *rhi)
     colorTarget({ QRhiColorAttachment(m_front0.get()), QRhiColorAttachment(m_front1.get()),
                   QRhiColorAttachment(m_front2.get()), QRhiColorAttachment(m_front3.get()) },
                 true, m_frontRt, m_frontRp);
-    colorTarget({ QRhiColorAttachment(m_hit0.get()), QRhiColorAttachment(m_hit1.get()) }, false, m_traceRt, m_traceRp);
     colorTarget({ QRhiColorAttachment(m_accum.get()) }, false, m_accumRt, m_accumRp);
     colorTarget({ QRhiColorAttachment(m_map.get()) }, false, m_mapRt, m_mapRp);
 
@@ -140,16 +147,9 @@ void CausticMaps::initialize(QRhi *rhi)
     m_casterLayout->setBindings({ B::uniformBuffer(0, stages, m_layoutUbuf.get()),
                                   B::uniformBufferWithDynamicOffset(ViewBinding, stages, m_viewUbuf.get(), kViewSize) });
     m_casterLayout->create();
-    const auto fs = B::FragmentStage;
     m_traceSrb.reset(m_rhi->newShaderResourceBindings());
-    m_traceSrb->setBindings({ B::uniformBufferWithDynamicOffset(1, fs, m_viewUbuf.get(), kViewSize),
-                              B::sampledTexture(2, fs, m_front0.get(), m_nearest.get()),
-                              B::sampledTexture(3, fs, m_front1.get(), m_nearest.get()),
-                              B::sampledTexture(4, fs, m_front2.get(), m_nearest.get()),
-                              B::sampledTexture(5, fs, m_front3.get(), m_nearest.get()),
-                              B::sampledTexture(6, fs, m_back.get(), m_nearest.get()),
-                              B::sampledTexture(7, fs, m_receiver.get(), m_nearest.get()) });
-    m_traceSrb->create();
+    m_traceGeneration = ~quint64(0);
+    updateTraceBindings(); // with the ray scene's buffers, when it has some
     m_beamSrb.reset(m_rhi->newShaderResourceBindings());
     m_beamSrb->setBindings({ B::uniformBufferWithDynamicOffset(1, B::VertexStage, m_viewUbuf.get(), kViewSize),
                              B::sampledTexture(2, B::VertexStage, m_hit0.get(), m_nearest.get()),
@@ -196,14 +196,12 @@ void CausticMaps::createPipelines()
         m_backPipes[size_t(mirrored)] = std::move(b);
     }
 
-    // Trace: a fullscreen triangle per view region, one photon per pixel, two targets.
-    m_tracePipe.reset(m_rhi->newGraphicsPipeline());
-    m_tracePipe->setShaderStages({ { QRhiShaderStage::Vertex, loadShader(QStringLiteral("fullscreen.vert")) },
-                                   { QRhiShaderStage::Fragment, loadShader(QStringLiteral("caustic_trace.frag")) } });
+    // Trace: a compute shader, one invocation per texel of a view.
+    m_tracePipe.reset(m_rhi->newComputePipeline());
+    m_tracePipe->setShaderStage({ QRhiShaderStage::Compute, loadShader(QStringLiteral("caustic_trace.comp")) });
     m_tracePipe->setShaderResourceBindings(m_traceSrb.get());
-    m_tracePipe->setRenderPassDescriptor(m_traceRp.get());
-    m_tracePipe->setTargetBlends({ {}, {} });
-    m_tracePipe->create();
+    if (!m_tracePipe->create())
+        qWarning("CausticMaps: the trace pipeline (caustic_trace.comp) couldn't be created.");
 
     // Beams: 6 vertices (two triangles) per cell of photons, no vertex buffer; added up.
     m_beamPipe.reset(m_rhi->newGraphicsPipeline());
@@ -242,13 +240,11 @@ void CausticMaps::release()
     m_receiverRt.reset();
     m_backRt.reset();
     m_frontRt.reset();
-    m_traceRt.reset();
     m_accumRt.reset();
     m_mapRt.reset();
     m_receiverRp.reset();
     m_backRp.reset();
     m_frontRp.reset();
-    m_traceRp.reset();
     m_accumRp.reset();
     m_mapRp.reset();
     m_depth.reset();
@@ -263,12 +259,47 @@ void CausticMaps::release()
     m_accum.reset();
     m_map.reset();
     m_nearest.reset();
+    m_standIn.reset();
     m_viewUbuf.reset();
     m_meshUbuf.reset();
     m_layoutUbuf.reset();
     m_geometryVs = {};
     m_views.clear();
     m_rhi = nullptr;
+}
+
+void CausticMaps::updateTraceBindings()
+{
+    // The ray scene's buffers change when it uploads new trees (generation()); a 1-entry
+    // stand-in when there's no ray scene yet.
+    const quint64 generation = m_rays ? m_rays->generation() : 0;
+    if (generation == m_traceGeneration && m_traceSrb->bindingCount() > 0)
+        return;
+    m_traceGeneration = generation;
+    using B = QRhiShaderResourceBinding;
+    const auto cs = B::ComputeStage;
+    if (!m_standIn) {
+        m_standIn.reset(m_rhi->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer, 256));
+        m_standIn->create();
+    }
+    QRhiBuffer *nodes = m_rays ? m_rays->nodes() : m_standIn.get();
+    QRhiBuffer *vertices = m_rays ? m_rays->vertices() : m_standIn.get();
+    QRhiBuffer *triangles = m_rays ? m_rays->triangles() : m_standIn.get();
+    QRhiBuffer *instances = m_rays ? m_rays->instances() : m_standIn.get();
+    m_traceSrb->setBindings({ B::uniformBufferWithDynamicOffset(1, cs, m_viewUbuf.get(), kViewSize),
+                              B::sampledTexture(2, cs, m_front0.get(), m_nearest.get()),
+                              B::sampledTexture(3, cs, m_front1.get(), m_nearest.get()),
+                              B::sampledTexture(4, cs, m_front2.get(), m_nearest.get()),
+                              B::sampledTexture(5, cs, m_front3.get(), m_nearest.get()),
+                              B::sampledTexture(6, cs, m_back.get(), m_nearest.get()),
+                              B::sampledTexture(7, cs, m_receiver.get(), m_nearest.get()),
+                              B::bufferLoad(8, cs, nodes),
+                              B::bufferLoad(9, cs, vertices),
+                              B::bufferLoad(10, cs, triangles),
+                              B::bufferLoad(11, cs, instances),
+                              B::imageStore(12, cs, m_hit0.get(), 0),
+                              B::imageStore(13, cs, m_hit1.get(), 0) });
+    m_traceSrb->create();
 }
 
 QList<QRhiShaderResourceBinding> CausticMaps::meshBindings() const
@@ -537,17 +568,22 @@ void CausticMaps::render(QRhiCommandBuffer *cb, const std::vector<Draw> &receive
     drawAll(glassFronts, [&](const Draw &d) { return d.mirrored ? d.mirroredPipeline : d.pipeline; });
     cb->endPass();
 
-    // 4. Trace: one photon per texel of each view (a fullscreen triangle over its region).
-    cb->beginPass(m_traceRt.get(), none, { 1.0f, 0 });
-    for (size_t k = 0; k < m_views.size(); ++k) {
-        const QRectF &vp = m_views[k].viewport;
-        const QRhiCommandBuffer::DynamicOffset offset(1, quint32(k) * m_viewStride);
-        cb->setGraphicsPipeline(m_tracePipe.get());
-        cb->setViewport({ float(vp.x()), float(vp.y()), float(vp.width()), float(vp.height()) });
-        cb->setShaderResources(m_traceSrb.get(), 1, &offset);
-        cb->draw(3);
-    }
+    // Direct3D 11 doesn't unbind a pass's render targets for a compute pass, and a texture still
+    // bound as one reads as zeros there: an empty pass on another target first (the map, which
+    // the resolve below writes anyway).
+    cb->beginPass(m_mapRt.get(), none, { 1.0f, 0 });
     cb->endPass();
+
+    // 4. Trace: one photon per texel of each view (compute, 8 x 8 per workgroup).
+    updateTraceBindings();
+    cb->beginComputePass();
+    cb->setComputePipeline(m_tracePipe.get());
+    for (size_t k = 0; k < m_views.size(); ++k) {
+        const QRhiCommandBuffer::DynamicOffset offset(1, quint32(k) * m_viewStride);
+        cb->setShaderResources(m_traceSrb.get(), 1, &offset);
+        cb->dispatch((Resolution + 7) / 8, (Resolution + 7) / 8, 1);
+    }
+    cb->endComputePass();
 
     // 5. Beams: one instance per cell of 2 x 2 photons, drawn into its view's region (of the
     //    accumulation map, AccumScale times larger).

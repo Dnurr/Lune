@@ -430,6 +430,100 @@ Limits of the approximation, good to know when comparing:
 - linear filtering mixes the glass depth with 0 at the glass's silhouette, so its edges may
   show a thin line.
 
+### Ray tracing the glass (Author)
+
+The renderer side is in [rendering.md](rendering.md#ray-tracing). In `caustic_trace.comp`
+the glass is also there as triangles: a BVH per object (in its own space) and a list of
+objects (`rayInstances`), with the lookups ready. Three functions are yours. Then
+`tracePhoton()` uses them instead of the marches.
+
+**The ray.** `Ray { origin, dir }`. In the world keep `dir` unit, so `t` is a distance in world
+units. `toObject(i, r)` takes a ray into object `i`'s space. It doesn't normalize the
+direction, on purpose: a hit at `t` there is the same point as `t` along the world ray, so
+the distances of different objects compare directly.
+
+#### 1. `intersectBox()`: the slab test
+A box is three pairs of parallel planes (slabs). For each axis, the ray crosses that slab
+between
+`t0 = (lo - o) * invDir` and `t1 = (hi - o) * invDir`, per component, swapped if
+`t0 > t1`. It is inside the box where it is inside all three slabs at once:
+
+- `tNear = max` of the three entries (and of 0);
+- `tFar = min` of the three exits (and of `tMax`);
+- it hits if `tNear <= tFar`.
+
+`invDir = 1.0 / dir`, computed once per ray: a zero component gives an infinity, which these
+formulas handle as they should (in GLSL, `1.0 / 0.0` is +inf). Vectorized it's four lines with
+`min`, `max` and `vec3`.
+
+#### 2. `intersectTriangle()`: Moller-Trumbore
+It solves `o + t·dir = p0 + u·(p1 - p0) + v·(p2 - p0)` for t, u, v with Cramer's rule:
+
+1. `e1 = p1 - p0`, `e2 = p2 - p0`, `pv = cross(dir, e2)`, `det = dot(e1, pv)`. If
+   `abs(det)` is about 0, the ray is parallel to the triangle: no hit.
+2. `inv = 1 / det`, `tv = o - p0`, `u = dot(tv, pv) * inv`: outside [0, 1], no hit.
+3. `qv = cross(tv, e1)`, `v = dot(dir, qv) * inv`: if `v < 0` or `u + v > 1`, no hit.
+4. `t = dot(e2, qv) * inv`: a hit if `tMin < t < tMax`. `uv = vec2(u, v)`.
+
+Don't cull back faces (`det < 0`): inside the glass the ray hits the surfaces from behind,
+and those are exactly the exits.
+
+#### 3. `traceGlass()`: the traversal
+The nearest hit among all objects:
+
+1. `best = tMax`. For each `i < rayInstanceCount.x`: test the object's world box
+   (`rayInstances[i].lo/hi`) with the world ray; if it misses, or enters beyond `best`,
+   skip it.
+2. Otherwise take the ray into its space (`toObject`), `invDir` of that direction, and walk
+   its tree with a stack (`int stack[BVH_STACK]`), starting from the root
+   `int(rayInstances[i].info.x)`:
+   - pop a node; if its box (`intersectBox` with tMax = `best`) misses, continue;
+   - leaf (`nodeCount(n) > 0`): test its triangles (`triangleAt(nodeFirst(n) + k, ...)`); for
+     the nearest so far keep `best = t`, the object, and the normal
+     `(1 - u - v)·n0 + u·n1 + v·n2`;
+   - interior: push both children (`nodeFirst(n)` and `nodeFirst(n) + 1`). Faster: test both
+     boxes and push the farther one first, so the nearer one is popped first. Its hits shrink
+     `best`, and the far one's box is then often skipped.
+3. Fill `hit`:
+   - `t = best`, `position = r.origin + r.dir * best`;
+   - `normal = normalToWorld(i, normal)`;
+   - `entering = dot(r.dir, normal) < 0` (the vertex normals point out of the mesh);
+   - `instance = i`.
+
+   Return whether something was hit.
+
+`tMin` (e.g. 1e-4) keeps a ray that starts on a surface from hitting that same surface at t
+= 0.
+
+#### 4. `tracePhoton()` with rays
+The structure stays the same: entry, inside, exit, toward the receiver. The marches in the
+glass become rays:
+
+1. **Entry:** P and N as now (from the light's view, already exact); `I`, Fresnel and `t1` as
+   you do.
+2. **Inside:** `traceGlass(Ray(P, t1), 1e-4, 1e30, h)`. The hit is the exit: `h.entering` is
+   false, `h.normal` points out, `L = h.t` is the exact length for Beer-Lambert (attenuation
+   of the object `h.instance`: `rayInstances[h.instance].material0/1`, or `front2`/`front3`
+   as now).
+3. **Exit:** `refract(t1, -h.normal, ior)`. With total internal reflection the photon no longer
+   has to be lost: `t1 = reflect(t1, -h.normal)` and trace again from `h.position`. A loop of a
+   few events (say 4 to 8) covers multiple internal bounces.
+4. **Out of the glass:** before marching toward the receiver, `traceGlass` from the exit along
+   `t2`. If it hits more glass before the receiver (another object, or the same one where it's
+   concave, like the monkey's ear), the light enters again: refract in and go back to step 2.
+   That's glass behind glass, which the maps couldn't see.
+5. **The receiver:** the march against `receiverMap` as now (the opaque surfaces aren't in the
+   BVH yet).
+
+To check it, use the dump (`LUNE_DUMP_CAUSTICS`) and `compare_mitsuba.py` on
+`demos/glass_caustics.lune`:
+
+- the share of photons that land should rise, since none are lost to total internal
+  reflection;
+- the grain from the map lookups should go;
+- the error in the shadow should drop below the screen-space version's: relMSE 0.0081 with
+  the Mitsuba noise averaged out over 8 x 8 blocks.
+
 ### Normal maps
 
 Meshes carry a tangent per vertex (from the glTF file, or computed from the UVs), and
