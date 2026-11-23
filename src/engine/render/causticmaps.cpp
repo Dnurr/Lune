@@ -77,7 +77,8 @@ void CausticMaps::initialize(QRhi *rhi)
 {
     m_rhi = rhi;
     m_viewStride = quint32(m_rhi->ubufAligned(int(kViewSize)));
-    m_viewUbuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, m_viewStride * MaxViews));
+    // One entry per view, and one for the camera (the positions pass).
+    m_viewUbuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, m_viewStride * (MaxViews + 1)));
     m_viewUbuf->create();
     m_meshUbuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, kMeshFloats * 4));
     m_meshUbuf->create();
@@ -147,6 +148,29 @@ void CausticMaps::initialize(QRhi *rhi)
     m_casterLayout->setBindings({ B::uniformBuffer(0, stages, m_layoutUbuf.get()),
                                   B::uniformBufferWithDynamicOffset(ViewBinding, stages, m_viewUbuf.get(), kViewSize) });
     m_casterLayout->create();
+
+    // The traced glass shadows: screen-sized maps, 1 x 1 until resize().
+    m_shadowUbuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 48));
+    m_shadowUbuf->create();
+    m_positions.reset(m_rhi->newTexture(precise, QSize(1, 1), 1, QRhiTexture::RenderTarget));
+    m_positions->setName("Caustics scene positions");
+    m_positions->create();
+    m_positionsDepth.reset(m_rhi->newRenderBuffer(QRhiRenderBuffer::DepthStencil, QSize(1, 1)));
+    m_positionsDepth->create();
+    m_glassShadow.reset(m_rhi->newTexture(QRhiTexture::RGBA8, QSize(1, 1), 1, QRhiTexture::UsedWithLoadStore));
+    m_glassShadow->setName("Glass shadows");
+    m_glassShadow->create();
+    {
+        QRhiTextureRenderTargetDescription desc({ QRhiColorAttachment(m_positions.get()) });
+        desc.setDepthStencilBuffer(m_positionsDepth.get());
+        m_positionsRt.reset(m_rhi->newTextureRenderTarget(desc));
+        m_positionsRp.reset(m_positionsRt->newCompatibleRenderPassDescriptor());
+        m_positionsRt->setRenderPassDescriptor(m_positionsRp.get());
+        m_positionsRt->create();
+    }
+    m_shadowSrb.reset(m_rhi->newShaderResourceBindings());
+    m_shadowGeneration = ~quint64(0);
+    updateShadowBindings();
     m_traceSrb.reset(m_rhi->newShaderResourceBindings());
     m_traceGeneration = ~quint64(0);
     updateTraceBindings(); // with the ray scene's buffers, when it has some
@@ -164,6 +188,7 @@ void CausticMaps::initialize(QRhi *rhi)
     createPipelines();
     m_cleared = false;
     m_views.clear();
+    m_pixelSize = QSize(); // the screen-sized maps are 1 x 1 again: resize() makes them
 }
 
 void CausticMaps::createPipelines()
@@ -195,6 +220,25 @@ void CausticMaps::createPipelines()
         b->create();
         m_backPipes[size_t(mirrored)] = std::move(b);
     }
+
+    // Positions: the receivers from the camera (as the receivers pass, into the screen-sized map).
+    m_positionsPipe.reset(m_rhi->newGraphicsPipeline());
+    m_positionsPipe->setShaderStages({ { QRhiShaderStage::Vertex, m_geometryVs },
+                                       { QRhiShaderStage::Fragment, loadShader(QStringLiteral("caustic_receiver.frag")) } });
+    m_positionsPipe->setVertexInputLayout(meshInput());
+    m_positionsPipe->setShaderResourceBindings(m_casterLayout.get());
+    m_positionsPipe->setRenderPassDescriptor(m_positionsRp.get());
+    m_positionsPipe->setCullMode(QRhiGraphicsPipeline::None);
+    m_positionsPipe->setDepthTest(true);
+    m_positionsPipe->setDepthWrite(true);
+    m_positionsPipe->create();
+
+    // Shadows: a compute shader, one invocation per pixel.
+    m_shadowPipe.reset(m_rhi->newComputePipeline());
+    m_shadowPipe->setShaderStage({ QRhiShaderStage::Compute, loadShader(QStringLiteral("glass_shadow.comp")) });
+    m_shadowPipe->setShaderResourceBindings(m_shadowSrb.get());
+    if (!m_shadowPipe->create())
+        qWarning("CausticMaps: the glass shadow pipeline (glass_shadow.comp) couldn't be created.");
 
     // Trace: a compute shader, one invocation per texel of a view.
     m_tracePipe.reset(m_rhi->newComputePipeline());
@@ -231,6 +275,15 @@ void CausticMaps::release()
     m_receiverPipes = {};
     m_backPipes = {};
     m_tracePipe.reset();
+    m_shadowPipe.reset();
+    m_positionsPipe.reset();
+    m_shadowSrb.reset();
+    m_positionsRt.reset();
+    m_positionsRp.reset();
+    m_positionsDepth.reset();
+    m_positions.reset();
+    m_glassShadow.reset();
+    m_shadowUbuf.reset();
     m_beamPipe.reset();
     m_resolvePipe.reset();
     m_casterLayout.reset();
@@ -266,6 +319,43 @@ void CausticMaps::release()
     m_geometryVs = {};
     m_views.clear();
     m_rhi = nullptr;
+}
+
+void CausticMaps::resize(const QSize &pixelSize)
+{
+    if (!m_rhi || pixelSize.isEmpty() || pixelSize == m_pixelSize)
+        return;
+    m_pixelSize = pixelSize;
+    m_positions->setPixelSize(pixelSize);
+    m_positions->create();
+    m_positionsDepth->setPixelSize(pixelSize);
+    m_positionsDepth->create();
+    m_glassShadow->setPixelSize(pixelSize);
+    m_glassShadow->create();
+    m_positionsRt->create();
+    m_shadowGeneration = ~quint64(0); // the textures were made again
+}
+
+void CausticMaps::updateShadowBindings()
+{
+    const quint64 generation = m_rays ? m_rays->generation() : 0;
+    if (generation == m_shadowGeneration && m_shadowSrb->bindingCount() > 0)
+        return;
+    m_shadowGeneration = generation;
+    using B = QRhiShaderResourceBinding;
+    const auto cs = B::ComputeStage;
+    if (!m_standIn) {
+        m_standIn.reset(m_rhi->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer, 256));
+        m_standIn->create();
+    }
+    m_shadowSrb->setBindings({ B::uniformBuffer(0, cs, m_shadowUbuf.get()),
+                               B::sampledTexture(1, cs, m_positions.get(), m_nearest.get()),
+                               B::bufferLoad(8, cs, m_rays ? m_rays->nodes() : m_standIn.get()),
+                               B::bufferLoad(9, cs, m_rays ? m_rays->vertices() : m_standIn.get()),
+                               B::bufferLoad(10, cs, m_rays ? m_rays->triangles() : m_standIn.get()),
+                               B::bufferLoad(11, cs, m_rays ? m_rays->instances() : m_standIn.get()),
+                               B::imageStore(12, cs, m_glassShadow.get(), 0) });
+    m_shadowSrb->create();
 }
 
 void CausticMaps::updateTraceBindings()
@@ -306,7 +396,8 @@ QList<QRhiShaderResourceBinding> CausticMaps::meshBindings() const
 {
     using B = QRhiShaderResourceBinding;
     return { B::texture(MapBinding, B::FragmentStage, m_map.get()),
-             B::uniformBuffer(UniformBinding, B::FragmentStage, m_meshUbuf.get()) };
+             B::uniformBuffer(UniformBinding, B::FragmentStage, m_meshUbuf.get()),
+             B::texture(ShadowBinding, B::FragmentStage, m_glassShadow.get()) };
 }
 
 QList<QRhiShaderResourceBinding> CausticMaps::casterBindings(QRhiBuffer *entityUniforms) const
@@ -364,7 +455,8 @@ QMatrix4x4 CausticMaps::clipToRegion(const QRectF &viewport) const
 
 void CausticMaps::prepare(QRhiResourceUpdateBatch *rub, const std::vector<Light> &lights, bool hasGlass,
                           const QVector3D &glassMin, const QVector3D &glassMax, const QVector3D &sceneMin,
-                          const QVector3D &sceneMax)
+                          const QVector3D &sceneMax, const QMatrix4x4 &cameraClip, const QVector3D &cameraEye,
+                          const QVector3D &cameraForward)
 {
     m_views.clear();
     float mesh[kMeshFloats] = {};
@@ -523,6 +615,32 @@ void CausticMaps::prepare(QRhiResourceUpdateBatch *rub, const std::vector<Light>
     mesh[kMeshInfo + 1] = 1.0f / float(MaxViews * Resolution);
     mesh[kMeshInfo + 2] = 1.0f / float(Resolution);
     rub->updateDynamicBuffer(m_meshUbuf.get(), 0, kMeshFloats * 4, mesh);
+
+    // The camera, as one more view (the positions pass reads only its clip matrix and axis).
+    {
+        float data[kViewFloats] = {};
+        putMat4(data + kViewClip, cameraClip);
+        data[kViewForward + 0] = cameraForward.x();
+        data[kViewForward + 1] = cameraForward.y();
+        data[kViewForward + 2] = cameraForward.z();
+        data[kViewForward + 3] = QVector3D::dotProduct(cameraEye, cameraForward);
+        rub->updateDynamicBuffer(m_viewUbuf.get(), quint32(MaxViews) * m_viewStride, kViewSize, data);
+    }
+    // The lights, for the shadow rays.
+    {
+        float data[12] = {};
+        for (size_t k = 0; k < m_views.size() && k < 2; ++k) {
+            const View &v = m_views[k];
+            const QVector3D p = v.point ? v.eye : v.forward;
+            data[k * 4 + 0] = p.x();
+            data[k * 4 + 1] = p.y();
+            data[k * 4 + 2] = p.z();
+            data[k * 4 + 3] = v.point ? 1.0f : 0.0f;
+        }
+        const qint32 info[4] = { qint32(m_views.size()), m_pixelSize.width(), m_pixelSize.height(), 0 };
+        std::memcpy(data + 8, info, sizeof(info));
+        rub->updateDynamicBuffer(m_shadowUbuf.get(), 0, sizeof(data), data);
+    }
 }
 
 void CausticMaps::render(QRhiCommandBuffer *cb, const std::vector<Draw> &receivers, const std::vector<Draw> &glassBacks,
@@ -598,6 +716,24 @@ void CausticMaps::render(QRhiCommandBuffer *cb, const std::vector<Draw> &receive
     }
     cb->endPass();
 
+    // 7. Positions: the receivers from the camera (before the resolve, whose pass unbinds this
+    //    target before the shadow pass reads it: see the Direct3D 11 note above).
+    if (!m_pixelSize.isEmpty()) {
+        cb->beginPass(m_positionsRt.get(), none, { 1.0f, 0 });
+        const QRhiCommandBuffer::DynamicOffset camera(ViewBinding, quint32(MaxViews) * m_viewStride);
+        for (const Draw &d : receivers) {
+            if (d.indexCount == 0)
+                continue;
+            cb->setGraphicsPipeline(m_positionsPipe.get());
+            cb->setViewport({ 0, 0, float(m_pixelSize.width()), float(m_pixelSize.height()) });
+            cb->setShaderResources(d.srb, 1, &camera);
+            const QRhiCommandBuffer::VertexInput vin(d.vertices, 0);
+            cb->setVertexInput(0, 1, &vin, d.indices, 0, QRhiCommandBuffer::IndexUInt32);
+            cb->drawIndexed(d.indexCount, 1, d.firstIndex);
+        }
+        cb->endPass();
+    }
+
     // 6. Resolve: the light through glass, and the glass's front depth.
     cb->beginPass(m_mapRt.get(), none, { 1.0f, 0 });
     cb->setGraphicsPipeline(m_resolvePipe.get());
@@ -606,9 +742,20 @@ void CausticMaps::render(QRhiCommandBuffer *cb, const std::vector<Draw> &receive
     cb->draw(3);
     cb->endPass();
 
+    // 8. Shadows: a ray per pixel and light with caustics, against the glass.
+    if (!m_pixelSize.isEmpty()) {
+        updateShadowBindings();
+        cb->beginComputePass();
+        cb->setComputePipeline(m_shadowPipe.get());
+        cb->setShaderResources(m_shadowSrb.get());
+        cb->dispatch((m_pixelSize.width() + 7) / 8, (m_pixelSize.height() + 7) / 8, 1);
+        cb->endComputePass();
+    }
+
     // Debugging: LUNE_DUMP_CAUSTICS=<folder> writes this frame's maps there, once per run, as
     // .pfm (rgb; alpha in a second file): map (the light through glass, the views side by side),
-    // receivers, back, front0, front1, hits and weights (the photons'). 
+    // receivers, back, front0, front1, hits and weights (the photons'), positions and glass_shadow
+    // (the traced glass shadows, screen-sized).
     static const QString dumpFolder = qEnvironmentVariable("LUNE_DUMP_CAUSTICS");
     static bool dumped = false;
     if (!dumpFolder.isEmpty() && !dumped) {
@@ -618,12 +765,14 @@ void CausticMaps::render(QRhiCommandBuffer *cb, const std::vector<Draw> &receive
         const std::pair<QRhiTexture *, const char *> maps[] = { { m_map.get(), "map" }, { m_receiver.get(), "receivers" },
                                                                  { m_back.get(), "back" }, { m_front0.get(), "front0" },
                                                                  { m_front1.get(), "front1" }, { m_hit0.get(), "hits" },
-                                                                 { m_hit1.get(), "weights" } };
+                                                                 { m_hit1.get(), "weights" }, { m_positions.get(), "positions" },
+                                                                 { m_glassShadow.get(), "glass_shadow" } };
         for (const auto &[texture, name] : maps) {
             auto *result = new QRhiReadbackResult;
             const bool half = texture->format() == QRhiTexture::RGBA16F;
+            const bool bytes = texture->format() == QRhiTexture::RGBA8;
             const QString base = dumpFolder + QLatin1Char('/') + QLatin1String(name);
-            result->completed = [result, half, yUp, base] {
+            result->completed = [result, half, bytes, yUp, base] {
                 const QSize size = result->pixelSize;
                 for (int pass = 0; pass < 2; ++pass) { // rgb, then alpha
                     QFile f(base + (pass ? QStringLiteral("_alpha.pfm") : QStringLiteral(".pfm")));
@@ -637,8 +786,9 @@ void CausticMaps::render(QRhiCommandBuffer *cb, const std::vector<Draw> &receive
                             const size_t i = (size_t(y) * size.width() + x) * 4;
                             float v[4];
                             for (int c = 0; c < 4; ++c)
-                                v[c] = half ? float(reinterpret_cast<const qfloat16 *>(result->data.constData())[i + c])
-                                            : reinterpret_cast<const float *>(result->data.constData())[i + c];
+                                v[c] = bytes ? float(quint8(result->data.constData()[i + c])) / 255.0f
+                                       : half ? float(reinterpret_cast<const qfloat16 *>(result->data.constData())[i + c])
+                                              : reinterpret_cast<const float *>(result->data.constData())[i + c];
                             if (pass)
                                 f.write(reinterpret_cast<const char *>(v + 3), sizeof(float));
                             else

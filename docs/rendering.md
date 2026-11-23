@@ -357,7 +357,8 @@ are the Author's (see "Caustics" in [materials.md](materials.md#caustics-author)
 Debugging: `LUNE_NO_CAUSTICS=1` turns them off (to compare, or to time them). With
 `LUNE_DUMP_CAUSTICS=<folder>` set, the first frame with caustics writes its
 maps there as `.pfm`: `map`, `receivers`, `back`, `front0`, `front1`, `hits` and `weights`
-(the photons'), each in two files, rgb and `_alpha`.
+(the photons'), `positions` and `glass_shadow` (the traced shadows, screen-sized), each in two
+files, rgb and `_alpha`.
 
 Limits:
 
@@ -410,6 +411,36 @@ tracing the glass" in [materials.md](materials.md#ray-tracing-the-glass-author).
 Checked with a brute-force probe over the triangles (a temporary shader, not kept): a ray from
 the light to each texel's glass entry point hits the glass exactly there, with the same normal,
 on the sphere and on the 250 000-triangle monkey.
+
+The traversal (`intersectBox()`, `intersectTriangle()`, `traceGlass()`) lives in
+`raytrace.glsl`, with the buffers and lookups, and every compute shader that traces rays
+includes it (`#include`, with `GL_GOOGLE_include_directive`: `qsb` resolves it, and its
+dependency files rebuild the shaders when it changes).
+
+### Glass shadows, traced
+
+The caustic map decides whether a surface is behind the glass in the light's view. With a low
+light every texel of that view is a long strip on the floor, so the shadow's edge shows steps.
+Two passes at the end of `CausticMaps::render()` decide it per pixel of the screen instead:
+
+1. **Positions:** the opaque surfaces from the camera (`caustic_receiver.frag` again, through
+   one more view entry, the camera's), into a screen-sized RGBA32F map: world position, and
+   distance along the camera's axis (0: nothing).
+2. **Shadows:** `glass_shadow.comp`, one invocation per pixel. For each light with caustics,
+   a ray from the pixel's surface toward the light against the glass (`glassBlocks()`, the
+   Author's, with `traceGlass()`) writes `glassShadowMap` (RGBA8, `UsedWithLoadStore`): r and g,
+   1 where glass is in the way of caustic view 0 or 1.
+
+`mesh.frag` reads it with `glassShadowLookup(i, blocked)` at its own pixel (binding 30, through
+the material sampler; same size as the scene). It answers only for opaque surfaces, since the
+rays start from the camera's view of those. The map is made at the screen's size by
+`CausticMaps::resize()`, in place, so the mesh binding sets keep pointing at it.
+
+Cost on the RTX 4070 Super at 1080p: +0.2 ms on `demos/glass_caustics.lune` (1280 triangles),
++1.1 ms on the monkey (250 000), for about 2 million rays per light. Checked with a temporary
+`glassBlocks()`: the mask is the glass's shadow, edges smooth at the pixel. The shadows are hard
+(one ray toward the light's center); soft ones would average a few rays over the light's
+size.
 
 ## Viewport shading
 

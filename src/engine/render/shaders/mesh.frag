@@ -384,6 +384,26 @@ bool causticLookup(int light, vec3 p, out CausticSample s)
     return true;
 }
 
+// Glass shadows, traced (CausticMaps, glass_shadow.comp): for the opaque surface at this pixel,
+// whether glass is between it and lights[light], from a ray against the glass's triangles. Exact
+// at the screen's resolution: no steps, however low the light (the caustic map's own test,
+// cs.behind, has its texels). glassShadowMap is screen-sized: r, g for caustic views 0 and 1.
+layout(binding = 30) uniform texture2D glassShadowMap;
+
+// Whether the traced answer exists for lights[light] here (the light has caustics, and this is an
+// opaque surface: the rays start from the camera's view of the opaque ones); if so, `blocked` is
+// 1 where glass is in the way, 0 where it isn't.
+bool glassShadowLookup(int light, out float blocked)
+{
+    blocked = 0.0;
+    int slot = causticSlot[light / 4][light % 4];
+    if (slot < 0 || material.w > 1.5)
+        return false;
+    vec4 g = texelFetch(sampler2D(glassShadowMap, materialSampler), ivec2(gl_FragCoord.xy), 0);
+    blocked = slot == 0 ? g.r : g.g;
+    return true;
+}
+
 struct Surface
 {
     vec3 baseColor;  // linear

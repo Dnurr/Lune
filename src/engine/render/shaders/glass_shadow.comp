@@ -1,0 +1,47 @@
+#version 440
+#extension GL_GOOGLE_include_directive : enable
+
+// Glass shadows, traced (CausticMaps): for every pixel of the screen whose surface is opaque, and
+// every light with caustics, whether glass is between that surface and the light, from a ray
+// against the glass's triangles. Exact at the screen's resolution, unlike the caustic map's own
+// test (a view from the light, whose texels a low light stretches into long strips on the
+// floor). mesh.frag reads the result as glassShadowMap (glassShadowLookup()).
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(std140, binding = 0) uniform shadowBuf {
+    vec4 shadowLight[2]; // per caustic view (0, 1): xyz a point light's position, or the direction a
+                         // directional light travels; w: 1 point light, 0 directional
+    ivec4 shadowInfo;    // x: views in use, yz: screen size in pixels
+};
+// The opaque surface at each pixel (the camera's view of the receivers): xyz its world position,
+// w its distance along the camera's axis (0: nothing there, e.g. the sky).
+layout(binding = 1) uniform sampler2D scenePositions;
+// r, g: 1 where glass is between the pixel's surface and caustic view 0, 1's light, else 0.
+layout(binding = 12, rgba8) uniform writeonly image2D glassShadow;
+
+#include "raytrace.glsl"
+
+// ---------------------------------------------------------------------------------------------
+// TODO(Author): the shadow ray. See "Glass shadows, traced" in docs/materials.md.
+// Whether glass is between p (an opaque surface) and the light of caustic view k: a ray from p
+// toward the light (a point light: up to it; a directional one: as far as it goes), and
+// traceGlass(). Placeholder: never (the caustic map's own test decides, as before).
+// ---------------------------------------------------------------------------------------------
+bool glassBlocks(vec3 p, int k)
+{
+    return false;
+}
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pixel, shadowInfo.yz)))
+        return;
+    vec4 surface = texelFetch(scenePositions, pixel, 0);
+    vec2 blocked = vec2(0.0);
+    if (surface.w > 0.0) {
+        for (int k = 0; k < shadowInfo.x && k < 2; ++k)
+            blocked[k] = glassBlocks(surface.xyz, k) ? 1.0 : 0.0;
+    }
+    imageStore(glassShadow, pixel, vec4(blocked, 0.0, 1.0));
+}

@@ -190,6 +190,8 @@ dispersion); the rest of the frame stays RGB.
       frame, picked by their material (glass: blend with transmission > 0 or linked)
   - [x] BVH per mesh (SAH, built on the CPU), instances per frame, storage buffers, the compute passes (Claude)
   - [ ] BVH traversal, ray-triangle intersection, the paths (refraction, Fresnel, bounces) (Author)
+  - [x] Shadow rays per pixel: positions from the camera, glass_shadow.comp, glassShadowMap in mesh.frag (Claude)
+  - [ ] The shadow ray and its use in the shading (Author)
 - [ ] Dispersive caustics: photons per wavelength band, each with its Cauchy ior, colored by the
       CIE functions; after the traced photons (the bands' paths differ by a fraction of a texel,
       below the screen-space maps' noise). Reference: Mitsuba's particle tracer per band, with

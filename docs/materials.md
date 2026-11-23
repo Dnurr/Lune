@@ -432,9 +432,10 @@ Limits of the approximation, good to know when comparing:
 
 ### Ray tracing the glass (Author)
 
-The renderer side is in [rendering.md](rendering.md#ray-tracing). In `caustic_trace.comp`
-the glass is also there as triangles: a BVH per object (in its own space) and a list of
-objects (`rayInstances`), with the lookups ready. Three functions are yours. Then
+The renderer side is in [rendering.md](rendering.md#ray-tracing). The glass is also there as
+triangles: a BVH per object (in its own space) and a list of objects (`rayInstances`), with the
+lookups ready, in `raytrace.glsl`, which every compute shader that traces rays includes
+(`caustic_trace.comp`, `glass_shadow.comp`). Three functions are yours, in that file. Then
 `tracePhoton()` uses them instead of the marches.
 
 **The ray.** `Ray { origin, dir }`. In the world keep `dir` unit, so `t` is a distance in world
@@ -523,6 +524,49 @@ To check it, use the dump (`LUNE_DUMP_CAUSTICS`) and `compare_mitsuba.py` on
 - the grain from the map lookups should go;
 - the error in the shadow should drop below the screen-space version's: relMSE 0.0081 with
   the Mitsuba noise averaged out over 8 x 8 blocks.
+
+### Glass shadows, traced (Author)
+
+The renderer side is in [rendering.md](rendering.md#glass-shadows-traced). Two short pieces.
+
+#### 1. The ray (`glassBlocks()` in `glass_shadow.comp`)
+`p` is the world position of an opaque surface (one pixel of the screen), `k` the caustic view.
+`shadowLight[k]`:
+
+- point light: `xyz` = its position, `w` = 1;
+- directional light: `xyz` = the direction its light travels, `w` = 0.
+
+Glass is in the way if a ray from `p` toward the light hits it before reaching the light:
+
+- the direction toward the light: for a point light `shadowLight[k].xyz - p` (and the distance
+  to it, its length), for a directional one `-shadowLight[k].xyz` (any distance);
+- `traceGlass(Ray(p, normalize(direction)), tMin, distance, h)` and return what it returns;
+- `tMin` small but not 0 (1e-3): a surface touching the glass (the floor under the sphere)
+  would otherwise hit it at t = 0.
+
+The floor isn't in the BVH (only the glass is), so the ray can't hit the surface it starts from.
+
+#### 2. In `mesh.frag`
+In the caustics block of the light loop, ask before using the map's own classification:
+
+```glsl
+float blocked;
+if (glassShadowLookup(i, blocked)) {
+    // exact: behind the glass, only what came through; elsewhere the straight light, plus the
+    // caustic light where the map's texel has no glass in it (cs.clear)
+    causticFactor = blocked * cs.light + (1.0 - blocked) * (vec3(1.0) + cs.clear * cs.light);
+} else {
+    // as now: cs.clear / cs.behind / cs.front
+}
+```
+
+`cs.light` (the light that came through the glass) still comes from the map, so it's as soft as
+the map. The edge between light and shadow comes from the rays, at the pixel. Where the lookup
+doesn't answer (the glass's own surface, other blend surfaces) the map's classification stays.
+
+To check it, render `spectral.lune`: the monkey's shadow should have no steps, however low the
+light. Then run `compare_mitsuba.py` on `demos/glass_caustics.lune`: the error along the shadow's
+edge (the line in the difference image) should go.
 
 ### Normal maps
 

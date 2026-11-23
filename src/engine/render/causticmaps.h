@@ -3,6 +3,7 @@
 #include <QList>
 #include <QMatrix4x4>
 #include <QRectF>
+#include <QSize>
 #include <QVector3D>
 #include <array>
 #include <memory>
@@ -45,6 +46,11 @@ class QRhiTextureRenderTarget;
 //                 a cell smaller than about a texel becomes a Gaussian splat instead (so the
 //                 focus isn't lost between pixel centers). Added up in the accumulation map
 //   6. resolve    causticMap = (light that came through glass, glass's front axis depth)
+//   7. positions  the camera's view of the receivers (screen size): scenePositions = (world
+//                 position, distance along the camera's axis)
+//   8. shadows    glass_shadow.comp: per pixel, per light with caustics, whether glass is between
+//                 the pixel's surface and the light, from a ray against the glass's triangles
+//                 (RayScene): glassShadowMap, rgba8, r and g for views 0 and 1
 //
 // "Axis depth": distance along the view's axis, dot(p, forward) - dot(eye, forward), the same
 // measure for both kinds of view. Normalization: without glass, each photon would fall on its
@@ -64,6 +70,7 @@ public:
     static constexpr int AccumScale = 2; // the beams' accumulation map: this times the resolution
     static constexpr int MapBinding = 28;     // causticMap in mesh.frag
     static constexpr int UniformBinding = 29; // causticBuf in mesh.frag
+    static constexpr int ShadowBinding = 30;  // glassShadowMap in mesh.frag
     static constexpr int ViewBinding = 20;    // the view in the geometry passes (as shadow_material.vert's)
     static constexpr int MaxLights = 8;       // Renderer::MaxLights, MAX_LIGHTS in mesh.frag
     // How much wider than the glass's bounds (as the light sees them) a view is: light bent
@@ -116,13 +123,19 @@ public:
     // Picks the lights with caustics (the first MaxViews of `lights` that see the glass from
     // outside its bounds), fits their views to the glass's bounds (and the scene's, for how
     // far the receivers go) and writes the uniforms. No glass: no views.
+    // `cameraClip`, `cameraEye`, `cameraForward`: the camera's (world -> clip, corrected), for
+    // the positions pass.
     void prepare(QRhiResourceUpdateBatch *rub, const std::vector<Light> &lights, bool hasGlass, const QVector3D &glassMin,
-                 const QVector3D &glassMax, const QVector3D &sceneMin, const QVector3D &sceneMax);
+                 const QVector3D &glassMax, const QVector3D &sceneMin, const QVector3D &sceneMax,
+                 const QMatrix4x4 &cameraClip, const QVector3D &cameraEye, const QVector3D &cameraForward);
+    // The screen's size (the positions and glass shadow maps). Resized in place: the mesh binding
+    // sets that reference the glass shadow map stay valid.
+    void resize(const QSize &pixelSize);
     int viewCount() const { return int(m_views.size()); }
     // Records the passes (nothing without views; the map is then cleared once, so it's valid).
     void render(QRhiCommandBuffer *cb, const std::vector<Draw> &receivers, const std::vector<Draw> &glassBacks,
                 const std::vector<Draw> &glassFronts);
-    int passCount() const { return m_views.empty() ? 0 : 6; }
+    int passCount() const { return m_views.empty() ? 0 : 8; }
 
 private:
     struct View
@@ -159,6 +172,18 @@ private:
     std::unique_ptr<QRhiComputePipeline> m_tracePipe;
     std::unique_ptr<QRhiGraphicsPipeline> m_beamPipe, m_resolvePipe;
     const RayScene *m_rays = nullptr;
+    // The traced glass shadows (screen size).
+    QSize m_pixelSize;
+    std::unique_ptr<QRhiTexture> m_positions, m_glassShadow;
+    std::unique_ptr<QRhiRenderBuffer> m_positionsDepth;
+    std::unique_ptr<QRhiTextureRenderTarget> m_positionsRt;
+    std::unique_ptr<QRhiRenderPassDescriptor> m_positionsRp;
+    std::unique_ptr<QRhiGraphicsPipeline> m_positionsPipe;
+    std::unique_ptr<QRhiBuffer> m_shadowUbuf;
+    std::unique_ptr<QRhiShaderResourceBindings> m_shadowSrb;
+    std::unique_ptr<QRhiComputePipeline> m_shadowPipe;
+    quint64 m_shadowGeneration = ~quint64(0);
+    void updateShadowBindings();
     quint64 m_traceGeneration = 0;
     std::unique_ptr<QRhiBuffer> m_standIn; // a storage buffer for the trace pass without a ray scene
     QShader m_geometryVs;

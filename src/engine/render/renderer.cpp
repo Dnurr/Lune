@@ -361,6 +361,7 @@ void Renderer::createSizeDependentResources()
     m_blurARt = ldrTarget(m_blurA.get());
     m_blurBRt = ldrTarget(m_blurB.get());
     m_post.resize(m_pixelSize, hdrFormat, m_sceneDepthTex.get(), m_ldrRp.get(), ldrFormat);
+    m_caustics.resize(m_pixelSize); // the traced glass shadows, screen-sized
 
     using B = QRhiShaderResourceBinding;
     const auto stages = B::VertexStage | B::FragmentStage;
@@ -1382,7 +1383,8 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
             if (l.shadows)
                 causticLights.push_back({ l.lightIndex, l.point, l.position, l.direction });
         const bool hasGlass = !glassFronts.empty() && !dataView && sceneLights;
-        m_caustics.prepare(rub, causticLights, hasGlass, glassMin, glassMax, boundsMin, boundsMax);
+        m_caustics.prepare(rub, causticLights, hasGlass, glassMin, glassMax, boundsMin, boundsMax,
+                           m_rhi->clipSpaceCorrMatrix() * viewProj, eye, (camera.target - eye).normalized());
         m_rays.update(rub, hasGlass ? glassInstances : std::vector<RayScene::Instance>());
     }
 
