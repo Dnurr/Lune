@@ -138,7 +138,7 @@ bool tracePhoton(vec3 P, vec3 N, float ior, vec4 front2, vec4 front3, out vec3 h
         vec3 q = viewUv(P + t1 * s);
         if (q.z <= 0.0 || any(lessThan(q.xy, vec2(0.0))) || any(greaterThan(q.xy, vec2(1.0))))
             break;
-        float backW = sampleBilinear(glassBack, viewUv(P).xy).w;
+        float backW = sampleBilinear(glassBack, q.xy).w;
         if (backW <= 0.0 || q.z > backW) { sBack = s; break; }
         sFront = s;
     }
@@ -153,7 +153,7 @@ bool tracePhoton(vec3 P, vec3 N, float ior, vec4 front2, vec4 front3, out vec3 h
         {
             float mid = 0.5 * (sFront + sBack);
             vec3 q = viewUv(P + t1 * mid);
-            float backW = sampleBilinear(glassBack, viewUv(P).xy).w;
+            float backW = sampleBilinear(glassBack, q.xy).w;
             if (backW <= 0.0 || q.z > backW) sBack = mid;
             else sFront = mid;
         }
