@@ -135,29 +135,110 @@ vec3 normalToWorld(int i, vec3 n)
 // between t = 0 and tMax; tNear: where it enters it (slab test).
 bool intersectBox(vec3 o, vec3 invDir, vec3 lo, vec3 hi, float tMax, out float tNear)
 {
-    tNear = 0.0;
-    return false;
+    vec3 low  = (lo - o) * invDir;
+    vec3 high = (hi - o) * invDir;
+    vec3 tEnter = min(low, high);
+    vec3 tExit  = max(low, high);
+
+    tNear = max(max(tEnter.x, tEnter.y), max(tEnter.z, 0.0));
+    
+    float tFar = min(min(tExit.x, tExit.y), min(tExit.z, tMax));
+
+    return tNear <= tFar;
 }
 
 // Whether the ray hits triangle p0 p1 p2 at t in (tMin, tMax); t and the barycentrics of the hit
 // (uv: the weights of p1 and p2; p0's is 1 - u - v) (Moller-Trumbore).
 bool intersectTriangle(Ray r, vec3 p0, vec3 p1, vec3 p2, float tMin, float tMax, out float t, out vec2 uv)
 {
-    t = 0.0;
-    uv = vec2(0.0);
-    return false;
+    const float EPSILON = 1.19 * 1e-7;
+    
+    vec3 edge1 = p1 - p0;
+    vec3 edge2 = p2 - p0;
+
+    vec3 rCross = cross(r.dir, edge2);
+    float det   = dot(edge1, rCross);
+
+    if (abs(det) < 1e-12) return false;
+
+    float invDet = 1.0 / det;
+    vec3 s       = r.origin - p0;
+    float u      = invDet * dot(s, rCross);
+
+    if (u < -EPSILON || u - 1.0 > EPSILON) return false;
+
+    vec3 sCross = cross(s, edge1);
+    float v     = invDet * dot(r.dir, sCross);
+
+    if (v < -EPSILON || u + v - 1.0 > EPSILON) return false;
+
+    t = invDet * dot(edge2, sCross);
+    if (t <= tMin || t >= tMax) return false;
+
+    uv = vec2(u, v);
+    return true;
 }
 
 // The nearest glass surface the world ray hits at t in (tMin, tMax): every instance whose bounds
 // it crosses, its tree traversed with a stack (nearest child first), its triangles tested.
 bool traceGlass(Ray r, float tMin, float tMax, out Hit hit)
 {
-    hit.t = tMax;
-    hit.position = vec3(0.0);
-    hit.normal = vec3(0.0);
-    hit.instance = -1;
-    hit.entering = false;
-    return false;
+    float best       = tMax;
+    int bestInstance = -1;
+    vec3 bestNormal  = vec3(0.0);
+
+    vec3 invWorld = 1.0 / r.dir;
+
+    for (int i = 0; i < int(rayInstanceCount.x); i++)
+    {
+        float tBox;
+        if (!intersectBox(r.origin, invWorld, rayInstances[i].lo.xyz, rayInstances[i].hi.xyz, best, tBox)) continue;
+
+        Ray ro = toObject(i, r);
+        vec3 inv = 1.0 / ro.dir;
+
+        int stack[BVH_STACK];
+        int sp = 0;
+        stack[sp++] = int(rayInstances[i].info.x);
+
+        while (sp > 0) {
+            BvhNode n = bvhNodes[stack[--sp]];
+
+            float tNode;
+            if (! intersectBox(ro.origin, inv, n.lo.xyz, n.hi.xyz, best, tNode)) continue;
+
+            if (nodeCount(n) > 0)
+            {
+                for (int k = 0; k < nodeCount(n); k++)
+                {
+                    vec3 p0, p1, p2, n0, n1, n2;
+                    triangleAt(nodeFirst(n) + k, p0, p1, p2, n0, n1, n2);
+                    float t;
+                    vec2 uv;
+                    if (intersectTriangle(ro, p0, p1, p2, tMin, best, t, uv))
+                    {
+                        best = t;
+                        bestInstance = i;
+                        bestNormal = (1.0 - uv.x - uv.y) * n0 + uv.x * n1 + uv.y * n2;
+                    }
+                }
+            }
+            else {
+                if (sp + 2 <= BVH_STACK)
+                {
+                    stack[sp++] = nodeFirst(n) + 1;
+                    stack[sp++] = nodeFirst(n);
+                }
+            }
+        }
+    }
+
+    hit.t = best;
+    hit.position = r.origin + r.dir * best;
+    hit.normal = bestInstance >= 0 ? normalToWorld(bestInstance, bestNormal) : vec3(0.0);
+    hit.instance = bestInstance;
+    hit.entering = dot(r.dir, hit.normal) < 0.0;
+    return bestInstance >= 0;
 }
 
 // This photon's texel in the atlas (one invocation per texel of the view's region).
