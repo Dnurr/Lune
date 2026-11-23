@@ -395,12 +395,16 @@ Inside the `if`:
 1. **Behind the glass?** `bool behind = cs.glassDepth > 0.0 && cs.axisDepth > cs.glassDepth + bias;`
    A bias of a few hundredths of a unit keeps the glass's own surface, and the receiver
    touching it, out.
-2. **The light that arrives**: behind the glass, none comes straight; what arrives is
-   `cs.light`. Elsewhere, the straight light plus whatever was focused there: light bent
-   outward can land on lit floor too.
-   `vec3 causticFactor = (behind ? vec3(0.0) : vec3(1.0)) + cs.light;`
-   But `cs.light` is 0 wherever no photon landed, and everywhere outside the glass's region
-   the map is 0, so `causticFactor` is 1 there.
+2. **The light that arrives**, three cases:
+   - no glass in that texel (`cs.glassDepth == 0`): the straight light, plus whatever was
+     bent onto it (light bent outward can land on lit floor): `1 + cs.light`;
+   - behind the glass: none comes straight, only what came through: `cs.light`;
+   - in front of the glass, or the glass itself (`cs.axisDepth` not beyond `glassDepth`): the
+     straight light, `1`. The photons landed farther along that texel, not here, so
+     `cs.light` doesn't belong to this point.
+
+   `cs.light` is 0 wherever no photon landed, so outside the caustics the factor is 1 (or 0
+   in the glass's shadow).
 3. **Into the light**: multiply it into the light's shadow, the one `diffuse` and
    `specular` use: `shadow *= causticFactor;`. The opaque shadow still comes from the
    atlases.
