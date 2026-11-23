@@ -126,7 +126,7 @@ bool tracePhoton(vec3 P, vec3 N, float ior, vec4 front2, vec4 front3, out vec3 h
     float sFront = 0.0;
     float sBack = -1.0;
     float s = 0.0;
-    float thickness = fetchAt(glassBack, viewUv(P).xy).w - viewUv(P).z;
+    float thickness = sampleBilinear(glassBack, viewUv(P).xy).w - viewUv(P).z;
     float stepLen = max(thickness, 0.02) / 8.0;
 
     float L = thickness;
@@ -138,27 +138,29 @@ bool tracePhoton(vec3 P, vec3 N, float ior, vec4 front2, vec4 front3, out vec3 h
         vec3 q = viewUv(P + t1 * s);
         if (q.z <= 0.0 || any(lessThan(q.xy, vec2(0.0))) || any(greaterThan(q.xy, vec2(1.0))))
             break;
-        float backW = fetchAt(glassBack, q.xy).w;
+        float backW = sampleBilinear(glassBack, viewUv(P).xy).w;
         if (backW <= 0.0 || q.z > backW) { sBack = s; break; }
         sFront = s;
     }
     
     if (sBack <= 0.0)
     {
-        Nb = textureLod(glassBack, viewUv(P + t1 * thickness).xy, 0.0).xyz;
+        Nb = sampleBilinear(glassBack, viewUv(P + t1 * thickness).xy).xyz;
+        Nb = normalize(Nb);
     }
     else {
         for (int k = 0; k < 5; k++)
         {
             float mid = 0.5 * (sFront + sBack);
             vec3 q = viewUv(P + t1 * mid);
-            float backW = fetchAt(glassBack, q.xy).w;
+            float backW = sampleBilinear(glassBack, viewUv(P).xy).w;
             if (backW <= 0.0 || q.z > backW) sBack = mid;
             else sFront = mid;
         }
 
         L = sBack;
-        Nb = textureLod(glassBack, viewUv(P + t1 * sFront).xy, 0.0).xyz;
+        Nb = sampleBilinear(glassBack, viewUv(P + t1 * sFront).xy).xyz;
+        Nb = normalize(Nb);
     }
 
     vec3 t2 = refract(t1, -Nb, ior);

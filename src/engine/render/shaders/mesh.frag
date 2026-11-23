@@ -854,8 +854,6 @@ void main()
 
     vec3 F = vec3(0.0);
 
-    vec3 causticFactor = vec3(0.0);
-
     for (int i = 0; i < lightCount.x; i++)
     {
         vec3 radiance = lights[i].color.rgb * lights[i].color.w;
@@ -890,9 +888,9 @@ void main()
         else thickness = surf.subsurfaceRadius;
         if (causticLookup(i, v_world, cs))
         {
-            if (cs.glassDepth == 0) causticFactor = vec3(1.0) + cs.light;
-            else if (cs.axisDepth > cs.glassDepth + 0.02) causticFactor = cs.light;
-            else causticFactor = vec3(1.0);
+            vec3 causticFactor = cs.clear * (vec3(1.0) + cs.light)
+                                          + cs.behind * cs.light
+                                          + cs.front * vec3(1.0);
             shadow *= causticFactor;
         }
         shadowSum += shadow;
