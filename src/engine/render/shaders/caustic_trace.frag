@@ -67,6 +67,31 @@ vec4 fetchAt(sampler2D map, vec2 uv)
     return texelFetch(map, ivec2(texel), 0);
 }
 
+// A map at an atlas uv, interpolated (bilinear) between its 4 nearest texels, but only those
+// with something in them (w > 0): at the edge of the glass the empty texels around (zeros)
+// don't pull the value toward 0. w of the result = 0 if none of the 4 has anything. For the
+// glass's normals (normalize the result's xyz) and depths, which then change smoothly from
+// texel to texel instead of in steps.
+vec4 sampleBilinear(sampler2D map, vec2 uv)
+{
+    vec2 f = uv * viewAtlas.xy - 0.5;
+    vec2 t0 = floor(f);
+    vec2 w = f - t0;
+    vec2 lo = viewRegion.xy, hi = viewRegion.xy + viewRegion.zw - 1.0;
+    vec4 sum = vec4(0.0);
+    float total = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        vec2 o = vec2(i & 1, i >> 1);
+        vec4 c = texelFetch(map, ivec2(clamp(t0 + o, lo, hi)), 0);
+        if (c.w <= 0.0)
+            continue;
+        float k = (o.x > 0.5 ? w.x : 1.0 - w.x) * (o.y > 0.5 ? w.y : 1.0 - w.y);
+        sum += c * k;
+        total += k;
+    }
+    return total > 0.0 ? sum / total : vec4(0.0);
+}
+
 // The direction the light travels at p (unit): from a point light outward, or the sun's.
 vec3 lightDirection(vec3 p)
 {
