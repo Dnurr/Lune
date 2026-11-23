@@ -57,7 +57,7 @@ class CausticMaps
 {
 public:
     static constexpr int MaxViews = 2;
-    static constexpr int Resolution = 512;
+    static constexpr int Resolution = 1024;
     static constexpr int AccumScale = 2; // the beams' accumulation map: this times the resolution
     static constexpr int MapBinding = 28;     // causticMap in mesh.frag
     static constexpr int UniformBinding = 29; // causticBuf in mesh.frag

@@ -313,7 +313,10 @@ Per light, one view fitted to the glass:
 The view is fitted to the corners of the glass's bounds as the light sees them (an
 asymmetric frustum, or an orthographic box across the light), made `Margin` (1.3) times
 wider so that light bent outward still lands in it, and it reaches as far as the scene does.
-Resolution 512 x 512. Two views share atlases 1024 x 512, one region each.
+Resolution 1024 x 1024 (`Resolution`). Two views share atlases 2048 x 1024, one region each.
+On an RTX 4070 Super, `demos/glass_caustics.lune` at 1920 x 1080 takes 1.85 ms of GPU per frame
+with caustics, against 0.92 ms without: about 0.9 ms per light (0.26 ms at 512, with steps on
+the shadow's edge twice as large under a low light).
 
 The passes, after the shadow maps, all in the views' space:
 
@@ -351,13 +354,14 @@ of the view a long strip there: one test per texel would show its steps.
 What the photons do (the path through the glass, the weight) and how `mesh.frag` uses the map
 are the Author's (see "Caustics" in [materials.md](materials.md#caustics-author)).
 
-Debugging: with `LUNE_DUMP_CAUSTICS=<folder>` set, the first frame with caustics writes its
+Debugging: `LUNE_NO_CAUSTICS=1` turns them off (to compare, or to time them). With
+`LUNE_DUMP_CAUSTICS=<folder>` set, the first frame with caustics writes its
 maps there as `.pfm`: `map`, `receivers`, `back`, `front0`, `front1`, `hits` and `weights`
 (the photons'), each in two files, rgb and `_alpha`.
 
 Limits:
 
-- 2 lights, 512^2 photons each;
+- 2 lights, 1024^2 photons each;
 - glass doesn't receive caustics, and glass behind glass isn't seen (one front, one back per
   texel);
 - RGB only: no dispersion in caustics yet.

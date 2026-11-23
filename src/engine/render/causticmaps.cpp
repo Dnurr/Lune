@@ -340,7 +340,9 @@ void CausticMaps::prepare(QRhiResourceUpdateBatch *rub, const std::vector<Light>
     qint32 lightViews[8];
     std::fill(std::begin(lightViews), std::end(lightViews), -1);
 
-    if (hasGlass) {
+    // Debugging: LUNE_NO_CAUSTICS=1 turns them off (to compare, or to time them).
+    static const bool disabled = !qEnvironmentVariableIsEmpty("LUNE_NO_CAUSTICS");
+    if (hasGlass && !disabled) {
         const QVector3D center = (glassMin + glassMax) * 0.5f;
         const float radius = qMax(1e-3f, (glassMax - glassMin).length() * 0.5f);
         QVector3D glassCorners[8];
