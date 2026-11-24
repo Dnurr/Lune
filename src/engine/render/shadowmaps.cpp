@@ -172,6 +172,37 @@ void ShadowMaps::initialize(QRhi *rhi)
         m_rawPipeline->create();
     }
 
+    // The point lights' depth moments, with mips (see shadowmaps.h). RG16: 16 bits of a
+    // distance from 0 to 1 per channel; half floats where it can't be rendered to.
+    {
+        using B = QRhiShaderResourceBinding;
+        const QRhiTexture::Format format = m_rhi->isTextureFormatSupported(QRhiTexture::RG16, QRhiTexture::RenderTarget)
+            ? QRhiTexture::RG16
+            : QRhiTexture::RGBA16F;
+        m_pointMoments.reset(m_rhi->newTexture(format, m_point->pixelSize(), 1,
+                                               QRhiTexture::RenderTarget | QRhiTexture::MipMapped
+                                                   | QRhiTexture::UsedWithGenerateMips));
+        m_pointMoments->setName("Point shadow moments");
+        m_pointMoments->create();
+        m_momentsRt.reset(m_rhi->newTextureRenderTarget({ QRhiColorAttachment(m_pointMoments.get()) }));
+        m_momentsRp.reset(m_momentsRt->newCompatibleRenderPassDescriptor());
+        m_momentsRt->setRenderPassDescriptor(m_momentsRp.get());
+        m_momentsRt->create();
+        m_momentsStride = quint32(m_rhi->ubufAligned(16));
+        m_momentsUbuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, m_momentsStride * MaxPoint));
+        m_momentsUbuf->create();
+        m_momentsSrb.reset(m_rhi->newShaderResourceBindings());
+        m_momentsSrb->setBindings({ B::sampledTexture(0, B::FragmentStage, m_point.get(), m_depthSampler.get()),
+                                    B::uniformBufferWithDynamicOffset(1, B::FragmentStage, m_momentsUbuf.get(), 16) });
+        m_momentsSrb->create();
+        m_momentsPipeline.reset(m_rhi->newGraphicsPipeline());
+        m_momentsPipeline->setShaderStages({ { QRhiShaderStage::Vertex, loadShader(QStringLiteral("fullscreen.vert")) },
+                                             { QRhiShaderStage::Fragment, loadShader(QStringLiteral("shadow_moments.frag")) } });
+        m_momentsPipeline->setShaderResourceBindings(m_momentsSrb.get());
+        m_momentsPipeline->setRenderPassDescriptor(m_momentsRp.get());
+        m_momentsPipeline->create();
+    }
+
     auto ubuf = [this](quint32 size) {
         std::unique_ptr<QRhiBuffer> b(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, size));
         b->create();
@@ -302,6 +333,12 @@ void ShadowMaps::release()
     m_compareSampler.reset();
     m_depthSampler.reset();
     m_mipDepthSampler.reset();
+    m_momentsPipeline.reset();
+    m_momentsSrb.reset();
+    m_momentsUbuf.reset();
+    m_momentsRt.reset();
+    m_momentsRp.reset();
+    m_pointMoments.reset();
     m_directionalRt.reset();
     m_pointRt.reset();
     m_rp.reset();
@@ -344,7 +381,9 @@ QList<QRhiShaderResourceBinding> ShadowMaps::meshBindings(bool forCasters) const
              B::sampledTexture(8, fs, directionalRaw, m_depthSampler.get()),
              B::sampledTexture(9, fs, point, m_compareSampler.get()),
              B::sampledTexture(10, fs, pointRaw, forCasters ? m_depthSampler.get() : m_mipDepthSampler.get()),
-             B::sampledTexture(TranslucencyBinding, fs, translucency, m_translucencySampler.get()) };
+             B::sampledTexture(TranslucencyBinding, fs, translucency, m_translucencySampler.get()),
+             // read through the material textures' sampler (linear, with mips)
+             B::texture(MomentsBinding, fs, forCasters ? m_dummyColor.get() : m_pointMoments.get()) };
 }
 
 QList<QRhiShaderResourceBinding> ShadowMaps::casterBindings(QRhiBuffer *entityUniforms) const
@@ -579,6 +618,8 @@ void ShadowMaps::prepare(QRhiResourceUpdateBatch *rub, const std::vector<Light> 
                 m_views.push_back(v);
             }
             putVec4(data + kPointRange + 4 * slot, kPointNear, far, tanHalf, float(PointFaceSize));
+            const float range[4] = { kPointNear, far, 0.0f, 0.0f };
+            rub->updateDynamicBuffer(m_momentsUbuf.get(), quint32(slot) * m_momentsStride, 16, range);
             putVec4(ls, float(slot), light.size, light.softness, 0.0f);
         }
     }
@@ -690,6 +731,29 @@ void ShadowMaps::render(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *rub, con
     {
         QRhiResourceUpdateBatch *mips = m_rhi->nextResourceUpdateBatch();
         mips->generateMips(m_pointRaw.texture.get());
+        cb->resourceUpdate(mips);
+    }
+
+    // The point lights' moments: each light's row of faces with its near and far, then mips.
+    // Cleared to (1, 1): as far as can be, nothing in the way.
+    cb->beginPass(m_momentsRt.get(), QColor::fromRgbF(1, 1, 0, 1), { 1.0f, 0 });
+    for (int slot = 0; slot < MaxPoint; ++slot) {
+        QRectF row;
+        for (const View &v : m_views)
+            if (v.point && v.tile / 6 == slot)
+                row = row.isNull() ? v.viewport : row.united(v.viewport);
+        if (row.isNull())
+            continue;
+        const QRhiCommandBuffer::DynamicOffset offset(1, quint32(slot) * m_momentsStride);
+        cb->setGraphicsPipeline(m_momentsPipeline.get());
+        cb->setViewport({ float(row.x()), float(row.y()), float(row.width()), float(row.height()) });
+        cb->setShaderResources(m_momentsSrb.get(), 1, &offset);
+        cb->draw(3);
+    }
+    cb->endPass();
+    {
+        QRhiResourceUpdateBatch *mips = m_rhi->nextResourceUpdateBatch();
+        mips->generateMips(m_pointMoments.get());
         cb->resourceUpdate(mips);
     }
 

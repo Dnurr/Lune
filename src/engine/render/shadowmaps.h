@@ -88,6 +88,7 @@ public:
     static constexpr int FrontDepthScale = 4;   // front-depth regions: a quarter
     static constexpr int TranslucencyBinding = 19;  // shadowTranslucency in mesh.frag
     static constexpr int MaterialViewBinding = 20;  // shadowViewBuf in shadow_material.vert/.glsl
+    static constexpr int MomentsBinding = 31;       // pointShadowMoments in mesh.frag
 
     // One light of the frame, at index `lightIndex` in mesh.frag's lights[].
     struct Light
@@ -187,7 +188,7 @@ public:
     void render(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *rub, const std::vector<Caster> &casters,
                 const std::function<void(QRhiCommandBuffer *)> &moreTranslucent = {});
 
-    int passCount() const { return m_rawCopy ? 5 : 4; } // atlases, translucency, the raw copies
+    int passCount() const { return m_rawCopy ? 6 : 5; } // atlases, translucency, the raw copies, the moments
     int viewCount() const { return int(m_views.size()); } // tiles drawn in the last prepare()
 
 private:
@@ -240,6 +241,16 @@ private:
     // borders allow at full resolution (pointShadowDepth in mesh.frag, textureLod).
     RawCopy m_pointRaw;
     std::unique_ptr<QRhiSampler> m_mipDepthSampler; // nearest texel, nearest mip
+    // The point lights' depth moments (shadow_moments.frag): RG = (d, d^2), d the distance along
+    // the face's axis / far, with mips (averages of moments are moments: variance shadow maps).
+    // One draw per light's row of faces, with its near and far (m_momentsUbuf, per slot).
+    std::unique_ptr<QRhiTexture> m_pointMoments;
+    std::unique_ptr<QRhiTextureRenderTarget> m_momentsRt;
+    std::unique_ptr<QRhiRenderPassDescriptor> m_momentsRp;
+    std::unique_ptr<QRhiBuffer> m_momentsUbuf;
+    std::unique_ptr<QRhiShaderResourceBindings> m_momentsSrb;
+    std::unique_ptr<QRhiGraphicsPipeline> m_momentsPipeline;
+    quint32 m_momentsStride = 0;
     std::unique_ptr<QRhiRenderPassDescriptor> m_rawRp;
     std::unique_ptr<QRhiGraphicsPipeline> m_rawPipeline;
     QShader m_materialVs; // shadow_material.vert
