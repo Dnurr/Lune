@@ -1381,7 +1381,7 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
         std::vector<CausticMaps::Light> causticLights;
         for (const ShadowMaps::Light &l : shadowLights)
             if (l.shadows)
-                causticLights.push_back({ l.lightIndex, l.point, l.position, l.direction });
+                causticLights.push_back({ l.lightIndex, l.point, l.position, l.direction, l.size });
         const bool hasGlass = !glassFronts.empty() && !dataView && sceneLights;
         m_caustics.prepare(rub, causticLights, hasGlass, glassMin, glassMax, boundsMin, boundsMax,
                            m_rhi->clipSpaceCorrMatrix() * viewProj, eye, (camera.target - eye).normalized());

@@ -71,6 +71,7 @@ public:
     static constexpr int MapBinding = 28;     // causticMap in mesh.frag
     static constexpr int UniformBinding = 29; // causticBuf in mesh.frag
     static constexpr int ShadowBinding = 30;  // glassShadowMap in mesh.frag
+    static constexpr int ShadowSamples = 8;   // shadow rays per pixel and light (soft glass shadows)
     static constexpr int ViewBinding = 20;    // the view in the geometry passes (as shadow_material.vert's)
     static constexpr int MaxLights = 8;       // Renderer::MaxLights, MAX_LIGHTS in mesh.frag
     // How much wider than the glass's bounds (as the light sees them) a view is: light bent
@@ -84,6 +85,7 @@ public:
         bool point = false;
         QVector3D position;  // point lights
         QVector3D direction; // directional lights: where the light shines (unit)
+        float size = 0.0f;   // Light::size: point = radius (units), directional = angular diameter (degrees)
     };
 
     // A range of triangles drawn in the geometry passes. `srb`: casterBindings() for the
@@ -142,6 +144,7 @@ private:
     {
         int lightIndex = 0;
         bool point = false;
+        float size = 0.0f; // Light::size
         QVector3D eye, forward;
         QMatrix4x4 clip; // world -> clip space, corrected for the backend
         QMatrix4x4 toUv; // world -> atlas uv (divide by w)

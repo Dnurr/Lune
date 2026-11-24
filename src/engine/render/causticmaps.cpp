@@ -150,7 +150,7 @@ void CausticMaps::initialize(QRhi *rhi)
     m_casterLayout->create();
 
     // The traced glass shadows: screen-sized maps, 1 x 1 until resize().
-    m_shadowUbuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 48));
+    m_shadowUbuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 80));
     m_shadowUbuf->create();
     m_positions.reset(m_rhi->newTexture(precise, QSize(1, 1), 1, QRhiTexture::RenderTarget));
     m_positions->setName("Caustics scene positions");
@@ -490,6 +490,7 @@ void CausticMaps::prepare(QRhiResourceUpdateBatch *rub, const std::vector<Light>
             View v;
             v.lightIndex = l.lightIndex;
             v.point = l.point;
+            v.size = l.size;
             QMatrix4x4 projection, view;
             float nearPlane = 0.0f, farPlane = 0.0f;
             if (l.point) {
@@ -626,9 +627,10 @@ void CausticMaps::prepare(QRhiResourceUpdateBatch *rub, const std::vector<Light>
         data[kViewForward + 3] = QVector3D::dotProduct(cameraEye, cameraForward);
         rub->updateDynamicBuffer(m_viewUbuf.get(), quint32(MaxViews) * m_viewStride, kViewSize, data);
     }
-    // The lights, for the shadow rays.
+    // The lights, for the shadow rays: positions or directions, the counts, then their sizes (at
+    // the end, after shadowInfo).
     {
-        float data[12] = {};
+        float data[20] = {};
         for (size_t k = 0; k < m_views.size() && k < 2; ++k) {
             const View &v = m_views[k];
             const QVector3D p = v.point ? v.eye : v.forward;
@@ -639,6 +641,13 @@ void CausticMaps::prepare(QRhiResourceUpdateBatch *rub, const std::vector<Light>
         }
         const qint32 info[4] = { qint32(m_views.size()), m_pixelSize.width(), m_pixelSize.height(), 0 };
         std::memcpy(data + 8, info, sizeof(info));
+        for (size_t k = 0; k < m_views.size() && k < 2; ++k) {
+            const View &v = m_views[k];
+            // x: point light radius (units), or for a directional light the tangent of half its
+            // angular diameter (the spread of its directions); y: shadow rays per pixel
+            data[12 + k * 4 + 0] = v.point ? v.size : std::tan(qDegreesToRadians(v.size) * 0.5f);
+            data[12 + k * 4 + 1] = float(ShadowSamples);
+        }
         rub->updateDynamicBuffer(m_shadowUbuf.get(), 0, sizeof(data), data);
     }
 }
