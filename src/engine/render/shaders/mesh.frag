@@ -561,9 +561,11 @@ vec3 Shadow(int i, int type, vec3 N, out float thickness)
     float angle = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     mat2 rot = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
 
-    float sum = 0.0;
-    int count = 0;
     float near = pointShadowRange[slot].x, far = pointShadowRange[slot].y;
+    float bias;
+    float dn;
+    float biasN;
+    float visibility;
     
     if (type == 0)
     {
@@ -593,6 +595,7 @@ vec3 Shadow(int i, int type, vec3 N, out float thickness)
         texel = shadowAtlas.xy;
         
         dReceiver = p.z * dirShadowRange[t].x;
+        bias = 2.0 * 2.0 * texelWorld;
     }
     else
     {
@@ -615,6 +618,10 @@ vec3 Shadow(int i, int type, vec3 N, out float thickness)
         tile = pointShadowTile[t];
         texel = shadowAtlas.zw;
         dReceiver = near * far / (far - p.z * (far - near));
+
+        bias = 2.0 * 2.0 * texelWorld;
+        dn = dReceiver / far;
+        biasN = bias / far;
     }
 
     vec3 dx = dFdx(p), dy = dFdy(p);
@@ -622,59 +629,84 @@ vec3 Shadow(int i, int type, vec3 N, out float thickness)
     vec2 dzduv = abs(det) > 1e-12 ? vec2(dy.y * dx.z - dx.y * dy.z, dx.x * dy.z - dy.x * dx.z) / det : vec2(0.0);
 
     float searchTexels = type == 0 ? min(dReceiver * spread / texelWorld, 16.0)
-                               : clamp(size / texelWorld, 1.0, 512.0);
+                                   : clamp(size / texelWorld, 1.0, 512.0);
     searchTexels = max(searchTexels, softness);
-    float searchLevel = type == 0 ? 0.0 : max(0.0, ceil(log2(searchTexels / 16.0)));
-    vec2  searchUV = searchTexels * texel;
-
-    for (int k = 0; k < 16; k++)
-    {
-        vec2 uv = clamp(p.xy + rot * poisson[k] * searchUV, tile.xy, tile.zw);
-        vec2 o = uv - p.xy;
-        float zRef = p.z + dot(dzduv, o);
-
-        float z = type == 0 ? textureLod(dirShadowDepth, uv, 0.0).r : textureLod(pointShadowDepth, uv, searchLevel).r;
-        float dist = type == 0 ? z * dirShadowRange[t].x
-                               : near * far / (far - z * (far - near));
-        if (z < zRef - 1e-4) { sum += dist; count++; }
-    }
 
     float depthScale = type == 0 ? dirShadowRange[t].x : far;
-    float bias = 2.0 * 2.0 * texelWorld;
-    if (count == 0)
+    float radius;
+
+    if (type == 0)
     {
-        thickness = 0.0;
-        return Translucency(type, p, tile, texel, searchTexels, rot, dReceiver, depthScale, bias);
+        vec2 searchUV = searchTexels * texel;
+        float sum = 0.0;
+        int count = 0;
+
+        for (int k = 0; k < 16; k++)
+        {
+            vec2 uv = clamp(p.xy + rot * poisson[k] * searchUV, tile.xy, tile.zw);
+            vec2 o = uv - p.xy;
+            float zRef = p.z + dot(dzduv, o);
+
+            float z = textureLod(dirShadowDepth, uv, 0.0).r;
+            if (z < zRef - 1e-4) { sum += z * dirShadowRange[t].x; count++; }
+        }
+
+        if (count == 0)
+        {
+            thickness = 0.0;
+            return Translucency(type, p, tile, texel, searchTexels, rot, dReceiver, depthScale, bias);
+        }
+
+        float dBlocker = sum / float(count);
+        float penumbraTexels = (dReceiver - dBlocker) * spread / texelWorld;
+        radius = max(min(penumbraTexels, searchTexels), softness);
+
+        for (int k = 0; k < 16; k++)
+        {
+            vec2 uv = clamp(p.xy + rot * poisson[k] * radius * texel, tile.xy, tile.zw);
+            vec2 o = uv - p.xy;
+            float zRef = p.z + dot(dzduv, o);
+            lit += textureLod(dirShadowMap, vec3(uv, zRef), 0.0);
+        }
+        visibility = lit.x / 16.0;
     }
-
-    float dBlocker = sum / float(count);
-    float penumbraWorld = type == 0 ? (dReceiver - dBlocker) * spread : 2.0 * size * (dReceiver - dBlocker) / dBlocker;
-    float penumbraTexels = penumbraWorld / texelWorld;
-    float radius = type == 0 ? max(min(penumbraTexels, searchTexels), softness)
-                         : clamp(penumbraTexels, softness, 512.0);
-
-    float filterLevel = type == 0 ? 0.0 : max(0.0, ceil(log2(radius / 16.0)));
-
-    for (int k = 0; k < 16; k++)
+    else
     {
-        vec2 uv = clamp(p.xy + rot * poisson[k] * radius * texel, tile.xy, tile.zw);
-        vec2 o = uv - p.xy;
-        float zRef = p.z + dot(dzduv, o);
-        
-        if (filterLevel == 0.0)
-        {
-            lit += type == 0 ? textureLod(dirShadowMap, vec3(uv, zRef), 0.0)
-                            : textureLod(pointShadowMap, vec3(uv, zRef), 0.0);
-        }
-        else
-        {
-            float z = textureLod(pointShadowDepth, uv, filterLevel).r;
-            float dSample = near * far / (far - z * (far - near));
-            float dRef    = near * far / (far - zRef * (far - near));
-            lit += dSample >= dRef - bias * exp2(filterLevel) ? 1.0 : 0.0;
-        }
-    }
+        float searchP = min(searchTexels, 16.0);
+        vec2 searchUV = searchP * texel;
+        float sum = 0.0;
+        int count = 0;
 
+        for (int k = 0; k < 16; k++)
+        {
+            vec2 uv = clamp(p.xy + rot * poisson[k] * searchUV, tile.xy, tile.zw);
+            vec2 o = uv - p.xy;
+            float zRef = p.z + dot(dzduv, o);
+
+            float z = textureLod(pointShadowDepth, uv, 0.0).r;
+            if (z < zRef - 1e-4) { sum += near * far / (far - z * (far - near)); count++; }
+        }
+
+        if (count == 0)
+        {
+            thickness = 0.0;
+            return Translucency(type, p, tile, texel, searchP, rot, dReceiver, depthScale, bias);
+        }
+
+        float dBlocker = sum / float(count);
+        float penumbraTexels = 2.0 * size * (dReceiver - dBlocker) / dBlocker / texelWorld;
+        radius = max(min(penumbraTexels, searchP), softness);
+
+        for (int k = 0; k < 16; k++)
+        {
+            vec2 uv = clamp(p.xy + rot * poisson[k] * radius * texel, tile.xy, tile.zw);
+            vec2 o = uv - p.xy;
+            float zRef = p.z + dot(dzduv, o);
+            lit += textureLod(pointShadowMap, vec3(uv, zRef), 0.0);
+        }
+        visibility = lit.x / 16.0;
+    }
+    
     vec4 fm = type == 0 ? frontDepthDir : frontDepthPoint;
     float frontRadius = 8.0;
     float sumT = 0.0;
@@ -690,7 +722,7 @@ vec3 Shadow(int i, int type, vec3 N, out float thickness)
     }
 
     thickness = n > 0 ? sumT / float(n) : 0.0;
-    return lit / 16.0 * Translucency(type, p, tile, texel, radius, rot, dReceiver, depthScale, bias);
+    return visibility * Translucency(type, p, tile, texel, radius, rot, dReceiver, depthScale, bias);
 }
 
 // A debug view's value (0..1) as the linear color whose display encoding (sRGB, no
