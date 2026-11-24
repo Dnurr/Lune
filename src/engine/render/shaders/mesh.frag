@@ -617,17 +617,26 @@ vec3 Shadow(int i, int type, vec3 N, out float thickness)
         dReceiver = near * far / (far - p.z * (far - near));
     }
 
-    float searchTexels = type == 0 ? min(dReceiver * spread / texelWorld, 16.0) : 16.0;
+    vec3 dx = dFdx(p), dy = dFdy(p);
+    float det = dx.x * dy.y - dx.y * dy.x;
+    vec2 dzduv = abs(det) > 1e-12 ? vec2(dy.y * dx.z - dx.y * dy.z, dx.x * dy.z - dy.x * dx.z) / det : vec2(0.0);
+
+    float searchTexels = type == 0 ? min(dReceiver * spread / texelWorld, 16.0)
+                               : clamp(size / texelWorld, 1.0, 512.0);
     searchTexels = max(searchTexels, softness);
+    float searchLevel = type == 0 ? 0.0 : max(0.0, ceil(log2(searchTexels / 16.0)));
     vec2  searchUV = searchTexels * texel;
 
     for (int k = 0; k < 16; k++)
     {
         vec2 uv = clamp(p.xy + rot * poisson[k] * searchUV, tile.xy, tile.zw);
-        float z = type == 0 ? textureLod(dirShadowDepth, uv, 0.0).r : textureLod(pointShadowDepth, uv, 0.0).r;
+        vec2 o = uv - p.xy;
+        float zRef = p.z + dot(dzduv, o);
+
+        float z = type == 0 ? textureLod(dirShadowDepth, uv, 0.0).r : textureLod(pointShadowDepth, uv, searchLevel).r;
         float dist = type == 0 ? z * dirShadowRange[t].x
                                : near * far / (far - z * (far - near));
-        if (z < p.z) { sum += dist; count++; }
+        if (z < zRef - 1e-4) { sum += dist; count++; }
     }
 
     float depthScale = type == 0 ? dirShadowRange[t].x : far;
@@ -641,12 +650,29 @@ vec3 Shadow(int i, int type, vec3 N, out float thickness)
     float dBlocker = sum / float(count);
     float penumbraWorld = type == 0 ? (dReceiver - dBlocker) * spread : 2.0 * size * (dReceiver - dBlocker) / dBlocker;
     float penumbraTexels = penumbraWorld / texelWorld;
-    float radius = max(min(penumbraTexels, searchTexels), softness);
+    float radius = type == 0 ? max(min(penumbraTexels, searchTexels), softness)
+                         : clamp(penumbraTexels, softness, 512.0);
+
+    float filterLevel = type == 0 ? 0.0 : max(0.0, ceil(log2(radius / 16.0)));
 
     for (int k = 0; k < 16; k++)
     {
         vec2 uv = clamp(p.xy + rot * poisson[k] * radius * texel, tile.xy, tile.zw);
-        lit += type == 0 ? textureLod(dirShadowMap, vec3(uv, p.z), 0.0) : textureLod(pointShadowMap, vec3(uv, p.z), 0.0);
+        vec2 o = uv - p.xy;
+        float zRef = p.z + dot(dzduv, o);
+        
+        if (filterLevel == 0.0)
+        {
+            lit += type == 0 ? textureLod(dirShadowMap, vec3(uv, zRef), 0.0)
+                            : textureLod(pointShadowMap, vec3(uv, zRef), 0.0);
+        }
+        else
+        {
+            float z = textureLod(pointShadowDepth, uv, filterLevel).r;
+            float dSample = near * far / (far - z * (far - near));
+            float dRef    = near * far / (far - zRef * (far - near));
+            lit += dSample >= dRef - bias * exp2(filterLevel) ? 1.0 : 0.0;
+        }
     }
 
     vec4 fm = type == 0 ? frontDepthDir : frontDepthPoint;
@@ -878,25 +904,40 @@ void main()
     {
         vec3 radiance = lights[i].color.rgb * lights[i].color.w;
         vec3 L;
-        float dist2;
+        vec3 Ls;
+        float sFactor = 1.0;
         if (lights[i].position.w > 0.5) // point
         {
             vec3 toLight = lights[i].position.xyz - v_world;
-            dist2 = max(dot(toLight, toLight), 1e-4);
+            float dist2 = max(dot(toLight, toLight), 1e-4);
+            float r = lights[i].direction.w;
             L = toLight * inversesqrt(dist2);
-            radiance /= dist2;
-        }
-        else L = -lights[i].direction.xyz;
-        
-        vec3 H = normalize(V + L);
 
+            vec3 R = reflect(-V, N);
+            vec3 centerToRay = dot(toLight, R) * R - toLight;
+            vec3 closest = toLight + centerToRay * clamp(r / max(length(centerToRay), 1e-6), 0.0, 1.0);
+            Ls = normalize(closest);
+
+            float a  = roughness * roughness;
+            float a1 = clamp(a + r / (2.0 * sqrt(dist2)), 0.0, 1.0);
+            sFactor = (a / a1) * (a / a1);
+
+            radiance /= max(dist2, r * r);
+        }
+        else
+        {
+            L = -lights[i].direction.xyz;
+            Ls = L;
+        }
+
+        vec3 H = normalize(V + Ls);
         float D = DistGGX(N, H, roughness * roughness);
-        float G = GeomSmith(N, V, L, (roughness + 1.0) * (roughness + 1.0) / 8.0);
+        float G = GeomSmith(N, V, Ls, (roughness + 1.0) * (roughness + 1.0) / 8.0);
         F = Fresnel(max(dot(H, V), 0.0), F0);
 
-        float NdotL = max(dot(N, L), 0.0);
-        
-        vec3 spec = (D * G * F) / ((4.0 * NdotV * NdotL) + 0.001);
+        float NdotL  = max(dot(N, L), 0.0);
+        float NdotLs = max(dot(N, Ls), 0.0);
+        vec3 spec = (D * G * F) / ((4.0 * NdotV * NdotLs) + 0.001);
         
         vec3 kD = (1.0 - F) * (1.0 - metallic);
 
@@ -930,7 +971,7 @@ void main()
         vec3 diffuseShape = mix(vec3(NdotL), wrapC, surf.subsurface);
         vec3 sssShadow = mix(shadow, max(shadow, vec3(atten)), surf.subsurface);
         diffuse += kD * albedo / PI * diffuseShape * radiance * sssShadow;
-        specular += spec * NdotL * radiance * shadow;
+        specular += spec * sFactor * NdotLs * radiance * shadow;
         final += albedo * surf.subsurfaceColor * radiance * back * atten * surf.subsurface * kD;
     }
 
