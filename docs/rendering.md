@@ -263,22 +263,15 @@ Engine 4* (2013):
   grow without limit.
 - **Far away nothing changes:** the same intensity gives the same light.
 
-**Penumbrae wider than the cube faces' border (`Shadow()`).** `pointShadowDepth` (binding 10) is
-now an R32F copy of the point atlas with mips, each level the average of the one above, on every
-backend. Read it with `textureLod(pointShadowDepth, uv, level)`. A filter of `radius` texels at
-level 0 is `radius / 2^level` texels at `level`, so choose the level that brings it under the
-16-sample disk:
-
-- `level = max(0.0, ceil(log2(radius / 16.0)))`;
-- sample offsets of `poisson[k] * (radius / 2^level) * texel * 2^level`, i.e. the same uv
-  distance, with `textureLod` at `level`;
-- compare by hand (`z < zRef`; the comparison sampler, `pointShadowMap`, only has level 0).
-
-The same goes for the blocker search, whose radius should grow with the light's size (instead of
-the fixed 16 texels), e.g. `size / texelWorld` texels. `zRef` (the receiver plane's depth) is
-computed as before: the offsets in uv are the same. Limits: the faces' border is 24 texels at
-level 0, so at coarse levels the samples near a face's edge are clamped to its tile, and the
-averages there mix in a few texels of the neighboring face.
+**Point shadows (`Shadow()`).** PCSS at full resolution, as for the sun: a 16-sample blocker
+search, then a 16-sample filter through the comparison sampler, both with the receiver plane's
+depth (`dzduv`). The light's size sets the penumbra, `2 * size * (dReceiver - dBlocker) /
+dBlocker`, and both radii stay within 16 texels, inside the faces' border (24 texels), so the
+samples never leave the face. Wider penumbrae were tried two ways and dropped: mips of the raw
+depth (averaged depths across a silhouette are depths that don't exist: grain, cut shadows) and
+variance shadow maps from mipmapped moments (box-shaped filtering, shadows shortened and
+wobbly). Penumbrae as wide as a big sphere light casts will come from traced shadows (rays to
+the light's disk against a BVH of the opaque meshes too), which are exact.
 
 ## Refraction
 

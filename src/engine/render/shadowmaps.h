@@ -40,11 +40,8 @@ class QRhiTextureRenderTarget;
 // mesh.frag reads both atlases twice: through a comparison sampler (filtered shadow tests)
 // and as raw depth (for blocker searches, e.g. PCSS). See the shadow block in mesh.frag.
 // On OpenGL the comparison mode is state of the texture, not of the sampler, so one texture
-// can't be read both ways in the same draw: there the directional atlas is copied into an R32F
-// texture after its pass (depth_copy.frag), and the raw depth is read from the copy. The point
-// atlas's raw depth is always such a copy, on every backend, with mips (each level the average
-// of the one above): a penumbra wider than the faces' border (PointFaceBorder texels) at full
-// resolution fits at a coarser level, e.g. 120 texels at level 0 are 15 at level 3.
+// can't be read both ways in the same draw: there each atlas is copied into an R32F texture
+// after its pass (depth_copy.frag), and the raw depth is read from the copy.
 //
 // Node materials whose alpha matters draw with their own pipelines (createMaterialPipeline),
 // whose fragment shader runs the material (shadow_material.glsl):
@@ -88,8 +85,6 @@ public:
     static constexpr int FrontDepthScale = 4;   // front-depth regions: a quarter
     static constexpr int TranslucencyBinding = 19;  // shadowTranslucency in mesh.frag
     static constexpr int MaterialViewBinding = 20;  // shadowViewBuf in shadow_material.vert/.glsl
-    static constexpr int MomentsBinding = 31;       // pointShadowMoments (d) in mesh.frag
-    static constexpr int Moments2Binding = 32;      // pointShadowMoments2 (d^2) in mesh.frag
 
     // One light of the frame, at index `lightIndex` in mesh.frag's lights[].
     struct Light
@@ -189,7 +184,7 @@ public:
     void render(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *rub, const std::vector<Caster> &casters,
                 const std::function<void(QRhiCommandBuffer *)> &moreTranslucent = {});
 
-    int passCount() const { return m_rawCopy ? 6 : 5; } // atlases, translucency, the raw copies, the moments
+    int passCount() const { return m_rawCopy ? 5 : 3; }
     int viewCount() const { return int(m_views.size()); } // tiles drawn in the last prepare()
 
 private:
@@ -236,24 +231,7 @@ private:
         std::unique_ptr<QRhiShaderResourceBindings> srb;
     };
     bool m_rawCopy = false;
-    RawCopy m_directionalRaw; // OpenGL only
-    // The point atlas's raw depth on every backend: an R32F copy with mips (each level the
-    // average of the one above), for blocker searches and filters wider than the faces'
-    // borders allow at full resolution (pointShadowDepth in mesh.frag, textureLod).
-    RawCopy m_pointRaw;
-    std::unique_ptr<QRhiSampler> m_mipDepthSampler; // nearest texel, nearest mip
-    // The point lights' depth moments (shadow_moments.frag): d, the distance along the face's
-    // axis / far, and d^2, each in an R32F texture with mips (averages of moments are moments:
-    // variance shadow maps). 32 bits: far fits the whole scene, so a light's shadows often span
-    // a few hundredths of it, and the variance is a small difference of two such numbers.
-    // One draw per light's row of faces, with its near and far (m_momentsUbuf, per slot).
-    std::unique_ptr<QRhiTexture> m_pointMoments, m_pointMoments2;
-    std::unique_ptr<QRhiTextureRenderTarget> m_momentsRt;
-    std::unique_ptr<QRhiRenderPassDescriptor> m_momentsRp;
-    std::unique_ptr<QRhiBuffer> m_momentsUbuf;
-    std::unique_ptr<QRhiShaderResourceBindings> m_momentsSrb;
-    std::unique_ptr<QRhiGraphicsPipeline> m_momentsPipeline;
-    quint32 m_momentsStride = 0;
+    RawCopy m_directionalRaw, m_pointRaw;
     std::unique_ptr<QRhiRenderPassDescriptor> m_rawRp;
     std::unique_ptr<QRhiGraphicsPipeline> m_rawPipeline;
     QShader m_materialVs; // shadow_material.vert

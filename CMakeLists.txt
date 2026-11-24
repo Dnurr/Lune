@@ -169,7 +169,6 @@ qt6_add_shaders(Lune "shaders"
         src/engine/render/shaders/shadow_front.vert
         src/engine/render/shaders/shadow_front.frag
         src/engine/render/shaders/depth_copy.frag
-        src/engine/render/shaders/shadow_moments.frag
         src/engine/render/shaders/wireframe.vert
         src/engine/render/shaders/wireframe.frag
         src/engine/render/shaders/post_dof.frag

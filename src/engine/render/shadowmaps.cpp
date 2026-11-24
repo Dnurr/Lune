@@ -139,18 +139,13 @@ void ShadowMaps::initialize(QRhi *rhi)
                                            QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
     m_depthSampler->create();
 
-    // Raw depth copies (R32F): the point atlas's on every backend, with mips (wide penumbrae);
-    // on OpenGL the directional one too (see shadowmaps.h).
-    m_rawCopy = m_rhi->backend() == QRhi::OpenGLES2;
-    m_mipDepthSampler.reset(m_rhi->newSampler(QRhiSampler::Nearest, QRhiSampler::Nearest, QRhiSampler::Nearest,
-                                              QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
-    m_mipDepthSampler->create();
-    {
+    // OpenGL: raw depth from R32F copies of the atlases (see shadowmaps.h).
+    m_rawCopy = m_rhi->backend() == QRhi::OpenGLES2
+                && m_rhi->isTextureFormatSupported(QRhiTexture::R32F, QRhiTexture::RenderTarget);
+    if (m_rawCopy) {
         using B = QRhiShaderResourceBinding;
-        auto rawCopy = [this](RawCopy &copy, QRhiTexture *source, bool mips) {
-            const QRhiTexture::Flags flags = QRhiTexture::RenderTarget
-                | (mips ? QRhiTexture::MipMapped | QRhiTexture::UsedWithGenerateMips : QRhiTexture::Flags());
-            copy.texture.reset(m_rhi->newTexture(QRhiTexture::R32F, source->pixelSize(), 1, flags));
+        auto rawCopy = [this](RawCopy &copy, QRhiTexture *source) {
+            copy.texture.reset(m_rhi->newTexture(QRhiTexture::R32F, source->pixelSize(), 1, QRhiTexture::RenderTarget));
             copy.texture->create();
             copy.target.reset(m_rhi->newTextureRenderTarget({ QRhiColorAttachment(copy.texture.get()) }));
             if (!m_rawRp)
@@ -161,49 +156,14 @@ void ShadowMaps::initialize(QRhi *rhi)
             copy.srb->setBindings({ B::sampledTexture(0, B::FragmentStage, source, m_depthSampler.get()) });
             copy.srb->create();
         };
-        if (m_rawCopy)
-            rawCopy(m_directionalRaw, m_directional.get(), false);
-        rawCopy(m_pointRaw, m_point.get(), true);
+        rawCopy(m_directionalRaw, m_directional.get());
+        rawCopy(m_pointRaw, m_point.get());
         m_rawPipeline.reset(m_rhi->newGraphicsPipeline());
         m_rawPipeline->setShaderStages({ { QRhiShaderStage::Vertex, loadShader(QStringLiteral("fullscreen.vert")) },
                                          { QRhiShaderStage::Fragment, loadShader(QStringLiteral("depth_copy.frag")) } });
-        m_rawPipeline->setShaderResourceBindings(m_pointRaw.srb.get());
+        m_rawPipeline->setShaderResourceBindings(m_directionalRaw.srb.get());
         m_rawPipeline->setRenderPassDescriptor(m_rawRp.get());
         m_rawPipeline->create();
-    }
-
-    // The point lights' depth moments, with mips (see shadowmaps.h): d and d^2, R32F each.
-    {
-        using B = QRhiShaderResourceBinding;
-        const QRhiTexture::Flags flags = QRhiTexture::RenderTarget | QRhiTexture::MipMapped
-            | QRhiTexture::UsedWithGenerateMips;
-        m_pointMoments.reset(m_rhi->newTexture(QRhiTexture::R32F, m_point->pixelSize(), 1, flags));
-        m_pointMoments->setName("Point shadow moments (d)");
-        m_pointMoments->create();
-        m_pointMoments2.reset(m_rhi->newTexture(QRhiTexture::R32F, m_point->pixelSize(), 1, flags));
-        m_pointMoments2->setName("Point shadow moments (d^2)");
-        m_pointMoments2->create();
-        QRhiTextureRenderTargetDescription momentsTargets;
-        momentsTargets.setColorAttachments({ QRhiColorAttachment(m_pointMoments.get()),
-                                             QRhiColorAttachment(m_pointMoments2.get()) });
-        m_momentsRt.reset(m_rhi->newTextureRenderTarget(momentsTargets));
-        m_momentsRp.reset(m_momentsRt->newCompatibleRenderPassDescriptor());
-        m_momentsRt->setRenderPassDescriptor(m_momentsRp.get());
-        m_momentsRt->create();
-        m_momentsStride = quint32(m_rhi->ubufAligned(16));
-        m_momentsUbuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, m_momentsStride * MaxPoint));
-        m_momentsUbuf->create();
-        m_momentsSrb.reset(m_rhi->newShaderResourceBindings());
-        m_momentsSrb->setBindings({ B::sampledTexture(0, B::FragmentStage, m_point.get(), m_depthSampler.get()),
-                                    B::uniformBufferWithDynamicOffset(1, B::FragmentStage, m_momentsUbuf.get(), 16) });
-        m_momentsSrb->create();
-        m_momentsPipeline.reset(m_rhi->newGraphicsPipeline());
-        m_momentsPipeline->setShaderStages({ { QRhiShaderStage::Vertex, loadShader(QStringLiteral("fullscreen.vert")) },
-                                             { QRhiShaderStage::Fragment, loadShader(QStringLiteral("shadow_moments.frag")) } });
-        m_momentsPipeline->setTargetBlends({ QRhiGraphicsPipeline::TargetBlend(), QRhiGraphicsPipeline::TargetBlend() });
-        m_momentsPipeline->setShaderResourceBindings(m_momentsSrb.get());
-        m_momentsPipeline->setRenderPassDescriptor(m_momentsRp.get());
-        m_momentsPipeline->create();
     }
 
     auto ubuf = [this](quint32 size) {
@@ -335,14 +295,6 @@ void ShadowMaps::release()
     m_uniforms.reset();
     m_compareSampler.reset();
     m_depthSampler.reset();
-    m_mipDepthSampler.reset();
-    m_momentsPipeline.reset();
-    m_momentsSrb.reset();
-    m_momentsUbuf.reset();
-    m_momentsRt.reset();
-    m_momentsRp.reset();
-    m_pointMoments.reset();
-    m_pointMoments2.reset();
     m_directionalRt.reset();
     m_pointRt.reset();
     m_rp.reset();
@@ -379,16 +331,13 @@ QList<QRhiShaderResourceBinding> ShadowMaps::meshBindings(bool forCasters) const
     QRhiTexture *translucency = forCasters ? m_dummyColor.get() : m_translucency.get();
     // Raw depth: the atlases themselves, or their copies where they can't be read both ways.
     QRhiTexture *directionalRaw = m_rawCopy && !forCasters ? m_directionalRaw.texture.get() : directional;
-    QRhiTexture *pointRaw = !forCasters ? m_pointRaw.texture.get() : point;
+    QRhiTexture *pointRaw = m_rawCopy && !forCasters ? m_pointRaw.texture.get() : point;
     return { B::uniformBuffer(6, fs, m_uniforms.get()),
              B::sampledTexture(7, fs, directional, m_compareSampler.get()),
              B::sampledTexture(8, fs, directionalRaw, m_depthSampler.get()),
              B::sampledTexture(9, fs, point, m_compareSampler.get()),
-             B::sampledTexture(10, fs, pointRaw, forCasters ? m_depthSampler.get() : m_mipDepthSampler.get()),
-             B::sampledTexture(TranslucencyBinding, fs, translucency, m_translucencySampler.get()),
-             // read through the material textures' sampler (linear, with mips)
-             B::texture(MomentsBinding, fs, forCasters ? m_dummyColor.get() : m_pointMoments.get()),
-             B::texture(Moments2Binding, fs, forCasters ? m_dummyColor.get() : m_pointMoments2.get()) };
+             B::sampledTexture(10, fs, pointRaw, m_depthSampler.get()),
+             B::sampledTexture(TranslucencyBinding, fs, translucency, m_translucencySampler.get()) };
 }
 
 QList<QRhiShaderResourceBinding> ShadowMaps::casterBindings(QRhiBuffer *entityUniforms) const
@@ -623,8 +572,6 @@ void ShadowMaps::prepare(QRhiResourceUpdateBatch *rub, const std::vector<Light> 
                 m_views.push_back(v);
             }
             putVec4(data + kPointRange + 4 * slot, kPointNear, far, tanHalf, float(PointFaceSize));
-            const float range[4] = { kPointNear, far, 0.0f, 0.0f };
-            rub->updateDynamicBuffer(m_momentsUbuf.get(), quint32(slot) * m_momentsStride, 16, range);
             putVec4(ls, float(slot), light.size, light.softness, 0.0f);
         }
     }
@@ -721,85 +668,17 @@ void ShadowMaps::render(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *rub, con
         cb->endPass();
     }
 
-    // The raw depth copies: the point atlas's (then its mips), and on OpenGL the directional one.
-    for (const RawCopy *copy : { &m_directionalRaw, &m_pointRaw }) {
-        if (!copy->texture)
-            continue;
-        const QSize size = copy->texture->pixelSize();
-        cb->beginPass(copy->target.get(), black, { 1.0f, 0 });
-        cb->setGraphicsPipeline(m_rawPipeline.get());
-        cb->setViewport({ 0, 0, float(size.width()), float(size.height()) });
-        cb->setShaderResources(copy->srb.get());
-        cb->draw(3);
-        cb->endPass();
-    }
-    {
-        QRhiResourceUpdateBatch *mips = m_rhi->nextResourceUpdateBatch();
-        mips->generateMips(m_pointRaw.texture.get());
-        cb->resourceUpdate(mips);
-    }
-
-    // The point lights' moments: each light's row of faces with its near and far, then mips.
-    // Cleared to (1, 1): as far as can be, nothing in the way.
-    cb->beginPass(m_momentsRt.get(), QColor::fromRgbF(1, 1, 0, 1), { 1.0f, 0 });
-    for (int slot = 0; slot < MaxPoint; ++slot) {
-        QRectF row;
-        for (const View &v : m_views)
-            if (v.point && v.tile / 6 == slot)
-                row = row.isNull() ? v.viewport : row.united(v.viewport);
-        if (row.isNull())
-            continue;
-        const QRhiCommandBuffer::DynamicOffset offset(1, quint32(slot) * m_momentsStride);
-        cb->setGraphicsPipeline(m_momentsPipeline.get());
-        cb->setViewport({ float(row.x()), float(row.y()), float(row.width()), float(row.height()) });
-        cb->setShaderResources(m_momentsSrb.get(), 1, &offset);
-        cb->draw(3);
-    }
-    cb->endPass();
-    {
-        QRhiResourceUpdateBatch *mips = m_rhi->nextResourceUpdateBatch();
-        mips->generateMips(m_pointMoments.get());
-        mips->generateMips(m_pointMoments2.get());
-        cb->resourceUpdate(mips);
-    }
-
-    // Debugging: LUNE_DUMP_SHADOWS=<folder> writes this frame's point maps there, once per run, as
-    // grayscale .pfm: point_depth (the raw depth copy, level 0) and point_moments<L>_d /
-    // point_moments<L>_d2 (the moments at levels 0, 3 and 5).
-    // (Every texture dumped here is R32F.)
-    static const QString dumpFolder = qEnvironmentVariable("LUNE_DUMP_SHADOWS");
-    static bool dumped = false;
-    if (!dumpFolder.isEmpty() && !dumped) {
-        dumped = true;
-        const bool yUp = m_rhi->isYUpInFramebuffer();
-        QRhiResourceUpdateBatch *rub = m_rhi->nextResourceUpdateBatch();
-        auto dump = [&](QRhiTexture *texture, int level, const QString &name) {
-            auto *result = new QRhiReadbackResult;
-            const QString file = dumpFolder + QLatin1Char('/') + name + QStringLiteral(".pfm");
-            result->completed = [result, yUp, file] {
-                const QSize size = result->pixelSize;
-                QFile f(file);
-                if (f.open(QIODevice::WriteOnly)) {
-                    f.write(QStringLiteral("Pf\n%1 %2\n-1.0\n").arg(size.width()).arg(size.height()).toLatin1());
-                    const float *data = reinterpret_cast<const float *>(result->data.constData());
-                    for (int row = 0; row < size.height(); ++row) {
-                        const int y = yUp ? row : size.height() - 1 - row; // PFM rows go from the bottom
-                        f.write(reinterpret_cast<const char *>(data + size_t(y) * size.width()),
-                                qint64(size.width()) * qint64(sizeof(float)));
-                    }
-                }
-                delete result;
-            };
-            QRhiReadbackDescription description(texture);
-            description.setLevel(level);
-            rub->readBackTexture(description, result);
-        };
-        dump(m_pointRaw.texture.get(), 0, QStringLiteral("point_depth"));
-        for (int level : { 0, 3, 5 }) {
-            dump(m_pointMoments.get(), level, QStringLiteral("point_moments%1_d").arg(level));
-            dump(m_pointMoments2.get(), level, QStringLiteral("point_moments%1_d2").arg(level));
+    // OpenGL: the raw depth copies (see shadowmaps.h).
+    if (m_rawCopy) {
+        for (const RawCopy *copy : { &m_directionalRaw, &m_pointRaw }) {
+            const QSize size = copy->texture->pixelSize();
+            cb->beginPass(copy->target.get(), black, { 1.0f, 0 });
+            cb->setGraphicsPipeline(m_rawPipeline.get());
+            cb->setViewport({ 0, 0, float(size.width()), float(size.height()) });
+            cb->setShaderResources(copy->srb.get());
+            cb->draw(3);
+            cb->endPass();
         }
-        cb->resourceUpdate(rub);
     }
 
     // Translucency map: cleared to "all the light, nothing in the way", then every
