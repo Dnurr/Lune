@@ -120,8 +120,13 @@ void CausticMaps::initialize(QRhi *rhi)
     m_accum.reset(m_rhi->newTexture(QRhiTexture::RGBA16F, atlas * AccumScale, 1, QRhiTexture::RenderTarget));
     m_accum->setName("Caustics accumulation");
     m_accum->create();
-    // Filtered by mesh.frag (linear): half floats filter everywhere.
-    m_map = target(QRhiTexture::RGBA16F, "Caustic map");
+    // Filtered by mesh.frag (linear): half floats filter everywhere. MipMapped although only
+    // level 0 is ever written or read: mesh.frag reads it through materialSampler, which
+    // filters across mips, and on OpenGL a texture without mips read through a mipmapping
+    // filter is incomplete: texelFetch then returns (0, 0, 0, 1), glass everywhere with no light.
+    m_map.reset(m_rhi->newTexture(QRhiTexture::RGBA16F, atlas, 1, QRhiTexture::RenderTarget | QRhiTexture::MipMapped));
+    m_map->setName("Caustic map");
+    m_map->create();
     m_depth.reset(m_rhi->newRenderBuffer(QRhiRenderBuffer::DepthStencil, atlas));
     m_depth->create();
 
@@ -160,7 +165,9 @@ void CausticMaps::initialize(QRhi *rhi)
     m_positionsDepth.reset(m_rhi->newRenderBuffer(QRhiRenderBuffer::DepthStencil, QSize(1, 1)));
     m_positionsDepth->create();
     // Two views side by side (see resize()); half floats: the transmitted light, filtered by nothing.
-    m_glassShadow.reset(m_rhi->newTexture(QRhiTexture::RGBA16F, QSize(MaxViews, 1), 1, QRhiTexture::UsedWithLoadStore));
+    // MipMapped (only level 0 used) for OpenGL, as the caustic map: read through materialSampler.
+    m_glassShadow.reset(m_rhi->newTexture(QRhiTexture::RGBA16F, QSize(MaxViews, 1), 1,
+                                          QRhiTexture::UsedWithLoadStore | QRhiTexture::MipMapped));
     m_glassShadow->setName("Glass shadows");
     m_glassShadow->create();
     {
