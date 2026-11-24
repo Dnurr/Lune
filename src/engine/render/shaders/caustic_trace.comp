@@ -27,6 +27,8 @@ layout(std140, binding = 15) uniform viewBuf {
     vec4 viewEye;     // xyz: the eye (point lights: the light), w: 1 point light, 0 directional
     vec4 viewRegion;  // this view's region in the atlases, in texels: xy origin, zw size
     vec4 viewAtlas;   // xy: atlas size in texels, zw: 1 / size
+    vec4 viewOptions; // x: 1 the photons take the glass's absorption (Beer-Lambert) themselves;
+                      // 0 they don't, the traced shadows (glass_shadow.comp) bring it per pixel
 };
 
 // The view's maps (all the atlas size; texelFetch, or fetchAt() / sampleBilinear() below for

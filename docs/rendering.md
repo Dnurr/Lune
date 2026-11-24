@@ -463,20 +463,38 @@ Two passes at the end of `CausticMaps::render()` decide it per pixel of the scre
    one more view entry, the camera's), into a screen-sized RGBA32F map: world position, and
    distance along the camera's axis (0: nothing).
 2. **Shadows:** `glass_shadow.comp`, one invocation per pixel. For each light with caustics,
-   a ray from the pixel's surface toward the light against the glass (`glassBlocks()`, the
-   Author's, with `traceGlass()`) writes `glassShadowMap` (RGBA8, `UsedWithLoadStore`): r and g,
-   1 where glass is in the way of caustic view 0 or 1.
+   `ShadowSamples` (8) rays from the pixel's surface toward the light's disk (`lightRay()`: a
+   point light is a sphere of radius `size`, a directional light a cone of `size` degrees; a
+   Vogel spiral turned per pixel by `pixelNoise()`), against the glass (`glassTransmittance()`,
+   the Author's, with `traceGlass()`). It writes `glassShadowMap` (RGBA16F, `UsedWithLoadStore`,
+   twice the screen's width: view k's half at x + k * width): rgb the light the glass lets
+   through along the rays that cross it (Fresnel at each surface, Beer-Lambert per wavelength
+   with the spectral tables of `spectral.glsl`), a the fraction of the rays that cross it.
 
-`mesh.frag` reads it with `glassShadowLookup(i, blocked)` at its own pixel (binding 30, through
-the material sampler; same size as the scene). It answers only for opaque surfaces, since the
-rays start from the camera's view of those. The map is made at the screen's size by
+`mesh.frag` reads it with `glassShadowLookup(i, coverage, through)` at its own pixel (binding
+30, through the material sampler). It answers only for opaque surfaces, since the rays start
+from the camera's view of those. The map is made at the screen's size by
 `CausticMaps::resize()`, in place, so the mesh binding sets keep pointing at it.
 
-Cost on the RTX 4070 Super at 1080p: +0.2 ms on `demos/glass_caustics.lune` (1280 triangles),
-+1.1 ms on the monkey (250 000), for about 2 million rays per light. Checked with a temporary
-`glassBlocks()`: the mask is the glass's shadow, edges smooth at the pixel. The shadows are hard
-(one ray toward the light's center); soft ones would average a few rays over the light's
-size.
+**The "Traced shadows" toggle** (`ViewSettings::tracedShadows`: the viewport's Shading bar,
+"Rays", and View > Shading > Traced Glass Shadows; saved with the scene, used by F4 and
+`--render`) switches between the two ways, for side-by-side comparisons:
+
+- **on:** pass 2 runs; the photons leave out the glass's absorption (`viewOptions.x` = 0 in
+  `caustic_trace.comp`), so `causticMap.rgb` says only where the light goes (focused, spread),
+  and the color comes from the rays, per pixel and per wavelength; `causticInfo.w` = 1;
+- **off:** pass 2 doesn't run, the photons take the absorption themselves (`viewOptions.x` = 1)
+  and `glassShadowLookup()` answers false: the caustic map alone, as before the rays.
+
+The spectral tables are in `spectral.glsl`, included by `mesh.frag` and `glass_shadow.comp`
+(bindings 25..27). Node materials compile `mesh.frag` again at runtime from its source, where
+`#include` has no file to resolve against: `Renderer` replaces the include line with
+`:/shadersrc/spectral.glsl` when it reads the source.
+
+Cost of the first version (one ray per pixel, toward the light's center) on the RTX 4070 Super
+at 1080p: +0.2 ms on `demos/glass_caustics.lune` (1280 triangles), +1.1 ms on the monkey
+(250 000), for about 2 million rays per light. Eight rays per pixel cost up to eight times that
+where the glass covers the screen (rays that miss every instance's bounds are almost free).
 
 ## Viewport shading
 

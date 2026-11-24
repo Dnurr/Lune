@@ -117,6 +117,14 @@ ShadingMenu::ShadingMenu(Viewport *viewport)
         v.post = on;
         m_viewport->setViewSettings(v);
     });
+    m_traced = toggle("traced-shadows", "Rays",
+                      "Traced glass shadows: rays toward the light through the glass, soft over the light's size, "
+                      "colored per wavelength. Off: from the caustic map alone");
+    connect(m_traced, &QToolButton::clicked, this, [this](bool on) {
+        ViewSettings v = m_viewport->viewSettings();
+        v.tracedShadows = on;
+        m_viewport->setViewSettings(v);
+    });
 
     connect(m_viewport, &Viewport::viewSettingsChanged, this, &ShadingMenu::sync);
 
@@ -143,6 +151,7 @@ void ShadingMenu::sync()
     }
     m_sky->setChecked(v.skybox);
     m_post->setChecked(v.post);
+    m_traced->setChecked(v.tracedShadows);
     reposition();
 }
 

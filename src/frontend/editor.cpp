@@ -307,6 +307,16 @@ void Editor::createMenus()
     auto syncPost = [this, post] { post->setChecked(m_viewport->viewSettings().post); };
     connect(m_viewport, &Viewport::viewSettingsChanged, post, syncPost);
     syncPost();
+    auto *traced = shading->addAction("Traced Glass Shadows");
+    traced->setCheckable(true);
+    connect(traced, &QAction::triggered, this, [this](bool on) {
+        ViewSettings v = m_viewport->viewSettings();
+        v.tracedShadows = on;
+        m_viewport->setViewSettings(v);
+    });
+    auto syncTraced = [this, traced] { traced->setChecked(m_viewport->viewSettings().tracedShadows); };
+    connect(m_viewport, &Viewport::viewSettingsChanged, traced, syncTraced);
+    syncTraced();
     view->addSeparator();
 
     // Display: tonemapping operator (one checked at a time) and exposure reset.
@@ -755,6 +765,7 @@ QJsonObject Editor::editorState() const
     shading["mode"] = QString::fromLatin1(shadingIds[int(v.shading)]);
     shading["skybox"] = v.skybox;
     shading["post"] = v.post;
+    shading["tracedShadows"] = v.tracedShadows;
     QJsonObject state;
     state["camera"] = camera;
     state["display"] = display;
@@ -791,6 +802,7 @@ void Editor::applyEditorState(const QJsonObject &state)
     v.shading = mode >= 0 ? Shading(mode) : Shading::Rendered;
     v.skybox = shading["skybox"].toBool(true);
     v.post = shading["post"].toBool(true);
+    v.tracedShadows = shading["tracedShadows"].toBool(true);
     m_viewport->setViewSettings(v);
     m_renderSettings = RenderSettings::fromJson(state["render"].toObject());
     updateRenderAspect();
@@ -829,6 +841,7 @@ void Editor::renderVideo()
     ViewSettings view = imagePasses().front().view; // the final image
     view.skybox = m_viewport->viewSettings().skybox;
     view.post = m_viewport->viewSettings().post;
+    view.tracedShadows = m_viewport->viewSettings().tracedShadows;
 
     const int count = timeline.frameCount();
     QProgressDialog progress(QStringLiteral("Rendering frame 1 of %1...").arg(count), QStringLiteral("Cancel"), 0, count, this);
@@ -945,6 +958,7 @@ void Editor::renderImages(bool allPasses)
     request.tonemapper = m_display->tonemapper();
     request.skybox = m_viewport->viewSettings().skybox; // what the viewport shows
     request.post = m_viewport->viewSettings().post;
+    request.tracedShadows = m_viewport->viewSettings().tracedShadows;
     request.seconds = m_playback->seconds(); // the frame shown in the Timeline
     for (const ImagePass *p : passes)
         request.views.push_back(p->view);

@@ -1,6 +1,7 @@
 #include "causticmaps.h"
 #include "rayscene.h"
 #include "shadernames.h"
+#include "spectraltables.h"
 
 #include "engine/scene/mesh.h"
 
@@ -23,7 +24,8 @@ constexpr int kViewToUv = 20;     // mat4  world -> atlas uv (divide by w)
 constexpr int kViewEye = 36;      // vec4  xyz eye, w 1 point light / 0 directional
 constexpr int kViewRegion = 40;   // vec4  region in atlas texels: xy origin, zw size
 constexpr int kViewAtlas = 44;    // vec4  xy atlas size in texels, zw 1 / size
-constexpr int kViewFloats = 48;
+constexpr int kViewOptions = 48;  // vec4  x: 1 the photons take the glass's absorption, 0 the traced shadows do
+constexpr int kViewFloats = 52;
 constexpr quint32 kViewSize = kViewFloats * 4;
 
 // causticBuf of mesh.frag (binding UniformBinding), std140. Offsets in floats.
@@ -31,7 +33,7 @@ constexpr int kMeshSlot = 0;                                       // ivec4[2]: 
 constexpr int kMeshToUv = kMeshSlot + 8;                           // mat4[MaxViews]
 constexpr int kMeshForward = kMeshToUv + 16 * CausticMaps::MaxViews; // vec4[MaxViews]
 constexpr int kMeshRegion = kMeshForward + 4 * CausticMaps::MaxViews; // vec4[MaxViews]: uv rect, xy min zw max
-constexpr int kMeshInfo = kMeshRegion + 4 * CausticMaps::MaxViews;  // vec4: x views, yz texel size (uv)
+constexpr int kMeshInfo = kMeshRegion + 4 * CausticMaps::MaxViews;  // vec4: x views, yz texel size (uv), w traced
 constexpr int kMeshFloats = kMeshInfo + 4;
 static_assert(CausticMaps::MaxLights == 8, "causticSlot holds 8 lights in two ivec4");
 
@@ -157,7 +159,8 @@ void CausticMaps::initialize(QRhi *rhi)
     m_positions->create();
     m_positionsDepth.reset(m_rhi->newRenderBuffer(QRhiRenderBuffer::DepthStencil, QSize(1, 1)));
     m_positionsDepth->create();
-    m_glassShadow.reset(m_rhi->newTexture(QRhiTexture::RGBA8, QSize(1, 1), 1, QRhiTexture::UsedWithLoadStore));
+    // Two views side by side (see resize()); half floats: the transmitted light, filtered by nothing.
+    m_glassShadow.reset(m_rhi->newTexture(QRhiTexture::RGBA16F, QSize(MaxViews, 1), 1, QRhiTexture::UsedWithLoadStore));
     m_glassShadow->setName("Glass shadows");
     m_glassShadow->create();
     {
@@ -330,7 +333,7 @@ void CausticMaps::resize(const QSize &pixelSize)
     m_positions->create();
     m_positionsDepth->setPixelSize(pixelSize);
     m_positionsDepth->create();
-    m_glassShadow->setPixelSize(pixelSize);
+    m_glassShadow->setPixelSize(QSize(MaxViews * pixelSize.width(), pixelSize.height()));
     m_glassShadow->create();
     m_positionsRt->create();
     m_shadowGeneration = ~quint64(0); // the textures were made again
@@ -354,7 +357,11 @@ void CausticMaps::updateShadowBindings()
                                B::bufferLoad(9, cs, m_rays ? m_rays->vertices() : m_standIn.get()),
                                B::bufferLoad(10, cs, m_rays ? m_rays->triangles() : m_standIn.get()),
                                B::bufferLoad(11, cs, m_rays ? m_rays->instances() : m_standIn.get()),
-                               B::imageStore(2, cs, m_glassShadow.get(), 0) });
+                               B::imageStore(2, cs, m_glassShadow.get(), 0),
+                               // spectral.glsl's tables
+                               B::texture(25, cs, m_spectral->cie()),
+                               B::texture(26, cs, m_spectral->table()),
+                               B::sampler(27, cs, m_spectral->sampler()) });
     m_shadowSrb->create();
 }
 
@@ -593,6 +600,7 @@ void CausticMaps::prepare(QRhiResourceUpdateBatch *rub, const std::vector<Light>
         data[kViewAtlas + 0] = float(MaxViews * Resolution);
         data[kViewAtlas + 1] = float(Resolution);
         data[kViewAtlas + 2] = 1.0f / float(MaxViews * Resolution);
+        data[kViewOptions + 0] = m_traced ? 0.0f : 1.0f;
         data[kViewAtlas + 3] = 1.0f / float(Resolution);
         rub->updateDynamicBuffer(m_viewUbuf.get(), quint32(k) * m_viewStride, kViewSize, data);
 
@@ -615,6 +623,7 @@ void CausticMaps::prepare(QRhiResourceUpdateBatch *rub, const std::vector<Light>
     mesh[kMeshInfo + 0] = float(m_views.size());
     mesh[kMeshInfo + 1] = 1.0f / float(MaxViews * Resolution);
     mesh[kMeshInfo + 2] = 1.0f / float(Resolution);
+    mesh[kMeshInfo + 3] = m_traced && !m_pixelSize.isEmpty() ? 1.0f : 0.0f;
     rub->updateDynamicBuffer(m_meshUbuf.get(), 0, kMeshFloats * 4, mesh);
 
     // The camera, as one more view (the positions pass reads only its clip matrix and axis).
@@ -751,8 +760,8 @@ void CausticMaps::render(QRhiCommandBuffer *cb, const std::vector<Draw> &receive
     cb->draw(3);
     cb->endPass();
 
-    // 8. Shadows: a ray per pixel and light with caustics, against the glass.
-    if (!m_pixelSize.isEmpty()) {
+    // 8. Shadows: rays per pixel and light with caustics toward the light's disk, against the glass.
+    if (m_traced && !m_pixelSize.isEmpty()) {
         updateShadowBindings();
         cb->beginComputePass();
         cb->setComputePipeline(m_shadowPipe.get());

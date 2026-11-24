@@ -126,6 +126,7 @@ int renderFromCommandLine(const QStringList &args)
         ViewSettings view = imagePasses().front().view;
         view.skybox = shading["skybox"].toBool(true);
         view.post = false;
+        view.tracedShadows = shading["tracedShadows"].toBool(true);
         const QImage image = session.render(s.scene, s.camera, view, seconds, &error);
         if (image.isNull()) {
             print(stderr, error.isEmpty() ? QStringLiteral("Rendering failed.") : error);
@@ -151,6 +152,7 @@ int renderFromCommandLine(const QStringList &args)
     request.tonemapper = qMax(0, DisplaySettings::tonemapperIds().indexOf(display["tonemapper"].toString()));
     request.skybox = shading["skybox"].toBool(true);
     request.post = shading["post"].toBool(true);
+    request.tracedShadows = shading["tracedShadows"].toBool(true);
     request.seconds = seconds;
     request.views.push_back(imagePasses().front().view); // the final image
 

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg width="100%" height="100%" viewBox="0 0 1080 1080" version="1.1" xmlns="http://www.w3.org/2000/svg" xml:space="preserve" style="fill-rule:evenodd;clip-rule:evenodd;stroke-linecap:round;stroke-linejoin:round;">
+    <!-- Traced glass shadows: a light, rays through a glass sphere, its soft shadow -->
+    <circle cx="250" cy="240" r="95" style="fill:white;"/>
+    <path d="M330,300L520,480M345,250L600,400M300,330L450,560" style="fill:none;stroke:white;stroke-width:38;"/>
+    <circle cx="610" cy="560" r="170" style="fill:none;stroke:white;stroke-width:48;"/>
+    <ellipse cx="760" cy="900" rx="250" ry="62" style="fill:white;fill-opacity:0.55;"/>
+    <ellipse cx="760" cy="900" rx="160" ry="38" style="fill:white;"/>
+</svg>

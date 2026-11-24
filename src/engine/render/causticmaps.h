@@ -16,6 +16,7 @@ class QRhiCommandBuffer;
 class QRhiComputePipeline;
 class QRhiGraphicsPipeline;
 class RayScene;
+class SpectralTables;
 class QRhiRenderBuffer;
 class QRhiRenderPassDescriptor;
 class QRhiResourceUpdateBatch;
@@ -48,9 +49,12 @@ class QRhiTextureRenderTarget;
 //   6. resolve    causticMap = (light that came through glass, glass's front axis depth)
 //   7. positions  the camera's view of the receivers (screen size): scenePositions = (world
 //                 position, distance along the camera's axis)
-//   8. shadows    glass_shadow.comp: per pixel, per light with caustics, whether glass is between
-//                 the pixel's surface and the light, from a ray against the glass's triangles
-//                 (RayScene): glassShadowMap, rgba8, r and g for views 0 and 1
+//   8. shadows    glass_shadow.comp (only with traced shadows, setTraced()): per pixel, per
+//                 light with caustics, ShadowSamples rays from the pixel's surface toward the
+//                 light's disk against the glass's triangles (RayScene): glassShadowMap, rgba16f,
+//                 twice the screen's width (view k's half at x + k * width): rgb the light the
+//                 glass lets through along the rays that cross it (spectral), a the fraction of
+//                 the rays that cross it. The photons then leave the absorption to these rays.
 //
 // "Axis depth": distance along the view's axis, dot(p, forward) - dot(eye, forward), the same
 // measure for both kinds of view. Normalization: without glass, each photon would fall on its
@@ -110,6 +114,12 @@ public:
     void release();
     // The glass as triangles, for the trace pass (its BVH buffers; null: stand-ins). Set once.
     void setRayScene(const RayScene *rays) { m_rays = rays; }
+    // The spectral tables, for the traced shadows' Beer-Lambert per wavelength. Set once.
+    void setSpectralTables(const SpectralTables *tables) { m_spectral = tables; }
+    // Traced glass shadows (ViewSettings::tracedShadows), before prepare(): pass 8 runs, the
+    // photons skip the glass's absorption (viewOptions.x in caustic_trace.comp) and mesh.frag
+    // reads the rays' answer (causticInfo.w). Off: the photons carry it, as before the rays.
+    void setTraced(bool traced) { m_traced = traced; }
 
     // Bindings MapBinding and UniformBinding of every mesh SRB.
     QList<QRhiShaderResourceBinding> meshBindings() const;
@@ -137,7 +147,7 @@ public:
     // Records the passes (nothing without views; the map is then cleared once, so it's valid).
     void render(QRhiCommandBuffer *cb, const std::vector<Draw> &receivers, const std::vector<Draw> &glassBacks,
                 const std::vector<Draw> &glassFronts);
-    int passCount() const { return m_views.empty() ? 0 : 8; }
+    int passCount() const { return m_views.empty() ? 0 : m_traced ? 8 : 7; }
 
 private:
     struct View
@@ -175,6 +185,8 @@ private:
     std::unique_ptr<QRhiComputePipeline> m_tracePipe;
     std::unique_ptr<QRhiGraphicsPipeline> m_beamPipe, m_resolvePipe;
     const RayScene *m_rays = nullptr;
+    const SpectralTables *m_spectral = nullptr;
+    bool m_traced = true;
     // The traced glass shadows (screen size).
     QSize m_pixelSize;
     std::unique_ptr<QRhiTexture> m_positions, m_glassShadow;

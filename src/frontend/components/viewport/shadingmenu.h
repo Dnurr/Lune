@@ -30,4 +30,5 @@ private:
     QList<QAction *> m_modeActions;  // in Shading order
     QToolButton *m_sky = nullptr;
     QToolButton *m_post = nullptr;
+    QToolButton *m_traced = nullptr;
 };

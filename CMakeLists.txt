@@ -270,6 +270,7 @@ qt6_add_resources(Lune "shadersrc"
     BASE "src/engine/render/shaders"
     FILES
         src/engine/render/shaders/mesh.frag
+        src/engine/render/shaders/spectral.glsl
         src/engine/render/shaders/material_nodes.glsl
         src/engine/render/shaders/shadow_material.glsl
         src/engine/render/shaders/caustic_material.glsl

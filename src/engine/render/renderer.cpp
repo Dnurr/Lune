@@ -7,6 +7,7 @@
 
 #include <QColor>
 #include <QFile>
+#include <QRegularExpression>
 #include <rhi/qrhi.h>
 #include <rhi/qshaderbaker.h>
 
@@ -193,6 +194,7 @@ void Renderer::initialize(QRhi *rhi, QRhiRenderTarget *target)
         m_shadows.initialize(m_rhi);
         m_rays.initialize(m_rhi);
         m_caustics.setRayScene(&m_rays);
+        m_caustics.setSpectralTables(&m_spectral);
         m_caustics.initialize(m_rhi);
         m_fluids.setShadowMaps(&m_shadows);
         m_textures.initialize(m_rhi);
@@ -783,6 +785,22 @@ QShader Renderer::compileFragment(const QString &source, const QString &name, QS
     return withReflectedMemberNames(shader);
 }
 
+// #include "name" lines replaced by :/shadersrc/name (one level: the included files include
+// nothing). The runtime compile has no file to resolve them against; the build's (qsb) does.
+static QString expandIncludes(const QString &source)
+{
+    static const QRegularExpression include(QStringLiteral("^#include \"([^\"]+)\"[^\n]*$"),
+                                            QRegularExpression::MultilineOption);
+    QString out = source;
+    QRegularExpressionMatch m;
+    while ((m = include.match(out)).hasMatch()) {
+        QFile f(QStringLiteral(":/shadersrc/") + m.captured(1));
+        const QString text = f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+        out.replace(m.capturedStart(), m.capturedLength(), text);
+    }
+    return out;
+}
+
 Renderer::MaterialShader &Renderer::materialShader(const QString &code)
 {
     auto it = m_materialShaders.find(code);
@@ -791,7 +809,7 @@ Renderer::MaterialShader &Renderer::materialShader(const QString &code)
         if (m_meshFragSource.isEmpty()) {
             QFile f(QStringLiteral(":/shadersrc/mesh.frag"));
             if (f.open(QIODevice::ReadOnly))
-                m_meshFragSource = QString::fromUtf8(f.readAll());
+                m_meshFragSource = expandIncludes(QString::fromUtf8(f.readAll()));
         }
         const QString source = MaterialCompiler::insertInto(m_meshFragSource, code);
         if (source.isEmpty())
@@ -1384,6 +1402,7 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
             if (l.shadows)
                 causticLights.push_back({ l.lightIndex, l.point, l.position, l.direction, l.size });
         const bool hasGlass = !glassFronts.empty() && !dataView && sceneLights;
+        m_caustics.setTraced(m_view.tracedShadows);
         m_caustics.prepare(rub, causticLights, hasGlass, glassMin, glassMax, boundsMin, boundsMax,
                            m_rhi->clipSpaceCorrMatrix() * viewProj, eye, (camera.target - eye).normalized());
         m_rays.update(rub, hasGlass ? glassInstances : std::vector<RayScene::Instance>());

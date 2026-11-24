@@ -1,26 +1,76 @@
 #version 440
 #extension GL_GOOGLE_include_directive : enable
 
-// Glass shadows, traced (CausticMaps): for every pixel of the screen whose surface is opaque, and
-// every light with caustics, whether glass is between that surface and the light, from a ray
-// against the glass's triangles. Exact at the screen's resolution, unlike the caustic map's own
-// test (a view from the light, whose texels a low light stretches into long strips on the
-// floor). mesh.frag reads the result as glassShadowMap (glassShadowLookup()).
+// Glass shadows, traced (CausticMaps, "Traced shadows" on): for every pixel of the screen whose
+// surface is opaque, and every light with caustics, rays toward the light's disk against the
+// glass's triangles: how many cross glass (soft shadows over the light's size) and how much light
+// the glass lets through along them (per wavelength). Exact at the screen's resolution, unlike
+// the caustic map's own test (a view from the light, whose texels a low light stretches into
+// long strips on the floor). mesh.frag reads the result as glassShadowMap (glassShadowLookup()).
 layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(std140, binding = 0) uniform shadowBuf {
     vec4 shadowLight[2]; // per caustic view (0, 1): xyz a point light's position, or the direction a
                          // directional light travels; w: 1 point light, 0 directional
     ivec4 shadowInfo;    // x: views in use, yz: screen size in pixels
+    vec4 shadowLightSize[2]; // per view: x a point light's radius (world units), or for a directional
+                             // light the tangent of half its angular diameter; y rays per pixel
 };
 // The opaque surface at each pixel (the camera's view of the receivers): xyz its world position,
 // w its distance along the camera's axis (0: nothing there, e.g. the sky).
 layout(binding = 1) uniform sampler2D scenePositions;
-// r, g: 1 where glass is between the pixel's surface and caustic view 0, 1's light, else 0.
+// Twice the screen's width: view k's answer for pixel (x, y) at (x + k * width, y).
+//   rgb  the light the glass lets through along the rays that cross it, averaged over those rays
+//        (1 if none does): Fresnel at each surface, Beer-Lambert per wavelength inside
+//   a    the fraction of the rays that cross glass
 // Binding under 8: OpenGL has 8 image units.
-layout(binding = 2, rgba8) uniform writeonly image2D glassShadow;
+layout(binding = 2, rgba16f) uniform writeonly image2D glassShadow;
 
 #include "raytrace.glsl"
+#include "spectral.glsl" // spectralCoefficients(), spectralEval(), spectralCieAt() (bindings 25..27)
+
+// ---------------------------------------------------------------------------------------------
+// Sampling the light (Claude)
+// ---------------------------------------------------------------------------------------------
+
+// A number in [0, 1) per pixel, different from its neighbors' (interleaved gradient noise):
+// rotates each pixel's set of rays, so the few rays per pixel don't make the same pattern
+// everywhere (noise instead of banding).
+float pixelNoise(ivec2 pixel)
+{
+    return fract(52.9829189 * fract(dot(vec2(pixel), vec2(0.06711056, 0.00583715))));
+}
+
+// Ray s of n from p toward view k's light, spread over the light: a point light is a sphere of
+// radius shadowLightSize[k].x, seen from p as a disk; a directional light a cone of directions,
+// tangent of its half angle shadowLightSize[k].x. The n points cover the disk evenly (a Vogel
+// spiral: radius sqrt((s + 0.5) / n), angle s * golden angle), the whole set turned by
+// `rotation` (radians). dir: unit; tMax: the distance to that point of the light (1e30 for a
+// directional light). n = 1, or a light of size 0: the light's center.
+void lightRay(vec3 p, int k, int s, int n, float rotation, out vec3 dir, out float tMax)
+{
+    bool point = shadowLight[k].w > 0.5;
+    vec3 axis = point ? shadowLight[k].xyz - p : -shadowLight[k].xyz;
+    float axisLength = length(axis);
+    vec3 w = axis / axisLength;
+    vec3 u = normalize(cross(abs(w.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), w));
+    vec3 v = cross(w, u);
+    float radius = sqrt((float(s) + 0.5) / float(n));
+    float angle = float(s) * 2.39996323 + rotation;
+    vec2 disk = radius * vec2(cos(angle), sin(angle)) * shadowLightSize[k].x;
+    if (point) {
+        vec3 toPoint = axis + u * disk.x + v * disk.y;
+        tMax = length(toPoint);
+        dir = toPoint / tMax;
+    } else {
+        dir = normalize(w + u * disk.x + v * disk.y);
+        tMax = 1e30;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Glass shadows (Author). See "Glass shadows, traced" in docs/materials.md.
+// ---------------------------------------------------------------------------------------------
 
 bool glassBlocks(vec3 p, int k)
 {
@@ -31,16 +81,24 @@ bool glassBlocks(vec3 p, int k)
     return traceGlass(Ray(p, normalize(dir)), 1e-3, shadowLight[k].w == 1 ? length(dir) : 1e30, h);
 }
 
+// View k's answer for the surface point p (see glassShadow above): rgb the light let through
+// along the rays that cross glass, a the fraction of the rays that do.
+// Stand-in until it traces shadowLightSize[k].y rays with lightRay(): glassBlocks()'s one ray.
+vec4 glassTransmittance(vec3 p, int k, ivec2 pixel)
+{
+    return vec4(1.0, 1.0, 1.0, glassBlocks(p, k) ? 1.0 : 0.0);
+}
+
 void main()
 {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(pixel, shadowInfo.yz)))
         return;
     vec4 surface = texelFetch(scenePositions, pixel, 0);
-    vec2 blocked = vec2(0.0);
-    if (surface.w > 0.0) {
-        for (int k = 0; k < shadowInfo.x && k < 2; ++k)
-            blocked[k] = glassBlocks(surface.xyz, k) ? 1.0 : 0.0;
+    for (int k = 0; k < 2; ++k) {
+        vec4 result = vec4(1.0, 1.0, 1.0, 0.0); // nothing in the way
+        if (surface.w > 0.0 && k < shadowInfo.x)
+            result = glassTransmittance(surface.xyz, k, pixel);
+        imageStore(glassShadow, pixel + ivec2(k * shadowInfo.y, 0), result);
     }
-    imageStore(glassShadow, pixel, vec4(blocked, 0.0, 1.0));
 }

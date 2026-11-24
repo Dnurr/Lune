@@ -268,6 +268,7 @@ std::vector<QImage> renderImages(QRhi::Implementation backend, QWindow *window, 
     for (ViewSettings v : request.views) {
         v.skybox = request.skybox;
         v.post = request.post;
+        v.tracedShadows = request.tracedShadows;
         const QImage image = session.render(scene, camera, v, request.seconds, error);
         if (image.isNull())
             return {};

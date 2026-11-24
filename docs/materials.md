@@ -568,6 +568,65 @@ To check it, render `spectral.lune`: the monkey's shadow should have no steps, h
 light. Then run `compare_mitsuba.py` on `demos/glass_caustics.lune`: the error along the shadow's
 edge (the line in the difference image) should go.
 
+### Glass shadows, soft and spectral (Author)
+
+The renderer side is in [rendering.md](rendering.md#glass-shadows-traced): the "Traced shadows"
+toggle, `lightRay()`, the twice-as-wide `glassShadowMap`. Three pieces.
+
+#### 1. `glassTransmittance(p, k, pixel)` in `glass_shadow.comp`
+It replaces the stand-in (which calls `glassBlocks()`). It returns `vec4(through, coverage)`:
+
+- `n = int(shadowLightSize[k].y)` rays, `rotation = 6.2831853 * pixelNoise(pixel)`;
+- ray `s`: `lightRay(p, k, s, n, rotation, dir, tMax)`;
+- follow it through the glass, hit after hit, up to a few surfaces (8): from `o = p`, with
+  `remaining = tMax`, `traceGlass(Ray(o, dir), 1e-3, remaining, h)`; no hit: done with this ray;
+  a hit: the ray crosses glass (count it once), then `o = h.position`, `remaining -= h.t`;
+- at each surface, Fresnel: `f0 = ((ior - 1) / (ior + 1))^2` with
+  `ior = rayInstances[h.instance].material0.a`, `cos = abs(dot(dir, h.normal))`,
+  `F = f0 + (1 - f0) * (1 - cos)^5`; the ray keeps `(1 - F)` (straight on: the shadow ray doesn't
+  bend, which is the approximation);
+- inside: the segment that ends at an exiting hit (`!h.entering`) has length `h.t` and belongs
+  to the medium the ray leaves, `h.instance` (so a liquid inside a glass gets its own color);
+  its optical depth per wavelength is `sigma(lambda) * h.t`, with
+  `c = spectralCoefficients(rayInstances[i].material0.rgb)` (attenuationColor),
+  `d = rayInstances[i].material1.y` (attenuationDistance) and
+  `sigma(lambda) = -log(max(spectralEval(c, lambda), 1e-4)) / d`;
+- wavelengths: 4 per ray, stratified and shifted per ray,
+  `lambda_j = 360 + 470 * (j + fract(pixelNoise(pixel) + 0.618 * s)) / 4`; keep `tau[j]`, the
+  summed optical depth, then `T_j = fresnelProduct * exp(-tau[j])`;
+- to RGB, over every ray that crossed glass and its wavelengths:
+  `vec4 cie = spectralCieAt(lambda_j); xyz += cie.xyz * cie.w * T_j; white += cie.xyz * cie.w;`
+  then `through = (XYZ_TO_LINEAR_SRGB * xyz) / (XYZ_TO_LINEAR_SRGB * white)` per channel (1 where
+  nothing absorbs);
+- `coverage = crossed / n`; no ray crossed: `through = vec3(1.0)`.
+
+A ray from the floor under the sphere starts touching the glass: `tMin` 1e-3 keeps it from hitting
+it at t = 0, as in `glassBlocks()`.
+
+#### 2. The photons (`tracePhoton()` in `caustic_trace.comp`)
+Where a photon takes the glass's absorption (`absorbed = exp(-sigma * L)`), take it only when
+`viewOptions.x > 0.5` (traced shadows off). On, the rays bring the color, and the photons would
+count it twice.
+
+#### 3. In `mesh.frag`
+In the light loop's caustics block, the traced branch with the new lookup:
+
+```glsl
+float coverage;
+vec3 through;
+if (glassShadowLookup(i, coverage, through)) {
+    // behind the glass (coverage): where the light goes from the photons, its color from the rays
+    causticFactor = coverage * cs.light * through + (1.0 - coverage) * (vec3(1.0) + cs.clear * cs.light);
+} else {
+    // traced shadows off (or the glass itself): as now, cs.clear / cs.behind / cs.front
+}
+```
+
+To check it, flip "Rays" in the viewport on `spectral.lune` and `demos/glass_caustics.lune`: on,
+the shadow's edge widens with the light's `size` and a colored glass (attenuationColor) tints
+its shadow, deeper where the glass is thicker; off, the old shadow. Then
+`compare_mitsuba.py` on `demos/glass_caustics.lune` with each.
+
 ### Normal maps
 
 Meshes carry a tangent per vertex (from the glTF file, or computed from the UVs), and

@@ -92,6 +92,10 @@ struct ViewSettings
     bool skybox = true;         // an environment with `background` on shows it; off: the plain sky
     bool wireOverlay = false;   // edges drawn over the shaded meshes
     bool post = true;           // Rendered: the scene camera's Post Process effects (PostProcessor)
+    // Glass shadows from rays against the glass (CausticMaps, glass_shadow.comp): soft over the
+    // light's size, the glass's absorption per wavelength at the screen's resolution. Off: from
+    // the caustic map alone (the photons carry the absorption), as before the rays.
+    bool tracedShadows = true;
     DebugView debug = DebugView::None; // Shading::Unlit always uses DebugView::Unlit
 
     bool operator==(const ViewSettings &) const = default;
