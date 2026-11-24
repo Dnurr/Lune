@@ -354,7 +354,7 @@ void CausticMaps::updateShadowBindings()
                                B::bufferLoad(9, cs, m_rays ? m_rays->vertices() : m_standIn.get()),
                                B::bufferLoad(10, cs, m_rays ? m_rays->triangles() : m_standIn.get()),
                                B::bufferLoad(11, cs, m_rays ? m_rays->instances() : m_standIn.get()),
-                               B::imageStore(12, cs, m_glassShadow.get(), 0) });
+                               B::imageStore(2, cs, m_glassShadow.get(), 0) });
     m_shadowSrb->create();
 }
 
@@ -376,7 +376,7 @@ void CausticMaps::updateTraceBindings()
     QRhiBuffer *vertices = m_rays ? m_rays->vertices() : m_standIn.get();
     QRhiBuffer *triangles = m_rays ? m_rays->triangles() : m_standIn.get();
     QRhiBuffer *instances = m_rays ? m_rays->instances() : m_standIn.get();
-    m_traceSrb->setBindings({ B::uniformBufferWithDynamicOffset(1, cs, m_viewUbuf.get(), kViewSize),
+    m_traceSrb->setBindings({ B::uniformBufferWithDynamicOffset(15, cs, m_viewUbuf.get(), kViewSize),
                               B::sampledTexture(2, cs, m_front0.get(), m_nearest.get()),
                               B::sampledTexture(3, cs, m_front1.get(), m_nearest.get()),
                               B::sampledTexture(4, cs, m_front2.get(), m_nearest.get()),
@@ -387,8 +387,8 @@ void CausticMaps::updateTraceBindings()
                               B::bufferLoad(9, cs, vertices),
                               B::bufferLoad(10, cs, triangles),
                               B::bufferLoad(11, cs, instances),
-                              B::imageStore(12, cs, m_hit0.get(), 0),
-                              B::imageStore(13, cs, m_hit1.get(), 0) });
+                              B::imageStore(0, cs, m_hit0.get(), 0),  // images under 8 (OpenGL has 8 units)
+                              B::imageStore(1, cs, m_hit1.get(), 0) });
     m_traceSrb->create();
 }
 
@@ -706,7 +706,7 @@ void CausticMaps::render(QRhiCommandBuffer *cb, const std::vector<Draw> &receive
     cb->beginComputePass();
     cb->setComputePipeline(m_tracePipe.get());
     for (size_t k = 0; k < m_views.size(); ++k) {
-        const QRhiCommandBuffer::DynamicOffset offset(1, quint32(k) * m_viewStride);
+        const QRhiCommandBuffer::DynamicOffset offset(15, quint32(k) * m_viewStride);
         cb->setShaderResources(m_traceSrb.get(), 1, &offset);
         cb->dispatch((Resolution + 7) / 8, (Resolution + 7) / 8, 1);
     }

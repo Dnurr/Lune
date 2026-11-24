@@ -40,8 +40,11 @@ class QRhiTextureRenderTarget;
 // mesh.frag reads both atlases twice: through a comparison sampler (filtered shadow tests)
 // and as raw depth (for blocker searches, e.g. PCSS). See the shadow block in mesh.frag.
 // On OpenGL the comparison mode is state of the texture, not of the sampler, so one texture
-// can't be read both ways in the same draw: there each atlas is copied into an R32F texture
-// after its pass (depth_copy.frag), and the raw depth is read from the copy.
+// can't be read both ways in the same draw: there the directional atlas is copied into an R32F
+// texture after its pass (depth_copy.frag), and the raw depth is read from the copy. The point
+// atlas's raw depth is always such a copy, on every backend, with mips (each level the average
+// of the one above): a penumbra wider than the faces' border (PointFaceBorder texels) at full
+// resolution fits at a coarser level, e.g. 120 texels at level 0 are 15 at level 3.
 //
 // Node materials whose alpha matters draw with their own pipelines (createMaterialPipeline),
 // whose fragment shader runs the material (shadow_material.glsl):
@@ -184,7 +187,7 @@ public:
     void render(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *rub, const std::vector<Caster> &casters,
                 const std::function<void(QRhiCommandBuffer *)> &moreTranslucent = {});
 
-    int passCount() const { return m_rawCopy ? 5 : 3; }
+    int passCount() const { return m_rawCopy ? 5 : 4; } // atlases, translucency, the raw copies
     int viewCount() const { return int(m_views.size()); } // tiles drawn in the last prepare()
 
 private:
@@ -231,7 +234,12 @@ private:
         std::unique_ptr<QRhiShaderResourceBindings> srb;
     };
     bool m_rawCopy = false;
-    RawCopy m_directionalRaw, m_pointRaw;
+    RawCopy m_directionalRaw; // OpenGL only
+    // The point atlas's raw depth on every backend: an R32F copy with mips (each level the
+    // average of the one above), for blocker searches and filters wider than the faces'
+    // borders allow at full resolution (pointShadowDepth in mesh.frag, textureLod).
+    RawCopy m_pointRaw;
+    std::unique_ptr<QRhiSampler> m_mipDepthSampler; // nearest texel, nearest mip
     std::unique_ptr<QRhiRenderPassDescriptor> m_rawRp;
     std::unique_ptr<QRhiGraphicsPipeline> m_rawPipeline;
     QShader m_materialVs; // shadow_material.vert

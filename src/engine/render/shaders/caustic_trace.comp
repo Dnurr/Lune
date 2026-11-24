@@ -19,7 +19,7 @@
 layout(local_size_x = 8, local_size_y = 8) in;
 
 // This view (CausticMaps: the same block as the geometry passes' view, all of it).
-layout(std140, binding = 1) uniform viewBuf {
+layout(std140, binding = 15) uniform viewBuf {
     mat4 viewClip;    // world -> clip space of the view (corrected for the backend)
     vec4 viewForward; // xyz: the view's axis (unit), w: dot(eye, forward). Axis depth of a point
                       // p = dot(p, viewForward.xyz) - viewForward.w (distance along the axis)
@@ -38,8 +38,9 @@ layout(binding = 5) uniform sampler2D glassFront3; // x attenuationDistance, y d
 layout(binding = 6) uniform sampler2D glassBack;   // xyz normal of the glass's far side (pointing OUT), w axis depth
 layout(binding = 7) uniform sampler2D receiverMap; // xyz world position of the opaque surface, w axis depth
 
-layout(binding = 12, rgba32f) uniform writeonly image2D hitMap0; // xyz: where the photon lands (world), w: 1 (0: nowhere)
-layout(binding = 13, rgba16f) uniform writeonly image2D hitMap1; // rgb: its weight (1 = an unblocked texel's light)
+// Images: bindings under 8 (OpenGL has 8 image units).
+layout(binding = 0, rgba32f) uniform writeonly image2D hitMap0; // xyz: where the photon lands (world), w: 1 (0: nowhere)
+layout(binding = 1, rgba16f) uniform writeonly image2D hitMap1; // rgb: its weight (1 = an unblocked texel's light)
 
 // The glass as triangles (RayScene): buffers, lookups, and the traversal (traceGlass()).
 #include "raytrace.glsl"

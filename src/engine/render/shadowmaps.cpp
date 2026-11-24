@@ -139,13 +139,18 @@ void ShadowMaps::initialize(QRhi *rhi)
                                            QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
     m_depthSampler->create();
 
-    // OpenGL: raw depth from R32F copies of the atlases (see shadowmaps.h).
-    m_rawCopy = m_rhi->backend() == QRhi::OpenGLES2
-                && m_rhi->isTextureFormatSupported(QRhiTexture::R32F, QRhiTexture::RenderTarget);
-    if (m_rawCopy) {
+    // Raw depth copies (R32F): the point atlas's on every backend, with mips (wide penumbrae);
+    // on OpenGL the directional one too (see shadowmaps.h).
+    m_rawCopy = m_rhi->backend() == QRhi::OpenGLES2;
+    m_mipDepthSampler.reset(m_rhi->newSampler(QRhiSampler::Nearest, QRhiSampler::Nearest, QRhiSampler::Nearest,
+                                              QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
+    m_mipDepthSampler->create();
+    {
         using B = QRhiShaderResourceBinding;
-        auto rawCopy = [this](RawCopy &copy, QRhiTexture *source) {
-            copy.texture.reset(m_rhi->newTexture(QRhiTexture::R32F, source->pixelSize(), 1, QRhiTexture::RenderTarget));
+        auto rawCopy = [this](RawCopy &copy, QRhiTexture *source, bool mips) {
+            const QRhiTexture::Flags flags = QRhiTexture::RenderTarget
+                | (mips ? QRhiTexture::MipMapped | QRhiTexture::UsedWithGenerateMips : QRhiTexture::Flags());
+            copy.texture.reset(m_rhi->newTexture(QRhiTexture::R32F, source->pixelSize(), 1, flags));
             copy.texture->create();
             copy.target.reset(m_rhi->newTextureRenderTarget({ QRhiColorAttachment(copy.texture.get()) }));
             if (!m_rawRp)
@@ -156,12 +161,13 @@ void ShadowMaps::initialize(QRhi *rhi)
             copy.srb->setBindings({ B::sampledTexture(0, B::FragmentStage, source, m_depthSampler.get()) });
             copy.srb->create();
         };
-        rawCopy(m_directionalRaw, m_directional.get());
-        rawCopy(m_pointRaw, m_point.get());
+        if (m_rawCopy)
+            rawCopy(m_directionalRaw, m_directional.get(), false);
+        rawCopy(m_pointRaw, m_point.get(), true);
         m_rawPipeline.reset(m_rhi->newGraphicsPipeline());
         m_rawPipeline->setShaderStages({ { QRhiShaderStage::Vertex, loadShader(QStringLiteral("fullscreen.vert")) },
                                          { QRhiShaderStage::Fragment, loadShader(QStringLiteral("depth_copy.frag")) } });
-        m_rawPipeline->setShaderResourceBindings(m_directionalRaw.srb.get());
+        m_rawPipeline->setShaderResourceBindings(m_pointRaw.srb.get());
         m_rawPipeline->setRenderPassDescriptor(m_rawRp.get());
         m_rawPipeline->create();
     }
@@ -295,6 +301,7 @@ void ShadowMaps::release()
     m_uniforms.reset();
     m_compareSampler.reset();
     m_depthSampler.reset();
+    m_mipDepthSampler.reset();
     m_directionalRt.reset();
     m_pointRt.reset();
     m_rp.reset();
@@ -331,12 +338,12 @@ QList<QRhiShaderResourceBinding> ShadowMaps::meshBindings(bool forCasters) const
     QRhiTexture *translucency = forCasters ? m_dummyColor.get() : m_translucency.get();
     // Raw depth: the atlases themselves, or their copies where they can't be read both ways.
     QRhiTexture *directionalRaw = m_rawCopy && !forCasters ? m_directionalRaw.texture.get() : directional;
-    QRhiTexture *pointRaw = m_rawCopy && !forCasters ? m_pointRaw.texture.get() : point;
+    QRhiTexture *pointRaw = !forCasters ? m_pointRaw.texture.get() : point;
     return { B::uniformBuffer(6, fs, m_uniforms.get()),
              B::sampledTexture(7, fs, directional, m_compareSampler.get()),
              B::sampledTexture(8, fs, directionalRaw, m_depthSampler.get()),
              B::sampledTexture(9, fs, point, m_compareSampler.get()),
-             B::sampledTexture(10, fs, pointRaw, m_depthSampler.get()),
+             B::sampledTexture(10, fs, pointRaw, forCasters ? m_depthSampler.get() : m_mipDepthSampler.get()),
              B::sampledTexture(TranslucencyBinding, fs, translucency, m_translucencySampler.get()) };
 }
 
@@ -668,17 +675,22 @@ void ShadowMaps::render(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *rub, con
         cb->endPass();
     }
 
-    // OpenGL: the raw depth copies (see shadowmaps.h).
-    if (m_rawCopy) {
-        for (const RawCopy *copy : { &m_directionalRaw, &m_pointRaw }) {
-            const QSize size = copy->texture->pixelSize();
-            cb->beginPass(copy->target.get(), black, { 1.0f, 0 });
-            cb->setGraphicsPipeline(m_rawPipeline.get());
-            cb->setViewport({ 0, 0, float(size.width()), float(size.height()) });
-            cb->setShaderResources(copy->srb.get());
-            cb->draw(3);
-            cb->endPass();
-        }
+    // The raw depth copies: the point atlas's (then its mips), and on OpenGL the directional one.
+    for (const RawCopy *copy : { &m_directionalRaw, &m_pointRaw }) {
+        if (!copy->texture)
+            continue;
+        const QSize size = copy->texture->pixelSize();
+        cb->beginPass(copy->target.get(), black, { 1.0f, 0 });
+        cb->setGraphicsPipeline(m_rawPipeline.get());
+        cb->setViewport({ 0, 0, float(size.width()), float(size.height()) });
+        cb->setShaderResources(copy->srb.get());
+        cb->draw(3);
+        cb->endPass();
+    }
+    {
+        QRhiResourceUpdateBatch *mips = m_rhi->nextResourceUpdateBatch();
+        mips->generateMips(m_pointRaw.texture.get());
+        cb->resourceUpdate(mips);
     }
 
     // Translucency map: cleared to "all the light, nothing in the way", then every

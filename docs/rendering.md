@@ -94,9 +94,11 @@ Resources:
   fallback. Unused slots bind white. A slot's binding set is rebuilt only when its
   textures change.
 - The scene lights go in one buffer per frame (binding 1 of every mesh binding set):
-  up to `Renderer::MaxLights` (8) enabled lights, each as position + type, direction and
-  linear color + intensity (see the `Light` block in `mesh.frag`). A scene with no enabled
-  light gets one default sun, so older scenes and empty ones stay visible.
+  up to `Renderer::MaxLights` (8) enabled lights, each as position + type, direction + size
+  (`direction.w`: a point light's radius, a directional light's angular diameter in degrees,
+  for every light, shadows or not) and linear color + intensity (see the `Light` block in
+  `mesh.frag`). A scene with no enabled light gets one default sun, so older scenes and empty
+  ones stay visible.
 - The environment goes in one more buffer (binding 2: rotation and parameters) and three
   textures (bindings 3–5: irradiance, prefiltered, BRDF LUT), shared by every mesh.
 - Shadows: binding 6 (matrices and parameters), 7–10 (both atlases, each with a
@@ -236,6 +238,47 @@ Clip and blend materials are not drawn into it. Half-float precision: a step of 
 Bindings: the map is binding 19 of the mesh binding set. With the 15 samplers before it,
 `mesh.frag` uses 16, the most Direct3D 11 allows per shader stage: a new sampled texture in
 `mesh.frag` needs another one removed or merged first.
+
+### Sphere lights and wide penumbrae (Author)
+
+A light's `size` is physical. A point light is a sphere of radius `size`, which is also what the
+Mitsuba export makes of it, so both pieces below can be checked against the reference.
+
+**Shading (the light loop in `mesh.frag`).** The sphere changes how the light looks on surfaces,
+not only its shadows. The standard real-time approximation is Karis, *Real Shading in Unreal
+Engine 4* (2013):
+
+- **Specular:** instead of the direction to the center, take the point of the sphere closest
+  to the reflected ray (the *representative point*). With `r = lights[i].direction.w`,
+  `R = reflect(-V, N)` and `Lc` the vector to the light's center:
+  - `centerToRay = dot(Lc, R) * R - Lc`;
+  - `closest = Lc + centerToRay * clamp(r / length(centerToRay), 0, 1)`;
+  - the specular uses `normalize(closest)` as its light direction.
+
+  A bigger sphere gives a bigger, softer highlight. To keep its energy, widen the GGX
+  roughness `a` (alpha = roughness^2) to `a' = clamp(a + r / (2 * distance), 0, 1)` and
+  multiply the specular by `(a / a')^2`.
+- **Diffuse:** the center's direction is close enough. Clamp the distance to at least `r`
+  (`dist2 = max(dist2, r * r)`): inside or right next to the sphere the 1/d^2 falloff would
+  grow without limit.
+- **Far away nothing changes:** the same intensity gives the same light.
+
+**Penumbrae wider than the cube faces' border (`Shadow()`).** `pointShadowDepth` (binding 10) is
+now an R32F copy of the point atlas with mips, each level the average of the one above, on every
+backend. Read it with `textureLod(pointShadowDepth, uv, level)`. A filter of `radius` texels at
+level 0 is `radius / 2^level` texels at `level`, so choose the level that brings it under the
+16-sample disk:
+
+- `level = max(0.0, ceil(log2(radius / 16.0)))`;
+- sample offsets of `poisson[k] * (radius / 2^level) * texel * 2^level`, i.e. the same uv
+  distance, with `textureLod` at `level`;
+- compare by hand (`z < zRef`; the comparison sampler, `pointShadowMap`, only has level 0).
+
+The same goes for the blocker search, whose radius should grow with the light's size (instead of
+the fixed 16 texels), e.g. `size / texelWorld` texels. `zRef` (the receiver plane's depth) is
+computed as before: the offsets in uv are the same. Limits: the faces' border is 24 texels at
+level 0, so at coarse levels the samples near a face's edge are clamped to its tile, and the
+averages there mix in a few texels of the neighboring face.
 
 ## Refraction
 

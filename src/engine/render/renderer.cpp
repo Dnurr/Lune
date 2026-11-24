@@ -1007,11 +1007,12 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
     {
         float data[kLightsUbufSize / 4] = {};
         int count = 0;
+        // direction.w: Light::size (point: the sphere's radius; directional: angular diameter, degrees).
         auto put = [&](int type, const QVector3D &position, const QVector3D &direction, const QColor &color,
-                       float intensity) {
+                       float intensity, float size) {
             float *v = data + 4 + count * (kLightSize / 4);
             v[0] = position.x(); v[1] = position.y(); v[2] = position.z(); v[3] = float(type);
-            v[4] = direction.x(); v[5] = direction.y(); v[6] = direction.z();
+            v[4] = direction.x(); v[5] = direction.y(); v[6] = direction.z(); v[7] = size;
             putLinearColor(v + 8, color, intensity);
             ++count;
         };
@@ -1023,7 +1024,7 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
                                          Light::direction(e.transform), e.light->shadows, e.light->size,
                                          e.light->softness });
                 put(e.light->type, e.transform.position, Light::direction(e.transform), e.light->color,
-                    e.light->intensity);
+                    e.light->intensity, e.light->size);
             }
         }
         // A scene without lights (older files, or all disabled) would be black:
@@ -1032,7 +1033,7 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
             const Light sun;
             const QVector3D direction = QVector3D(-0.45f, -0.8f, -0.35f).normalized();
             shadowLights.push_back({ 0, false, QVector3D(), direction, true, sun.size, sun.softness });
-            put(Light::Directional, QVector3D(), direction, Qt::white, 3.0f);
+            put(Light::Directional, QVector3D(), direction, Qt::white, 3.0f, sun.size);
         }
         // y: what mesh.frag writes (DebugView), 0 = the shaded color; z: the depth view's
         // far distance (float bits).
