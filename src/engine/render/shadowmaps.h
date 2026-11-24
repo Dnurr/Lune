@@ -88,7 +88,8 @@ public:
     static constexpr int FrontDepthScale = 4;   // front-depth regions: a quarter
     static constexpr int TranslucencyBinding = 19;  // shadowTranslucency in mesh.frag
     static constexpr int MaterialViewBinding = 20;  // shadowViewBuf in shadow_material.vert/.glsl
-    static constexpr int MomentsBinding = 31;       // pointShadowMoments in mesh.frag
+    static constexpr int MomentsBinding = 31;       // pointShadowMoments (d) in mesh.frag
+    static constexpr int Moments2Binding = 32;      // pointShadowMoments2 (d^2) in mesh.frag
 
     // One light of the frame, at index `lightIndex` in mesh.frag's lights[].
     struct Light
@@ -241,10 +242,12 @@ private:
     // borders allow at full resolution (pointShadowDepth in mesh.frag, textureLod).
     RawCopy m_pointRaw;
     std::unique_ptr<QRhiSampler> m_mipDepthSampler; // nearest texel, nearest mip
-    // The point lights' depth moments (shadow_moments.frag): RG = (d, d^2), d the distance along
-    // the face's axis / far, with mips (averages of moments are moments: variance shadow maps).
+    // The point lights' depth moments (shadow_moments.frag): d, the distance along the face's
+    // axis / far, and d^2, each in an R32F texture with mips (averages of moments are moments:
+    // variance shadow maps). 32 bits: far fits the whole scene, so a light's shadows often span
+    // a few hundredths of it, and the variance is a small difference of two such numbers.
     // One draw per light's row of faces, with its near and far (m_momentsUbuf, per slot).
-    std::unique_ptr<QRhiTexture> m_pointMoments;
+    std::unique_ptr<QRhiTexture> m_pointMoments, m_pointMoments2;
     std::unique_ptr<QRhiTextureRenderTarget> m_momentsRt;
     std::unique_ptr<QRhiRenderPassDescriptor> m_momentsRp;
     std::unique_ptr<QRhiBuffer> m_momentsUbuf;

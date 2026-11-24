@@ -172,19 +172,21 @@ void ShadowMaps::initialize(QRhi *rhi)
         m_rawPipeline->create();
     }
 
-    // The point lights' depth moments, with mips (see shadowmaps.h). RG16: 16 bits of a
-    // distance from 0 to 1 per channel; half floats where it can't be rendered to.
+    // The point lights' depth moments, with mips (see shadowmaps.h): d and d^2, R32F each.
     {
         using B = QRhiShaderResourceBinding;
-        const QRhiTexture::Format format = m_rhi->isTextureFormatSupported(QRhiTexture::RG16, QRhiTexture::RenderTarget)
-            ? QRhiTexture::RG16
-            : QRhiTexture::RGBA16F;
-        m_pointMoments.reset(m_rhi->newTexture(format, m_point->pixelSize(), 1,
-                                               QRhiTexture::RenderTarget | QRhiTexture::MipMapped
-                                                   | QRhiTexture::UsedWithGenerateMips));
-        m_pointMoments->setName("Point shadow moments");
+        const QRhiTexture::Flags flags = QRhiTexture::RenderTarget | QRhiTexture::MipMapped
+            | QRhiTexture::UsedWithGenerateMips;
+        m_pointMoments.reset(m_rhi->newTexture(QRhiTexture::R32F, m_point->pixelSize(), 1, flags));
+        m_pointMoments->setName("Point shadow moments (d)");
         m_pointMoments->create();
-        m_momentsRt.reset(m_rhi->newTextureRenderTarget({ QRhiColorAttachment(m_pointMoments.get()) }));
+        m_pointMoments2.reset(m_rhi->newTexture(QRhiTexture::R32F, m_point->pixelSize(), 1, flags));
+        m_pointMoments2->setName("Point shadow moments (d^2)");
+        m_pointMoments2->create();
+        QRhiTextureRenderTargetDescription momentsTargets;
+        momentsTargets.setColorAttachments({ QRhiColorAttachment(m_pointMoments.get()),
+                                             QRhiColorAttachment(m_pointMoments2.get()) });
+        m_momentsRt.reset(m_rhi->newTextureRenderTarget(momentsTargets));
         m_momentsRp.reset(m_momentsRt->newCompatibleRenderPassDescriptor());
         m_momentsRt->setRenderPassDescriptor(m_momentsRp.get());
         m_momentsRt->create();
@@ -198,6 +200,7 @@ void ShadowMaps::initialize(QRhi *rhi)
         m_momentsPipeline.reset(m_rhi->newGraphicsPipeline());
         m_momentsPipeline->setShaderStages({ { QRhiShaderStage::Vertex, loadShader(QStringLiteral("fullscreen.vert")) },
                                              { QRhiShaderStage::Fragment, loadShader(QStringLiteral("shadow_moments.frag")) } });
+        m_momentsPipeline->setTargetBlends({ QRhiGraphicsPipeline::TargetBlend(), QRhiGraphicsPipeline::TargetBlend() });
         m_momentsPipeline->setShaderResourceBindings(m_momentsSrb.get());
         m_momentsPipeline->setRenderPassDescriptor(m_momentsRp.get());
         m_momentsPipeline->create();
@@ -339,6 +342,7 @@ void ShadowMaps::release()
     m_momentsRt.reset();
     m_momentsRp.reset();
     m_pointMoments.reset();
+    m_pointMoments2.reset();
     m_directionalRt.reset();
     m_pointRt.reset();
     m_rp.reset();
@@ -383,7 +387,8 @@ QList<QRhiShaderResourceBinding> ShadowMaps::meshBindings(bool forCasters) const
              B::sampledTexture(10, fs, pointRaw, forCasters ? m_depthSampler.get() : m_mipDepthSampler.get()),
              B::sampledTexture(TranslucencyBinding, fs, translucency, m_translucencySampler.get()),
              // read through the material textures' sampler (linear, with mips)
-             B::texture(MomentsBinding, fs, forCasters ? m_dummyColor.get() : m_pointMoments.get()) };
+             B::texture(MomentsBinding, fs, forCasters ? m_dummyColor.get() : m_pointMoments.get()),
+             B::texture(Moments2Binding, fs, forCasters ? m_dummyColor.get() : m_pointMoments2.get()) };
 }
 
 QList<QRhiShaderResourceBinding> ShadowMaps::casterBindings(QRhiBuffer *entityUniforms) const
@@ -754,7 +759,47 @@ void ShadowMaps::render(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *rub, con
     {
         QRhiResourceUpdateBatch *mips = m_rhi->nextResourceUpdateBatch();
         mips->generateMips(m_pointMoments.get());
+        mips->generateMips(m_pointMoments2.get());
         cb->resourceUpdate(mips);
+    }
+
+    // Debugging: LUNE_DUMP_SHADOWS=<folder> writes this frame's point maps there, once per run, as
+    // grayscale .pfm: point_depth (the raw depth copy, level 0) and point_moments<L>_d /
+    // point_moments<L>_d2 (the moments at levels 0, 3 and 5).
+    // (Every texture dumped here is R32F.)
+    static const QString dumpFolder = qEnvironmentVariable("LUNE_DUMP_SHADOWS");
+    static bool dumped = false;
+    if (!dumpFolder.isEmpty() && !dumped) {
+        dumped = true;
+        const bool yUp = m_rhi->isYUpInFramebuffer();
+        QRhiResourceUpdateBatch *rub = m_rhi->nextResourceUpdateBatch();
+        auto dump = [&](QRhiTexture *texture, int level, const QString &name) {
+            auto *result = new QRhiReadbackResult;
+            const QString file = dumpFolder + QLatin1Char('/') + name + QStringLiteral(".pfm");
+            result->completed = [result, yUp, file] {
+                const QSize size = result->pixelSize;
+                QFile f(file);
+                if (f.open(QIODevice::WriteOnly)) {
+                    f.write(QStringLiteral("Pf\n%1 %2\n-1.0\n").arg(size.width()).arg(size.height()).toLatin1());
+                    const float *data = reinterpret_cast<const float *>(result->data.constData());
+                    for (int row = 0; row < size.height(); ++row) {
+                        const int y = yUp ? row : size.height() - 1 - row; // PFM rows go from the bottom
+                        f.write(reinterpret_cast<const char *>(data + size_t(y) * size.width()),
+                                qint64(size.width()) * qint64(sizeof(float)));
+                    }
+                }
+                delete result;
+            };
+            QRhiReadbackDescription description(texture);
+            description.setLevel(level);
+            rub->readBackTexture(description, result);
+        };
+        dump(m_pointRaw.texture.get(), 0, QStringLiteral("point_depth"));
+        for (int level : { 0, 3, 5 }) {
+            dump(m_pointMoments.get(), level, QStringLiteral("point_moments%1_d").arg(level));
+            dump(m_pointMoments2.get(), level, QStringLiteral("point_moments%1_d2").arg(level));
+        }
+        cb->resourceUpdate(rub);
     }
 
     // Translucency map: cleared to "all the light, nothing in the way", then every
