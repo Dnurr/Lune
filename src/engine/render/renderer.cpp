@@ -1714,8 +1714,11 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
         float data[20];
         float *v = putMat4(data, m_rhi->clipSpaceCorrMatrix() * viewProj);
         v[0] = m_rhi->isYUpInNDC() == m_rhi->isYUpInFramebuffer() ? 1.0f : -1.0f;
-        v[1] = refraction ? 1.0f : 0.0f;
-        v[2] = refraction && distancePass ? 1.0f : 0.0f;
+        // sceneColor and sceneDistance hold this frame for the blend meshes (refraction) and for
+        // the liquids (copied before their composite; the distance pass runs for them too).
+        const bool sceneCopied = refraction || m_liquids.active();
+        v[1] = sceneCopied ? 1.0f : 0.0f;
+        v[2] = sceneCopied && distancePass ? 1.0f : 0.0f;
         v[3] = float(m_rhi->mipLevelsForSize(m_pixelSize) - 1);
         rub->updateDynamicBuffer(m_lightsUbuf.get(), kLightsSceneOffset, sizeof(data), data);
     }
