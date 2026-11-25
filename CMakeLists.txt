@@ -277,6 +277,7 @@ qt6_add_resources(Lune "shadersrc"
     FILES
         src/engine/render/shaders/mesh.frag
         src/engine/render/shaders/spectral.glsl
+        src/engine/render/shaders/refraction.glsl
         src/engine/render/shaders/liquid.glsl
         src/engine/render/shaders/liquid_material.glsl
         src/engine/render/shaders/material_nodes.glsl
