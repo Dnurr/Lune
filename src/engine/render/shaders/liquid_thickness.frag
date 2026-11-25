@@ -21,7 +21,7 @@ void main()
     if (r2 > 1.0)
         discard;
     float h = sqrt(1.0 - r2);
-    if (attenuation.a > 0.5 && -(v_centerView.z + h * v_radius) > texelFetch(sceneDistance, ivec2(gl_FragCoord.xy), 0).r)
+    if (liquid.z > 0.5 && -(v_centerView.z + h * v_radius) > texelFetch(sceneDistance, ivec2(gl_FragCoord.xy), 0).r)
         discard;
     fragColor = vec4(2.0 * v_radius * h, 0.0, 0.0, 0.0);
 }

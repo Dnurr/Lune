@@ -67,6 +67,25 @@ float sRGBToLinear(float c)
 }
 
 // Colors picked in the UI are display (sRGB) values; mesh lighting happens in linear space.
+// The liquids' material when their To Liquid node has none: a Material Output with water's
+// values (colors as the editor stores them, sRGB).
+const NodeGraph &waterGraph()
+{
+    static const NodeGraph graph = [] {
+        NodeGraph g;
+        const int out = g.addNode(QString::fromLatin1(NodeLibrary::OutputType), QPointF(0, 0));
+        GraphNode *n = g.node(out);
+        n->values[QStringLiteral("baseColor")] = QVector3D(1.0f, 1.0f, 1.0f);
+        n->values[QStringLiteral("roughness")] = 0.02f;
+        n->values[QStringLiteral("transmission")] = 1.0f;
+        n->values[QStringLiteral("ior")] = 1.33f;
+        n->values[QStringLiteral("attenuationColor")] = QVector3D(0.75f, 0.92f, 0.97f);
+        n->values[QStringLiteral("attenuationDistance")] = 1.0f;
+        return g;
+    }();
+    return graph;
+}
+
 float *putLinearColor(float *dst, const QColor &c, float a)
 {
     dst[0] = sRGBToLinear(c.redF());
@@ -459,6 +478,7 @@ void Renderer::createPipelines(QRhiRenderTarget *target)
         entry.second.pipeline.reset();
         for (auto &p : entry.second.blendPipelines)
             p.reset();
+        entry.second.liquidPipeline.reset();
     }
     m_outlinePipe = pipeline(loadShader(QStringLiteral("outline.vert")), QStringLiteral("outline.frag"),
                              m_outlineLayoutSrb.get(), m_sceneRp.get(), 1, outline);
@@ -499,7 +519,6 @@ void Renderer::createPipelines(QRhiRenderTarget *target)
     m_displayPipe = pipeline(fullscreen, QStringLiteral("display.frag"), m_displaySrb.get(), m_ldrRp.get(), 1);
     m_post.createPipelines(fullscreen);
     m_particles.createPipelines(m_sceneKeepRp.get(), 1);
-    m_liquids.createPipelines(m_sceneKeepRp.get());
     m_fluids.createPipelines(m_sceneKeepRp.get(), 1);
     m_fluids.createShadowPipeline(m_shadows.translucencyRenderPass());
     // The far side of closed blend meshes (refraction): mesh.vert with the entity uniforms
@@ -545,6 +564,12 @@ void Renderer::release()
     m_mipSampler.reset();
     m_particles.release();
     m_liquids.release();
+    m_liquidPipe = nullptr;
+    m_liquidSrb.reset();
+    m_liquidUniforms.reset();
+    m_liquidTextures = {};
+    m_liquidGraph = {};
+    m_liquidCompiled = {};
     m_fluids.release();
     m_distancePipe.reset();
     m_distanceSrb.reset();
@@ -879,6 +904,38 @@ QRhiGraphicsPipeline *Renderer::causticPipeline(MaterialShader &s, const QString
     return s.causticError.isEmpty() ? pipeline.get() : nullptr;
 }
 
+QRhiGraphicsPipeline *Renderer::liquidPipeline(MaterialShader &s, const QString &code, QString *error)
+{
+    if (!s.liquidCompiled) {
+        s.liquidCompiled = true;
+        if (m_liquidMaterialSource.isEmpty()) {
+            QFile f(QStringLiteral(":/shadersrc/liquid_material.glsl"));
+            if (f.open(QIODevice::ReadOnly))
+                m_liquidMaterialSource = QString::fromUtf8(f.readAll());
+        }
+        // liquid_material.glsl includes liquid.glsl: expanded like mesh.frag's.
+        const QString source = expandIncludes(MaterialCompiler::liquidSource(m_meshFragSource, code, m_liquidMaterialSource));
+        if (source.isEmpty() || m_liquidMaterialSource.isEmpty())
+            s.liquidError = QStringLiteral("The material's liquid shader can't be built.");
+        else
+            s.liquidFragment = compileFragment(source, QStringLiteral("material liquid"), &s.liquidError);
+    }
+    if (s.liquidError.isEmpty() && !s.liquidPipeline && m_liquidSrb) {
+        // Fullscreen into the scene (kept); the liquid's pixels replace the scene's.
+        s.liquidPipeline.reset(m_rhi->newGraphicsPipeline());
+        s.liquidPipeline->setShaderStages({ { QRhiShaderStage::Vertex, loadShader(QStringLiteral("fullscreen.vert")) },
+                                           { QRhiShaderStage::Fragment, s.liquidFragment } });
+        s.liquidPipeline->setShaderResourceBindings(m_liquidSrb.get());
+        s.liquidPipeline->setRenderPassDescriptor(m_sceneKeepRp.get());
+        if (!s.liquidPipeline->create()) {
+            s.liquidPipeline.reset();
+            s.liquidError = QStringLiteral("The material's liquid pipeline couldn't be created.");
+        }
+    }
+    *error = s.liquidError;
+    return s.liquidError.isEmpty() ? s.liquidPipeline.get() : nullptr;
+}
+
 bool Renderer::takeMaterialErrorsChanged()
 {
     const bool changed = m_particles.takeErrorsChanged() | m_materialErrorsChanged;
@@ -1180,6 +1237,45 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
         }
         return it->pipe ? &it.value() : nullptr;
     };
+    // A node material's unlinked values (one vec4 each, colors linear) into the entity block
+    // `data`, and its textures into `textures`.
+    auto putMaterialValues = [&](float *data, const CompiledMaterial &compiled, const NodeGraph &graph, TextureSet &textures) {
+        const NodeLibrary &library = NodeLibrary::instance();
+        float *v = data + kEntityParamsOffset / 4;
+        for (const MaterialParam &p : compiled.params) {
+            const GraphNode *node = graph.node(p.node);
+            const NodeType *type = node ? library.type(node->type) : nullptr;
+            const PortDesc *port = type ? type->input(p.port) : nullptr;
+            if (port) {
+                const QVariant value = MaterialCompiler::inputValue(*node, *port);
+                if (p.type == PortType::Vec3) {
+                    const QVector3D c = value.value<QVector3D>();
+                    v[0] = p.color ? sRGBToLinear(c.x()) : c.x();
+                    v[1] = p.color ? sRGBToLinear(c.y()) : c.y();
+                    v[2] = p.color ? sRGBToLinear(c.z()) : c.z();
+                } else if (p.type == PortType::Vec2) {
+                    const QVector2D c = value.value<QVector2D>();
+                    v[0] = c.x();
+                    v[1] = c.y();
+                } else {
+                    v[0] = value.toFloat();
+                }
+            }
+            v += 4;
+        }
+        for (size_t i = 0; i < compiled.textures.size(); ++i) {
+            const MaterialTexture &t = compiled.textures[i];
+            const GraphNode *node = graph.node(t.node);
+            const NodeType *type = node ? library.type(node->type) : nullptr;
+            const PortDesc *port = type ? type->input(t.port) : nullptr;
+            if (!port)
+                continue;
+            const TextureValue value = TextureValue::fromVariant(node->values.value(port->name), port->linear);
+            textures[i] = m_textures.texture(value, port->fallback);
+            if (!value.image.isEmpty())
+                ++boundTextures;
+        }
+    };
 
     {
         const QMatrix4x4 clipViewProj = m_rhi->clipSpaceCorrMatrix() * viewProj;
@@ -1226,7 +1322,6 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
                 std::vector<SlotShadow> slotShadows;
                 bool slotShadowsNeeded = false;
 
-                const NodeLibrary &library = NodeLibrary::instance();
                 for (int slot = 0; slot < slotCount; ++slot) {
                     GpuSlot &gs = ge.materialSlots[size_t(slot)];
                     float data[kEntityUbufSize / 4];
@@ -1238,40 +1333,7 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
                     if (clay)
                         fm = nullptr; // compiled anyway, so its errors still show
                     if (fm) {
-                        v = data + kEntityParamsOffset / 4;
-                        for (const MaterialParam &p : fm->compiled.params) {
-                            const GraphNode *node = fm->graph->node(p.node);
-                            const NodeType *type = node ? library.type(node->type) : nullptr;
-                            const PortDesc *port = type ? type->input(p.port) : nullptr;
-                            if (port) {
-                                const QVariant value = MaterialCompiler::inputValue(*node, *port);
-                                if (p.type == PortType::Vec3) {
-                                    const QVector3D c = value.value<QVector3D>();
-                                    v[0] = p.color ? sRGBToLinear(c.x()) : c.x();
-                                    v[1] = p.color ? sRGBToLinear(c.y()) : c.y();
-                                    v[2] = p.color ? sRGBToLinear(c.z()) : c.z();
-                                } else if (p.type == PortType::Vec2) {
-                                    const QVector2D c = value.value<QVector2D>();
-                                    v[0] = c.x();
-                                    v[1] = c.y();
-                                } else {
-                                    v[0] = value.toFloat();
-                                }
-                            }
-                            v += 4;
-                        }
-                        for (size_t i = 0; i < fm->compiled.textures.size(); ++i) {
-                            const MaterialTexture &t = fm->compiled.textures[i];
-                            const GraphNode *node = fm->graph->node(t.node);
-                            const NodeType *type = node ? library.type(node->type) : nullptr;
-                            const PortDesc *port = type ? type->input(t.port) : nullptr;
-                            if (!port)
-                                continue;
-                            const TextureValue value = TextureValue::fromVariant(node->values.value(port->name), port->linear);
-                            textures[i] = m_textures.texture(value, port->fallback);
-                            if (!value.image.isEmpty())
-                                ++boundTextures;
-                        }
+                        putMaterialValues(data, fm->compiled, *fm->graph, textures);
                         // material.zw: alpha cutoff (clip only), alpha mode
                         v = data + kEntityMaterialOffset / 4;
                         v[2] = fm->alphaMode == AlphaMode::Clip ? fm->alphaCutoff : 0.0f;
@@ -1353,10 +1415,7 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
         std::erase_if(m_meshes, [](const auto &kv) { return kv.second.mesh.use_count() == 1; });
     }
 
-    if (errors != m_materialErrors) {
-        m_materialErrors = errors;
-        m_materialErrorsChanged = true;
-    }
+
 
     // --- Shadow maps: views fitted to the meshes (and the fluid volumes, which cast shadows
     //     too), uniforms ---
@@ -1523,21 +1582,8 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
     }
     m_particles.prepareDraw(rub, m_rhi->clipSpaceCorrMatrix() * viewProj, camera.view(), eye, m_pixelSize, m_seconds);
     {
-        // The liquids: the Renderer's maps and blocks they read, the camera.
-        LiquidRenderer::SceneInputs in;
-        in.sceneDistance = m_distanceTex.get();
-        in.sceneColor = m_sceneColorTex.get();
-        in.sceneColorSampler = m_mipSampler.get();
-        in.lights = m_lightsUbuf.get();
-        in.environment = m_envUbuf.get();
-        in.irradiance = m_ibl.irradiance();
-        in.irradianceSampler = m_ibl.irradianceSampler();
-        in.prefiltered = m_ibl.prefiltered();
-        in.cubeSampler = m_ibl.cubeSampler();
-        in.spectralCie = m_spectral.cie();
-        in.spectralTable = m_spectral.table();
-        in.spectralSampler = m_spectral.sampler();
-        m_liquids.setSceneInputs(in);
+        // The liquids: their surface's passes (LiquidRenderer), then their material.
+        m_liquids.setSceneDistance(m_distanceTex.get());
         LiquidRenderer::Camera c;
         c.view = camera.view();
         c.projection = camera.projection(aspect);
@@ -1545,6 +1591,62 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
         c.nearPlane = camera.nearPlane;
         c.farPlane = camera.farPlane;
         m_liquids.prepare(rub, particles ? m_particles.liquids() : std::vector<ParticleSystem::LiquidEmitter>(), c);
+        m_liquidPipe = nullptr;
+        if (m_liquids.active()) {
+            // The scene material on the surface, or plain water: compiled when its graph
+            // changes, its values and textures as a mesh slot's (an identity model).
+            const MaterialId id = MaterialId(m_liquids.liquid().material);
+            const Material *mat = scene ? scene->material(id) : nullptr;
+            const NodeGraph &graph = mat ? mat->graph : waterGraph();
+            if (graph != m_liquidGraph || m_liquidCompiled.code.isEmpty()) {
+                m_liquidGraph = graph;
+                m_liquidCompiled = MaterialCompiler::compile(graph, NodeLibrary::instance());
+            }
+            QString error = m_liquidCompiled.error;
+            if (m_liquidCompiled.ok()) {
+                float data[kEntityUbufSize / 4] = {};
+                float *v = putMat4(data, m_rhi->clipSpaceCorrMatrix() * viewProj);
+                v = putMat4(v, QMatrix4x4());
+                v = putMat4(v, QMatrix4x4());
+                v = putLinearColor(v, QColor(Qt::white), 1.0f);
+                v = putLinearColor(v, kOutlineColor, 0.0f);
+                v[0] = float(m_pixelSize.width());
+                v[1] = float(m_pixelSize.height());
+                v[3] = m_seconds;
+                v += 4;
+                v[0] = eye.x(); v[1] = eye.y(); v[2] = eye.z();
+                TextureSet textures = fallbackTextures();
+                putMaterialValues(data, m_liquidCompiled, m_liquidGraph, textures);
+                v = data + kEntityMaterialOffset / 4;
+                v[0] = 0.5f; // the entity's roughness and metallic (unused with a node material)
+                v[1] = 0.0f;
+                v[3] = float(int(mat ? mat->alphaMode : AlphaMode::Blend));
+                if (!m_liquidUniforms) {
+                    m_liquidUniforms.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, kEntityUbufSize));
+                    m_liquidUniforms->create();
+                }
+                rub->updateDynamicBuffer(m_liquidUniforms.get(), 0, kEntityUbufSize, data);
+                if (!m_liquidSrb || textures != m_liquidTextures) {
+                    if (!m_liquidSrb)
+                        m_liquidSrb.reset(m_rhi->newShaderResourceBindings());
+                    QList<QRhiShaderResourceBinding> b = meshBindings(m_liquidUniforms.get(), textures);
+                    b.append(m_liquids.shadeBindings());
+                    m_liquidSrb->setBindings(b.cbegin(), b.cend());
+                    m_liquidSrb->create();
+                    m_liquidTextures = textures;
+                }
+                m_liquidPipe = liquidPipeline(materialShader(m_liquidCompiled.code), m_liquidCompiled.code, &error);
+            }
+            if (!error.isEmpty() && mat) {
+                QString &e = errors[id];
+                if (!e.contains(QStringLiteral("Liquid: ")))
+                    e += (e.isEmpty() ? QString() : QStringLiteral("\n")) + QStringLiteral("Liquid: ") + error;
+            }
+        }
+    }
+    if (errors != m_materialErrors) {
+        m_materialErrors = errors;
+        m_materialErrorsChanged = true;
     }
     m_stats.emitters = m_particles.emitterCount();
     m_stats.particles = m_particles.particleCount();
@@ -1698,7 +1800,7 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
             cb->resourceUpdate(copy);
         }
         cb->beginPass(m_sceneKeepRt.get(), black, { 1.0f, 0 });
-        m_liquids.shade(cb);
+        m_liquids.shade(cb, m_liquidPipe, m_liquidSrb.get());
         m_fluids.draw(cb, fullViewport);
         m_particles.draw(cb, fullViewport);
         cb->endPass();

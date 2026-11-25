@@ -16,6 +16,7 @@ QString glslType(PortType t)
     case PortType::Vec3: return QStringLiteral("vec3");
     case PortType::Texture: return QStringLiteral("texture2D");
     case PortType::Entity: return QStringLiteral("float");
+    case PortType::Material: return QStringLiteral("float");
     }
     return QString();
 }
@@ -212,6 +213,16 @@ QString shadowSource(const QString &fragmentSource, const QString &code, const Q
         return QString();
     return fragmentSource.left(begin) + code + QLatin1Char('\n') + shadowMain;
 }
+
+QString liquidSource(const QString &fragmentSource, const QString &code, const QString &liquidMain)
+{
+    QString source = shadowSource(fragmentSource, code, liquidMain);
+    static const QRegularExpression input(QStringLiteral("^layout\\(location = \\d+\\) in "),
+                                          QRegularExpression::MultilineOption);
+    source.replace(input, QString());
+    return source;
+}
+
 QString expandIncludes(const QString &source, const std::function<QString(const QString &)> &read)
 {
     static const QRegularExpression include(QStringLiteral("^#include \"([^\"]+)\"[^\n]*$"),

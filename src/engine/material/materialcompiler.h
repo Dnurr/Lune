@@ -101,6 +101,12 @@ QString insertInto(const QString &fragmentSource, const QString &code);
 // Empty if the markers are missing.
 QString shadowSource(const QString &fragmentSource, const QString &code, const QString &shadowMain);
 
+// The liquid variant of a material (LiquidRenderer's composite): as shadowSource() with
+// liquidMain (liquid_material.glsl), and mesh.frag's inputs (`layout(location = N) in ...`)
+// turned into plain variables, which liquidMain fills with the liquid's surface (a fullscreen
+// pass has no mesh to interpolate them from). Empty if the markers are missing.
+QString liquidSource(const QString &fragmentSource, const QString &code, const QString &liquidMain);
+
 // `source` with each `#include "name"` line replaced by read(name) (one level: the included
 // files include nothing). For the runtime compile of mesh.frag, which has no file to resolve
 // includes against (the build's qsb does): `read` gives the shader sources by name.

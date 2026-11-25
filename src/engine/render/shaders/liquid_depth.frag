@@ -25,7 +25,7 @@ void main()
     vec3 n = vec3(v_corner, sqrt(1.0 - r2)); // view space: +z toward the camera
     vec3 p = v_centerView + n * v_radius;
     float depth = -p.z;
-    if (attenuation.a > 0.5 && depth > texelFetch(sceneDistance, ivec2(gl_FragCoord.xy), 0).r)
+    if (liquid.z > 0.5 && depth > texelFetch(sceneDistance, ivec2(gl_FragCoord.xy), 0).r)
         discard;
     gl_FragDepth = windowDepth(p);
     fragColor = vec4(depth, 0.0, 0.0, 1.0);

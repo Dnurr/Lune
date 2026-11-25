@@ -182,7 +182,9 @@ public:
                     const qreal labelWidth = fm.horizontalAdvance(p.name) + 8;
                     const QRectF valueRect = r.adjusted(labelWidth, 0, 0, 0);
                     painter->setPen(QColor("#9A9AA6"));
-                    const QString text = p.type == PortType::Entity ? m_view->entityName(v) : valueText(v, p);
+                    const QString text = p.type == PortType::Entity   ? m_view->entityName(v)
+                                       : p.type == PortType::Material ? m_view->materialName(v)
+                                                                      : valueText(v, p);
                     painter->drawText(valueRect, Qt::AlignVCenter | Qt::AlignRight,
                                       fm.elidedText(text, Qt::ElideMiddle, valueRect.width()));
                 }
@@ -257,6 +259,22 @@ void NodeEditorView::setEntityNames(const QHash<quint64, QString> &names)
         return;
     m_entityNames = names;
     m_scene->update(); // Object nodes show the names
+}
+
+void NodeEditorView::setMaterialNames(const QHash<quint64, QString> &names)
+{
+    if (names == m_materialNames)
+        return;
+    m_materialNames = names;
+    m_scene->update(); // To Liquid nodes show the name
+}
+
+QString NodeEditorView::materialName(const QVariant &value) const
+{
+    const double id = value.toDouble();
+    if (id <= 0.0)
+        return QStringLiteral("water");
+    return m_materialNames.value(quint64(std::llround(id)), QStringLiteral("missing"));
 }
 
 QString NodeEditorView::entityName(const QVariant &value) const

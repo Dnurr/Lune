@@ -44,6 +44,9 @@ public:
     void frameAll();
     // Names shown for entity settings (Object nodes), by entity id.
     void setEntityNames(const QHash<quint64, QString> &names);
+    // The scene's materials by id, for the To Liquid node's material.
+    void setMaterialNames(const QHash<quint64, QString> &names);
+    QString materialName(const QVariant &value) const;
     QString entityName(const QVariant &value) const;
 
 signals:
@@ -93,6 +96,7 @@ private:
     QGraphicsScene *m_scene = nullptr;
     const NodeLibrary *m_library = nullptr;
     QHash<quint64, QString> m_entityNames;
+    QHash<quint64, QString> m_materialNames;
     NodeGraph m_graph;
     bool m_hasGraph = false;
     QHash<int, NodeItem *> m_items;

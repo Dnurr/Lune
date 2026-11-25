@@ -237,7 +237,6 @@ qt6_add_shaders(Lune "compute_shaders"
         src/engine/render/shaders/liquid_depth.frag
         src/engine/render/shaders/liquid_thickness.frag
         src/engine/render/shaders/liquid_smooth.frag
-        src/engine/render/shaders/liquid_shade.frag
 )
 
 if(WIN32)
@@ -278,6 +277,8 @@ qt6_add_resources(Lune "shadersrc"
     FILES
         src/engine/render/shaders/mesh.frag
         src/engine/render/shaders/spectral.glsl
+        src/engine/render/shaders/liquid.glsl
+        src/engine/render/shaders/liquid_material.glsl
         src/engine/render/shaders/material_nodes.glsl
         src/engine/render/shaders/shadow_material.glsl
         src/engine/render/shaders/caustic_material.glsl

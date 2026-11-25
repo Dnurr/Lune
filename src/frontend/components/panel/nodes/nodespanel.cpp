@@ -246,6 +246,10 @@ void NodesPanel::refreshEntityNames()
     for (const Entity &e : m_scene->entities())
         names.insert(e.id, e.name);
     m_editor->setEntityNames(names);
+    QHash<quint64, QString> materials;
+    for (const Material &mat : m_scene->materials())
+        materials.insert(mat.id, mat.name);
+    m_editor->setMaterialNames(materials);
     if (m_emitter != InvalidEntity) {
         m_propertiesSignature.clear(); // object choosers list the entities
         rebuildProperties();
@@ -416,7 +420,7 @@ void NodesPanel::rebuildProperties()
         for (const PortDesc &p : type->inputs) {
             if (!(p.linkable && m->linkTo(nodeId, p.name)))
                 signature += QLatin1Char(',') + p.name;
-            if (p.type == PortType::Entity) // the chooser shows the entity: rebuilt when it changes
+            if (p.type == PortType::Entity || p.type == PortType::Material) // choosers: rebuilt when it changes
                 signature += QLatin1Char('=') + QString::number(node->values.value(p.name).toDouble());
             if (p.type == PortType::Texture) { // image rows show the file: rebuilt when it changes
                 const TextureValue t = TextureValue::fromVariant(node->values.value(p.name), p.linear);
@@ -433,8 +437,8 @@ void NodesPanel::rebuildProperties()
                 continue;
             const QVariant v = MaterialCompiler::inputValue(*node, *p);
             const QList<QDoubleSpinBox *> spins = w->findChildren<QDoubleSpinBox *>();
-            if (p->type == PortType::Entity) {
-                continue; // the chooser: rebuilt with the entity names
+            if (p->type == PortType::Entity || p->type == PortType::Material) {
+                continue; // the chooser: rebuilt with the names
             } else if (p->type == PortType::Vec2 && spins.size() == 2) {
                 const QVector2D xy = v.value<QVector2D>();
                 QSignalBlocker blockX(spins[0]), blockY(spins[1]);
@@ -495,6 +499,23 @@ void NodesPanel::rebuildProperties()
                     continue;
                 choose->addItem(e.name, double(e.id));
                 if (double(e.id) == current)
+                    choose->setCurrentIndex(choose->count() - 1);
+            }
+            connect(choose, &QComboBox::activated, this, [this, nodeId, port, choose](int index) {
+                editValue(nodeId, port, choose->itemData(index).toDouble());
+            });
+            l->addWidget(label);
+            l->addWidget(choose, 1);
+        } else if (p.type == PortType::Material) {
+            // A material of the scene (To Liquid): chosen from a list.
+            auto *label = new QLabel(p.name, row);
+            label->setMinimumWidth(70);
+            auto *choose = new QComboBox(row);
+            choose->addItem(QStringLiteral("None (water)"), 0.0);
+            const double current = value.toDouble();
+            for (const Material &mat : m_scene->materials()) {
+                choose->addItem(mat.name, double(mat.id));
+                if (double(mat.id) == current)
                     choose->setCurrentIndex(choose->count() - 1);
             }
             connect(choose, &QComboBox::activated, this, [this, nodeId, port, choose](int index) {

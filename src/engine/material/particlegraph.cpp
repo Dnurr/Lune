@@ -2,14 +2,6 @@
 
 #include <cmath>
 
-namespace
-{
-float linearChannel(float c)
-{
-    return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
-}
-} // namespace
-
 namespace ParticleGraph
 {
 Compiled compile(const NodeGraph &graph, const NodeLibrary &library)
@@ -34,11 +26,9 @@ Compiled compile(const NodeGraph &graph, const NodeLibrary &library)
                 return MaterialCompiler::inputValue(node, *type.input(QString::fromLatin1(port)));
             };
             liquid.enabled = true;
+            const double material = value("material").toDouble();
+            liquid.material = material > 0.0 ? quint64(std::llround(material)) : 0;
             liquid.radius = qMax(0.0f, value("radius").toFloat());
-            liquid.ior = qMax(1.0f, value("ior").toFloat());
-            const QVector3D c = value("attenuationColor").value<QVector3D>();
-            liquid.attenuationColor = QVector3D(linearChannel(c.x()), linearChannel(c.y()), linearChannel(c.z()));
-            liquid.attenuationDistance = qMax(1e-3f, value("attenuationDistance").toFloat());
             liquid.smoothing = qMax(0.0f, value("smoothing").toFloat());
             return QStringLiteral("    vec3 %1 = %2;\n")
                 .arg(var("result"), input(*type.input(QStringLiteral("acceleration"))));

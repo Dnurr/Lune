@@ -273,6 +273,11 @@ private:
         QShader causticFragment;
         QString causticError;
         std::array<std::unique_ptr<QRhiGraphicsPipeline>, 2> causticPipelines;
+        // Liquids: the material on a liquid's surface (liquid_material.glsl, fullscreen).
+        bool liquidCompiled = false;
+        QShader liquidFragment;
+        QString liquidError;
+        std::unique_ptr<QRhiGraphicsPipeline> liquidPipeline;
     };
     // GLSL (for the backend in use) -> shader, or an invalid one and `error`.
     QShader compileFragment(const QString &source, const QString &name, QString *error) const;
@@ -290,11 +295,24 @@ private:
     // Its caustic front pipeline (`mirrored`: for a flipped winding); nullptr (and `error`) if it
     // doesn't compile.
     QRhiGraphicsPipeline *causticPipeline(MaterialShader &shader, const QString &code, bool mirrored, QString *error);
+    // Its liquid composite pipeline (LiquidRenderer::shade(), with m_liquidSrb's layout); nullptr
+    // (and `error`) if it doesn't compile.
+    QRhiGraphicsPipeline *liquidPipeline(MaterialShader &shader, const QString &code, QString *error);
 
     std::unordered_map<QString, MaterialShader> m_materialShaders;
     QString m_meshFragSource;      // mesh.frag as GLSL, with the material markers
     QString m_shadowMaterialSource; // shadow_material.glsl
     QString m_causticMaterialSource; // caustic_material.glsl
+    QString m_liquidMaterialSource;  // liquid_material.glsl
+    // The liquids' material: its uniforms (the entity block, an identity model), its binding set
+    // (the mesh bindings + LiquidRenderer::shadeBindings()), the textures that set was made with,
+    // the graph it was compiled from, and this frame's pipeline (null: no liquid drawn).
+    std::unique_ptr<QRhiBuffer> m_liquidUniforms;
+    std::unique_ptr<QRhiShaderResourceBindings> m_liquidSrb;
+    TextureSet m_liquidTextures {};
+    NodeGraph m_liquidGraph;
+    CompiledMaterial m_liquidCompiled;
+    QRhiGraphicsPipeline *m_liquidPipe = nullptr;
     std::unique_ptr<QRhiShaderResourceBindings> m_shadowLayoutSrb; // layout of the slots' shadowSrb
     std::unique_ptr<QRhiShaderResourceBindings> m_causticLayoutSrb; // layout of the slots' causticSrb
     QHash<MaterialId, QString> m_materialErrors;

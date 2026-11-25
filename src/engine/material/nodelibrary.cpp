@@ -121,7 +121,8 @@ NodeType objectNode()
 
 // The particles as a liquid (LiquidRenderer): in the chain like a force, the acceleration
 // passes through unchanged; its settings say how the particles are drawn: as one smooth
-// surface of drops instead of sprites. Settings, not inputs: they never reach the simulation.
+// surface of drops instead of sprites, with a material of the scene on it (water and glass are
+// the same material with other values). Settings, not inputs: they never reach the simulation.
 NodeType toLiquidNode()
 {
     NodeType t;
@@ -129,16 +130,13 @@ NodeType toLiquidNode()
     t.title = QStringLiteral("To Liquid");
     t.category = QStringLiteral("Liquid");
     t.builtin = true;
+    // the material on the surface (none: plain water)
+    PortDesc material { QStringLiteral("material"), PortType::Material, false, false, 0.0 };
     // the drops' radius (world units); 0: half each particle's size
     PortDesc radius { QStringLiteral("radius"), PortType::Float, false, false, 0.05f, 0.0, 0.5, true };
-    PortDesc ior { QStringLiteral("ior"), PortType::Float, false, false, 1.33f, 1.0, 2.0, true };
-    // the color light takes on after attenuationDistance inside (world units), as the materials'
-    PortDesc attenuationColor { QStringLiteral("attenuationColor"), PortType::Vec3, true, false, QVector3D(0.55f, 0.85f, 0.95f) };
-    PortDesc attenuationDistance { QStringLiteral("attenuationDistance"), PortType::Float, false, false, 0.5f, 0.01, 10.0, true };
     // how much the drops melt into one surface: the smoothing filter's width, in drop radii
     PortDesc smoothing { QStringLiteral("smoothing"), PortType::Float, false, false, 1.0f, 0.0, 4.0, true };
-    t.inputs = { { QStringLiteral("acceleration"), PortType::Vec3, false, true, QVector3D() },
-                 radius, ior, attenuationColor, attenuationDistance, smoothing };
+    t.inputs = { { QStringLiteral("acceleration"), PortType::Vec3, false, true, QVector3D() }, material, radius, smoothing };
     t.outputs = { { QStringLiteral("result"), PortType::Vec3, false, true, QVector3D() } };
     return t;
 }

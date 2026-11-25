@@ -629,8 +629,9 @@ its shadow, deeper where the glass is thicker; off, the old shadow. Then
 
 ### Liquids (Author)
 
-The renderer side is in [rendering.md](rendering.md#liquids). Two pieces: the smoothing filter,
-which turns the spheres into one surface, and the shading, which makes it water.
+The renderer side is in [rendering.md](rendering.md#liquids). Three pieces: the smoothing
+filter, which turns the spheres into one surface; moving mesh.frag's refraction where the
+liquid can use it too; and the liquid's `shadeLiquid()`, which then calls it.
 
 #### 1. `smoothDepth(pixel)` in `liquid_smooth.frag`
 A bilateral filter along `smoothDir` (one pixel, horizontal or vertical: the passes alternate,
@@ -640,7 +641,7 @@ so two of them make a 2D filter). Per pixel:
   grow into the background);
 - the filter's radius in pixels: `smoothing` drop radii at this depth. One world unit at view
   depth `d0` spans `screen.y / (2 * d0 * projInfo.y)` pixels, so
-  `R = liquid.w * radius * screen.y / (2.0 * d0 * projInfo.y)`, clamped to about 24 pixels
+  `R = liquid.y * radius * screen.y / (2.0 * d0 * projInfo.y)`, clamped to about 24 pixels
   (`radius` = `liquid.x`, or a typical particle size when it's 0);
 - for `k` from `-R` to `R`: `dk = texelFetch(depthIn, pixel + ivec2(smoothDir.xy) * k, 0).r`,
   skipped if 0; weight `exp(-k^2 / (2 sigma^2))` (spatial, `sigma = R / 2`) times
@@ -653,30 +654,50 @@ the *narrow-range filter* (Truong and Yuksel 2018): instead of only weighting fa
 down, clamp `dk` to `d0 +- threshold` first, which keeps the surface from shrinking at its
 edges.
 
-#### 2. `shadeLiquid(pixel, depth)` in `liquid_shade.frag`
-The stand-in has the frame: `N` (world normal from `liquidNormal()`), `P`, `V`, the thickness,
-the Fresnel mix with the environment. What's missing is what makes it water:
+#### 2. One refraction for glass and water: `refraction.glsl`
+The liquid's variant contains what mesh.frag declares **above** its material marker (and the
+material's code). `Cauchy()`, `ExitDistance()`, `SceneAlong()`, `RefractedLight()` and the
+spectral absorption in `main()` are below it, so the liquid can't call them. Move what doesn't
+depend on the mesh into a new `src/engine/render/shaders/refraction.glsl` and include it in
+mesh.frag above the marker (right after `#include "spectral.glsl"` is a good place; add the file
+to the `shadersrc` list in CMakeLists.txt, next to `spectral.glsl`, so the runtime compile finds
+it):
 
-- **Refraction.** `T = refract(-V, N, 1.0 / ior)`; the point the ray reaches behind the surface,
-  approximately `P + T * thickness` (the liquid's far side), seen through the screen: its view
-  position `(view * vec4(..., 1.0)).xyz`, then `pixelOf()`. Read `sceneColor` there with
-  `textureLod(sceneColor, uv, 0.0)` (`uv = pixel * screen.zw`). If that pixel is outside the
-  screen, or `sceneDistance` there is nearer than the liquid (an object in front), fall back
-  to the straight pixel.
-- **Absorption per wavelength**, as the glass's: uplift `attenuation.rgb`
-  (`spectralCoefficients()`), `sigma(lambda) = -log(max(spectralEval(c, lambda), 1e-4)) /
-  liquid.z`, `T(lambda) = exp(-sigma(lambda) * thickness)`; the scene behind uplifted too, as
-  mesh.frag's spectral refraction does, and both summed through `spectralCieAt()` into XYZ, then
-  `XYZ_TO_LINEAR_SRGB`. Deep water then shifts in hue, not only in darkness.
-- **Dispersion** (optional, the spectral showcase): a slightly different `ior` per wavelength
-  (`Cauchy()` as in mesh.frag) gives each wavelength its own refracted pixel: the edges of the
-  cubes seen through the vortex split into colors.
-- **Lights** (optional): `lights[]` and `lightCount.x` are there, with mesh.frag's layout: a GGX
-  highlight with a small roughness makes the surface read as wet.
+- **move:** `Cauchy()`; `SceneAlong()` (the scene along a refracted ray: it needs only the
+  point, the direction, the roughness and the distance travelled); the spectral absorption,
+  today inline in `main()` (`cAtt`, `sigma`, the loop over wavelengths with `spectralCieAt()` and
+  `white`), as a function of its own, e.g.
+  `vec3 spectralTransmission(vec3 behind, vec3 attenuationColor, float attenuationDistance, float pathLength, ...)`
+  (whatever its loop needs as parameters), which `main()` then calls;
+- **leave in mesh.frag:** `ExitDistance()` (it marches the glass's back faces: a mesh thing; the
+  liquid has its thickness instead) and the parts of `RefractedLight()` that use it; the
+  refraction's setup in `main()` (it reads `surf.transmission`, the blend, the back faces).
+
+Functions moved above the marker also land in the shadow and caustic variants; that's fine,
+unused functions cost nothing. The glass must render exactly as before: compare
+`spectral.lune` before and after the move (I can do the comparison).
+
+#### 3. `shadeLiquid(surf, P, N, V, thickness, pixel)` in `liquid_material.glsl`
+`surf` is the material at the liquid's surface (ior, attenuation, dispersion, roughness...),
+`P` its world position, `N` its normal (the material's), `V` toward the eye, `thickness` the
+liquid the view ray crosses. The stand-in has no refraction and absorbs in RGB. With
+`refraction.glsl`:
+
+- **refraction:** `T = refract(-V, N, 1.0 / surf.ior)`, and the scene along it with
+  `SceneAlong(P, T, surf.roughness, thickness)`, starting where the ray leaves the liquid
+  (roughly `P + T * thickness`: the thickness replaces mesh.frag's exit distance);
+- **absorption per wavelength:** `spectralTransmission(...)` over `thickness` with the
+  material's `attenuationColor` and `attenuationDistance`, exactly as the glass;
+- **dispersion:** with `surf.dispersion > 0`, the same per-wavelength ior as the glass
+  (`Cauchy()`), each wavelength refracted on its own;
+- **Fresnel and reflection:** as the stand-in (Schlick with `surf.ior`, the environment at
+  `surf.roughness`), or mesh.frag's own if you move it too; optionally a GGX highlight from
+  `lights[]`.
 
 To check it, render `demos/liquid_vortex.lune` (or play it): after the smoothing the drops are
 one surface with soft bumps; after the refraction the cubes behind the vortex bend and swirl
-with it, deeper blue where it's thicker.
+with it, deeper blue where it's thicker. Give its Water material another attenuation color or
+some dispersion: the liquid follows, like the glass would.
 
 ### Normal maps
 

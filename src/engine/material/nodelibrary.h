@@ -37,6 +37,8 @@ enum class PortType
     Texture, // sampler2D: an image, never linked
     Entity,  // an entity of the scene, chosen on the node (built-in nodes only), never linked;
              // the value is its id (a number)
+    Material, // a material of the scene, chosen on the node (built-in nodes only), never linked;
+              // the value is its id (a number; 0: none)
 };
 
 // What a texture input samples when it has no image (or until the image is loaded).

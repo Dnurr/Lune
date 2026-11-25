@@ -1,7 +1,6 @@
 #pragma once
 
 #include <QString>
-#include <QVector3D>
 #include <QtGlobal>
 #include <vector>
 
@@ -24,9 +23,9 @@
 //   Object         an entity of the scene, followed through the simulation: its position and
 //                  axes at each step, to put a force on it (e.g. a vortex around a moving object)
 //   To Liquid      in the chain like a force (the acceleration passes through): the particles
-//                  are drawn as a liquid, one smooth surface of drops that refracts and absorbs
-//                  the scene behind (LiquidRenderer), with the node's settings (Liquid below).
-//                  Settings, not inputs: editing them never simulates again
+//                  are drawn as a liquid, one smooth surface of drops (LiquidRenderer) with a
+//                  material of the scene on it, as a mesh would have (Liquid below). Settings,
+//                  not inputs: editing them never simulates again
 //
 // compile() gives
 //
@@ -50,14 +49,12 @@ constexpr int MaxObjects = 8;
 inline const QString BeginMarker = QStringLiteral("//@graph-begin");
 inline const QString EndMarker = QStringLiteral("//@graph-end");
 
-// How a liquid emitter's particles are drawn (the To Liquid node's settings; colors linear).
+// How a liquid emitter's particles are drawn (the To Liquid node's settings).
 struct Liquid
 {
     bool enabled = false;          // the graph has a To Liquid node in its chain
+    quint64 material = 0;          // the scene material on the surface (MaterialId; 0: plain water)
     float radius = 0.05f;          // the drops' radius (world units); 0: half the particle's size
-    float ior = 1.33f;
-    QVector3D attenuationColor { 0.55f, 0.85f, 0.95f }; // linear
-    float attenuationDistance = 0.5f;
     float smoothing = 1.0f;        // the smoothing filter's width, in drop radii
 
     bool operator==(const Liquid &) const = default;

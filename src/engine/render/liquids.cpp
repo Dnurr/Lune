@@ -20,8 +20,7 @@ constexpr int kProjInfo = 60;
 constexpr int kProjDepth = 64;
 constexpr int kScreen = 68;
 constexpr int kLiquid = 72;
-constexpr int kAttenuation = 76;
-constexpr int kFloats = 80;
+constexpr int kFloats = 76;
 
 QShader loadShader(const QString &name)
 {
@@ -72,11 +71,15 @@ void LiquidRenderer::initialize(QRhi *rhi)
     m_depth.reset(m_rhi->newTexture(QRhiTexture::R32F, m_pixelSize, 1, QRhiTexture::RenderTarget));
     m_depth->setName("Liquid depth");
     m_depth->create();
-    m_thickness.reset(m_rhi->newTexture(thicknessFormat, m_pixelSize, 1, QRhiTexture::RenderTarget));
+    // The composite (a mesh.frag variant) reads the thickness and the smoothed depth through
+    // materialSampler, which filters between mips: on OpenGL a texture without mips is then
+    // incomplete and reads as 0. MipMapped, only level 0 written and read.
+    const QRhiTexture::Flags composited = QRhiTexture::RenderTarget | QRhiTexture::MipMapped;
+    m_thickness.reset(m_rhi->newTexture(thicknessFormat, m_pixelSize, 1, composited));
     m_thickness->setName("Liquid thickness");
     m_thickness->create();
     for (int i = 0; i < 2; ++i) {
-        m_smooth[size_t(i)].reset(m_rhi->newTexture(QRhiTexture::R32F, m_pixelSize, 1, QRhiTexture::RenderTarget));
+        m_smooth[size_t(i)].reset(m_rhi->newTexture(QRhiTexture::R32F, m_pixelSize, 1, composited));
         m_smooth[size_t(i)]->setName("Liquid depth (smoothed)");
         m_smooth[size_t(i)]->create();
     }
@@ -106,7 +109,6 @@ void LiquidRenderer::initialize(QRhi *rhi)
     m_sphereSrb.reset(m_rhi->newShaderResourceBindings());
     for (auto &srb : m_smoothSrb)
         srb.reset(m_rhi->newShaderResourceBindings());
-    m_shadeSrb.reset(m_rhi->newShaderResourceBindings());
     m_bindingsDirty = true;
     rebuildBindings();
 
@@ -154,30 +156,11 @@ void LiquidRenderer::initialize(QRhi *rhi)
     m_smoothPipe->create();
 }
 
-void LiquidRenderer::createPipelines(QRhiRenderPassDescriptor *sceneRp)
-{
-    m_sceneRp = sceneRp;
-    m_shadePipe.reset(); // made in shade(), once the composite's binding set is complete
-}
-
-void LiquidRenderer::createShadePipeline()
-{
-    // Pass 5: fullscreen into the scene; the liquid's pixels replace the scene's.
-    m_shadePipe.reset(m_rhi->newGraphicsPipeline());
-    m_shadePipe->setShaderStages({ { QRhiShaderStage::Vertex, loadShader(QStringLiteral("fullscreen.vert")) },
-                                   { QRhiShaderStage::Fragment, loadShader(QStringLiteral("liquid_shade.frag")) } });
-    m_shadePipe->setShaderResourceBindings(m_shadeSrb.get());
-    m_shadePipe->setRenderPassDescriptor(m_sceneRp);
-    m_shadePipe->create();
-}
-
 void LiquidRenderer::release()
 {
-    m_shadePipe.reset();
     m_smoothPipe.reset();
     m_thicknessPipe.reset();
     m_depthPipe.reset();
-    m_shadeSrb.reset();
     for (auto &srb : m_smoothSrb)
         srb.reset();
     m_sphereSrb.reset();
@@ -198,8 +181,7 @@ void LiquidRenderer::release()
     m_smoothUbuf.reset();
     m_ubuf.reset();
     m_liquids.clear();
-    m_inputs = {};
-    m_sceneRp = nullptr;
+    m_sceneDistance = nullptr;
     m_rhi = nullptr;
 }
 
@@ -221,11 +203,11 @@ void LiquidRenderer::resize(const QSize &pixelSize)
         rt->create();
 }
 
-void LiquidRenderer::setSceneInputs(const SceneInputs &inputs)
+void LiquidRenderer::setSceneDistance(QRhiTexture *texture)
 {
-    if (inputs == m_inputs)
+    if (texture == m_sceneDistance)
         return;
-    m_inputs = inputs;
+    m_sceneDistance = texture;
     m_bindingsDirty = true;
 }
 
@@ -236,7 +218,7 @@ void LiquidRenderer::rebuildBindings()
     m_bindingsDirty = false;
     using B = QRhiShaderResourceBinding;
     const auto vs = B::VertexStage, fs = B::FragmentStage;
-    QRhiTexture *distance = m_inputs.sceneDistance ? m_inputs.sceneDistance : m_distanceStandIn.get();
+    QRhiTexture *distance = m_sceneDistance ? m_sceneDistance : m_distanceStandIn.get();
 
     m_sphereSrb->setBindings({ B::uniformBuffer(0, vs | fs, m_ubuf.get()), B::sampledTexture(1, fs, distance, m_nearest.get()) });
     m_sphereSrb->create();
@@ -250,29 +232,18 @@ void LiquidRenderer::rebuildBindings()
         m_smoothSrb[size_t(i)]->create();
     }
 
-    // The composite needs the Renderer's resources; until it gives them (or for a missing one),
-    // stand-ins of the right kind keep the set valid.
-    const bool complete = m_inputs.sceneColor && m_inputs.sceneColorSampler && m_inputs.lights && m_inputs.environment
-        && m_inputs.irradiance && m_inputs.irradianceSampler && m_inputs.prefiltered && m_inputs.cubeSampler
-        && m_inputs.spectralCie && m_inputs.spectralTable && m_inputs.spectralSampler;
-    if (!complete)
-        return; // shade() draws nothing until then
+}
+
+QList<QRhiShaderResourceBinding> LiquidRenderer::shadeBindings() const
+{
+    using B = QRhiShaderResourceBinding;
+    const auto fs = B::FragmentStage;
     // After SmoothPasses passes (ping-pong, the first from m_depth into m_smooth[0]) the result
-    // is in m_smooth[(SmoothPasses - 1) % 2].
-    QRhiTexture *smoothed = m_smooth[size_t((SmoothPasses - 1) % 2)].get();
-    m_shadeSrb->setBindings({ B::uniformBuffer(0, fs, m_ubuf.get()),
-                              B::uniformBuffer(1, fs, m_inputs.lights),
-                              B::uniformBuffer(2, fs, m_inputs.environment),
-                              B::sampledTexture(3, fs, m_inputs.irradiance, m_inputs.irradianceSampler),
-                              B::sampledTexture(4, fs, m_inputs.prefiltered, m_inputs.cubeSampler),
-                              B::sampledTexture(5, fs, smoothed, m_nearest.get()),
-                              B::sampledTexture(6, fs, m_thickness.get(), m_nearest.get()),
-                              B::sampledTexture(7, fs, m_inputs.sceneColor, m_inputs.sceneColorSampler),
-                              B::sampledTexture(8, fs, distance, m_nearest.get()),
-                              B::texture(25, fs, m_inputs.spectralCie),
-                              B::texture(26, fs, m_inputs.spectralTable),
-                              B::sampler(27, fs, m_inputs.spectralSampler) });
-    m_shadeSrb->create();
+    // is in m_smooth[(SmoothPasses - 1) % 2]. Images without a sampler: liquid_material.glsl
+    // reads them through mesh.frag's materialSampler (Direct3D 11 has 16 sampler slots).
+    return { B::uniformBuffer(UniformBinding, fs, m_ubuf.get()),
+             B::texture(DepthBinding, fs, m_smooth[size_t((SmoothPasses - 1) % 2)].get()),
+             B::texture(ThicknessBinding, fs, m_thickness.get()) };
 }
 
 void LiquidRenderer::prepare(QRhiResourceUpdateBatch *rub, const std::vector<ParticleSystem::LiquidEmitter> &liquids,
@@ -309,9 +280,7 @@ void LiquidRenderer::prepare(QRhiResourceUpdateBatch *rub, const std::vector<Par
     putVec4(d + kProjDepth, clipProj(2, 2), clipProj(2, 3), m_rhi->isClipDepthZeroToOne() ? 1.0f : 0.0f, 0.0f);
     putVec4(d + kScreen, float(m_pixelSize.width()), float(m_pixelSize.height()), 1.0f / float(m_pixelSize.width()),
             1.0f / float(m_pixelSize.height()));
-    putVec4(d + kLiquid, l.radius, l.ior, l.attenuationDistance, l.smoothing);
-    putVec4(d + kAttenuation, l.attenuationColor.x(), l.attenuationColor.y(), l.attenuationColor.z(),
-            m_inputs.sceneDistance ? 1.0f : 0.0f);
+    putVec4(d + kLiquid, l.radius, l.smoothing, m_sceneDistance ? 1.0f : 0.0f, 0.0f);
     rub->updateDynamicBuffer(m_ubuf.get(), 0, sizeof(d), d);
 
     for (int i = 0; i < SmoothPasses; ++i) {
@@ -357,14 +326,12 @@ void LiquidRenderer::render(QRhiCommandBuffer *cb)
     }
 }
 
-void LiquidRenderer::shade(QRhiCommandBuffer *cb)
+void LiquidRenderer::shade(QRhiCommandBuffer *cb, QRhiGraphicsPipeline *pipeline, QRhiShaderResourceBindings *srb)
 {
-    if (!active() || !m_sceneRp || m_shadeSrb->bindingCount() == 0)
+    if (!active() || !pipeline || !srb)
         return;
-    if (!m_shadePipe)
-        createShadePipeline();
-    cb->setGraphicsPipeline(m_shadePipe.get());
+    cb->setGraphicsPipeline(pipeline);
     cb->setViewport(QRhiViewport(0, 0, float(m_pixelSize.width()), float(m_pixelSize.height())));
-    cb->setShaderResources(m_shadeSrb.get());
+    cb->setShaderResources(srb);
     cb->draw(3);
 }

@@ -652,18 +652,22 @@ Entities with a **Particle Emitter** component (`ParticleEmitter` in `entity.h`)
 
 A particle graph with a **To Liquid** node in its chain (between the forces and the Particle
 Output, like Houdini's particles into a FLIP fluid) draws its particles as a liquid instead of
-sprites: one smooth surface of drops that refracts and absorbs what's behind it.
-`demos/liquid_vortex.lune` is the vortex of `particle_nodes.glsl` turned into water. The
-particles still don't interact (each follows the forces on its own), so the motion is the
-graph's, not a fluid solver's; the node is where one would plug in.
+sprites: one smooth surface of drops with a **material** of the scene on it, as a mesh would
+have. Water and glass are the same material with other values (ior 1.33 or 1.5, the attenuation
+color and distance), so a liquid can wear any material, refraction, absorption and dispersion
+included, with the same code as the meshes. `demos/liquid_vortex.lune` is the vortex of
+`particle_nodes.glsl` turned into water (its "Water" material). The particles still don't
+interact (each follows the forces on its own), so the motion is the graph's, not a fluid
+solver's; the node is where one would plug in.
 
 **The node** (`toLiquidNode()` in `nodelibrary.cpp`, compiled by `ParticleGraph`): the
 acceleration passes through unchanged; its settings are fixed values, not inputs, kept on the
-CPU in `ParticleGraph::Liquid`: `radius` (the drops', world units; 0 = half each particle's
-size), `ior`, `attenuationColor` and `attenuationDistance` (as the materials'), `smoothing`
-(the smoothing filter's width in drop radii). Editing them never simulates again
-(`sameSimulation()` ignores them). A graph that doesn't compile runs on the default shader and
-draws as sprites.
+CPU in `ParticleGraph::Liquid`: `material` (a `PortType::Material`, chosen from the scene's
+materials in the node's properties; none: plain water, `waterGraph()` in `renderer.cpp`),
+`radius` (the drops', world units; 0 = half each particle's size) and `smoothing` (the
+smoothing filter's width in drop radii): the surface's shape. Editing them never simulates
+again (`sameSimulation()` ignores them). A graph that doesn't compile runs on the default shader
+and draws as sprites.
 
 **The passes** (`LiquidRenderer`, `engine/render/liquids.*`; screen-space fluid rendering),
 after the scene pass and the distance pass, before the particles:
@@ -674,17 +678,31 @@ after the scene pass and the distance pass, before the particles:
 | Thickness | `liquidThickness` R16F, added (one / one) | `liquid_sphere.vert` + `liquid_thickness.frag` | Each sphere's chord along the view ray, `2 r sqrt(1 - c^2)`: how much liquid the ray crosses. |
 | Smoothing | two R32F maps, ping-pong | `fullscreen.vert` + `liquid_smooth.frag` (Author) | `SmoothPasses` (4) passes alternating horizontal and vertical (`smoothDir`, one `SmoothBuf` entry per pass through a dynamic offset): the spheres melt into one surface. |
 | (copy) | `sceneColor` with mips | | The scene so far, see-through meshes included: what the liquid refracts. |
-| Shade | the scene (kept), first in the particle pass | `fullscreen.vert` + `liquid_shade.frag` (Author) | Where the smoothed depth isn't 0, the liquid's color replaces the scene's. |
+| Material | the scene (kept), first in the particle pass | `fullscreen.vert` + the material's liquid variant | Where the smoothed depth isn't 0, the material's color on the surface replaces the scene's. |
+
+**The material variant** (`Renderer::liquidPipeline()`): as for the caustics' glass fronts, a
+fragment shader per material, compiled at runtime and cached with the material's other
+variants: mesh.frag's declarations (above its material marker), the material's generated code,
+then `liquid_material.glsl` (`MaterialCompiler::liquidSource()`). In it, mesh.frag's inputs
+(`layout(location = N) in ...`) become plain variables: `main()` rebuilds the surface at its
+pixel (view position from the smoothed depth, normal from its neighbors with
+`liquidNormal()`), fills `v_world`, `v_normal`, `v_uv`, `v_tangent` and calls
+`materialSurface()`, so the material sees the liquid as it would see a mesh. Its binding set is
+the mesh one (`meshBindings()`: the entity block with an identity model and the material's
+values and textures, lights, environment, `sceneColor`, `sceneDistance`, spectral tables...)
+plus `LiquidRenderer::shadeBindings()`: `LiquidBuf` (31), the smoothed depth (32) and the
+thickness (33), images read through `materialSampler`. Those two are `MipMapped` (only level 0
+used): on OpenGL a texture without mips read through a mipmapping sampler is incomplete and
+reads as 0. A variant that doesn't compile shows under the material, prefixed "Liquid: ".
 
 `liquid.glsl` holds the block every pass shares (`LiquidBuf`: camera, projection, screen size,
-the node's settings) and the lookups between pixels and view space: `viewPosition(pixel,
-depth)`, `pixelOf(viewPos)`, `windowDepth(viewPos)`. `liquid_shade.frag` also gets mesh.frag's
-lights and environment blocks and maps (bindings 1..4), the spectral tables (`spectral.glsl`)
-and `liquidNormal()`, the surface's normal from the smoothed depth. All the liquid emitters
-share one surface with the first one's settings.
+the node's settings; at binding `LIQUID_BINDING`, 0 for the surface passes, 31 in the variant;
+the eye is `eyePos`, since mesh.frag has a `cameraPos`) and the lookups between pixels and view
+space: `viewPosition(pixel, depth)`, `pixelOf(viewPos)`, `windowDepth(viewPos)`. All the liquid
+emitters share one surface with the first one's settings.
 
 Cost on the RTX 4070 Super at 1080p: the whole `liquid_vortex.lune` frame, 7860 particles a
-second living 1 s, about 5 ms of GPU with the stand-ins.
+second living 1 s, about 5 to 7 ms of GPU with the stand-ins.
 
 ## Fluids
 
