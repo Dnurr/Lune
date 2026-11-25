@@ -29,6 +29,8 @@ struct RayInstance
     vec4 hi;
     vec4 material0; // rgb attenuationColor (linear), a ior
     vec4 material1; // x transmission, y attenuationDistance, z dispersion, w roughness
+    vec4 material2; // rgb baseColor (linear), a metallic
+    vec4 material3; // rgb emission (linear), a 0
     uvec4 info;     // x root node, y tree depth, z first triangle, w triangle count
 };
 layout(std430, binding = 8) readonly buffer BvhNodes { BvhNode bvhNodes[]; };

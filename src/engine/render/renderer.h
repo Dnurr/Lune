@@ -14,6 +14,7 @@
 #include "engine/material/materialcompiler.h"
 #include "causticmaps.h"
 #include "rayscene.h"
+#include "tracealbedo.h"
 #include "engine/scene/entity.h"
 #include "fluids.h"
 #include "iblmaps.h"
@@ -350,6 +351,12 @@ private:
     ShadowMaps m_shadows; // shadow atlases, bindings 6..10 of every mesh SRB
     CausticMaps m_caustics; // light through glass, bindings 28..29 of every mesh SRB
     RayScene m_rays;        // the glass as triangles (BVHs), for compute ray tracing
+    // The whole scene as triangles (every visible mesh slot, its material's values), for the
+    // traced render; updated only while something traces it (for now TraceAlbedo).
+    RayScene m_sceneRays { 1024 };
+    TraceAlbedo m_traceAlbedo;
+    QString m_traceAlbedoFile;  // LUNE_TRACE_ALBEDO (empty: not asked for)
+    bool m_traceAlbedoDone = false;
     TextureCache m_textures; // material images, bindings 11..18 of the mesh SRBs
 
     SpectralTables m_spectral; // CIE functions and RGB to spectrum table, bindings 25..27

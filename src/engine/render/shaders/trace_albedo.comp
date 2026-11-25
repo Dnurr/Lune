@@ -1,0 +1,37 @@
+#version 440
+#extension GL_GOOGLE_include_directive : enable
+
+// The scene's ray scene, seen from the camera (TraceAlbedo, LUNE_TRACE_ALBEDO): one ray per pixel
+// against every instance, the nearest hit's base color under a plain light from the eye, plus its
+// emission; the background where nothing is hit. A check of the whole-scene ray scene (its trees,
+// matrices and material values), and the frame the traced render will start from.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(std140, binding = 0) uniform TraceBuf {
+    mat4 clipToWorld; // inverse of the camera's world -> clip (OpenGL convention: NDC y up, z -1..1)
+    vec4 eye;         // xyz: the camera's position
+    ivec4 size;       // xy: the image's size in pixels
+};
+// Row 0 is the image's top. Binding under 8: OpenGL has 8 image units.
+layout(binding = 1, rgba16f) uniform writeonly image2D albedo;
+
+#include "raytrace.glsl"
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pixel, size.xy)))
+        return;
+    vec2 uv = (vec2(pixel) + 0.5) / vec2(size.xy);
+    vec4 far = clipToWorld * vec4(2.0 * uv.x - 1.0, 1.0 - 2.0 * uv.y, 1.0, 1.0);
+    vec3 dir = normalize(far.xyz / far.w - eye.xyz);
+
+    vec3 color = vec3(0.12, 0.14, 0.18); // background
+    Hit h;
+    if (traceGlass(Ray(eye.xyz, dir), 1e-4, 1e30, h)) {
+        RayInstance inst = rayInstances[h.instance];
+        float light = 0.25 + 0.75 * abs(dot(h.normal, dir));
+        color = inst.material2.rgb * light + inst.material3.rgb;
+    }
+    imageStore(albedo, pixel, vec4(color, 1.0));
+}

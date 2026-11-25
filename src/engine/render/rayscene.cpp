@@ -6,7 +6,7 @@
 
 namespace
 {
-constexpr int kInstanceFloats = 16 + 16 + 4 * 5; // two mat4, lo, hi, material0, material1, info
+constexpr int kInstanceFloats = 16 + 16 + 4 * 7; // two mat4, lo, hi, material0..3, info
 constexpr quint32 kInstanceSize = kInstanceFloats * 4;
 constexpr quint32 kHeaderSize = 16;
 
@@ -16,7 +16,10 @@ void putMat4(float *dst, const QMatrix4x4 &m)
 }
 } // namespace
 
-RayScene::RayScene() = default;
+RayScene::RayScene(int maxInstances)
+    : m_maxInstances(qMax(1, maxInstances))
+{
+}
 RayScene::~RayScene() = default;
 
 void RayScene::initialize(QRhi *rhi)
@@ -24,7 +27,7 @@ void RayScene::initialize(QRhi *rhi)
     m_rhi = rhi;
     m_trees.clear();
     m_instances.reset(m_rhi->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer,
-                                       kHeaderSize + kInstanceSize * MaxInstances));
+                                       kHeaderSize + kInstanceSize * quint32(m_maxInstances)));
     m_instances->create();
     // Empty trees until the first update: valid (tiny) buffers to bind.
     for (auto *b : { &m_nodes, &m_vertices, &m_triangles }) {
@@ -44,6 +47,14 @@ void RayScene::release()
     m_instances.reset();
     m_trees.clear();
     m_rhi = nullptr;
+}
+
+quint64 RayScene::triangleCount() const
+{
+    quint64 n = 0;
+    for (const auto &[key, tree] : m_trees)
+        n += tree.bvh.triangles.size();
+    return n;
 }
 
 void RayScene::upload(QRhiResourceUpdateBatch *rub)
@@ -91,7 +102,7 @@ void RayScene::update(QRhiResourceUpdateBatch *rub, const std::vector<Instance> 
 
     // Trees for the mesh ranges not seen yet.
     bool changed = false;
-    const size_t count = qMin(instances.size(), size_t(MaxInstances));
+    const size_t count = qMin(instances.size(), size_t(m_maxInstances));
     for (size_t i = 0; i < count; ++i) {
         const Instance &inst = instances[i];
         if (!inst.mesh || inst.submesh < 0 || inst.submesh >= int(inst.mesh->submeshes.size()))
@@ -153,9 +164,11 @@ void RayScene::update(QRhiResourceUpdateBatch *rub, const std::vector<Instance> 
         v[40] = inst.attenuationColor.x(); v[41] = inst.attenuationColor.y(); v[42] = inst.attenuationColor.z();
         v[43] = inst.ior;
         v[44] = inst.transmission; v[45] = inst.attenuationDistance; v[46] = inst.dispersion; v[47] = inst.roughness;
+        v[48] = inst.baseColor.x(); v[49] = inst.baseColor.y(); v[50] = inst.baseColor.z(); v[51] = inst.metallic;
+        v[52] = inst.emission.x(); v[53] = inst.emission.y(); v[54] = inst.emission.z(); v[55] = 0.0f;
         const quint32 info[4] = { tree.nodeOffset, quint32(tree.bvh.depth), tree.triangleOffset,
                                   quint32(tree.bvh.triangles.size()) };
-        std::memcpy(v + 48, info, sizeof(info));
+        std::memcpy(v + 56, info, sizeof(info));
         ++written;
     }
     m_instanceCount = written;

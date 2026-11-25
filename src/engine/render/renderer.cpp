@@ -113,16 +113,26 @@ QRhiVertexInputLayout meshInputLayout()
 }
 } // namespace
 
-// A glass slot as a ray scene instance: its mesh range, matrix and the Material Output's
-// unlinked values (a linked input: its typed value).
-static RayScene::Instance glassInstance(const MeshPtr &mesh, int slot, const QMatrix4x4 &model, const NodeGraph &graph)
+// A mesh slot as a ray scene instance: its mesh range, matrix and material: the Material
+// Output's unlinked values (a linked input: its typed value), or without a node material
+// (`graph` null) the entity's own color, roughness and metallic.
+static RayScene::Instance rayInstance(const MeshPtr &mesh, int slot, const QMatrix4x4 &model, const NodeGraph *graph,
+                                      const Entity &entity)
 {
     RayScene::Instance inst;
     inst.mesh = mesh;
     inst.submesh = slot;
     inst.model = model;
+    auto linear = [](const QVector3D &c) { return QVector3D(sRGBToLinear(c.x()), sRGBToLinear(c.y()), sRGBToLinear(c.z())); };
+    if (!graph) {
+        inst.baseColor = linear(QVector3D(entity.displayColor.redF(), entity.displayColor.greenF(), entity.displayColor.blueF()));
+        inst.roughness = entity.roughness;
+        inst.metallic = entity.metallic;
+        inst.transmission = 0.0f;
+        return inst;
+    }
     const NodeType *type = NodeLibrary::instance().outputType();
-    for (const GraphNode &n : graph.nodes) {
+    for (const GraphNode &n : graph->nodes) {
         if (n.type != QLatin1String(NodeLibrary::OutputType) || !type)
             continue;
         auto value = [&](const char *name) {
@@ -136,6 +146,9 @@ static RayScene::Instance glassInstance(const MeshPtr &mesh, int slot, const QMa
         inst.attenuationDistance = value("attenuationDistance").toFloat();
         inst.dispersion = value("dispersion").toFloat();
         inst.roughness = value("roughness").toFloat();
+        inst.baseColor = linear(value("baseColor").value<QVector3D>());
+        inst.metallic = value("metallic").toFloat();
+        inst.emission = linear(value("emission").value<QVector3D>());
         break;
     }
     return inst;
@@ -212,6 +225,10 @@ void Renderer::initialize(QRhi *rhi, QRhiRenderTarget *target)
         m_fluids.initialize(m_rhi);
         m_shadows.initialize(m_rhi);
         m_rays.initialize(m_rhi);
+        m_sceneRays.initialize(m_rhi);
+        m_traceAlbedoFile = TraceAlbedo::requestedFile();
+        if (!m_traceAlbedoFile.isEmpty())
+            m_traceAlbedo.initialize(m_rhi, &m_sceneRays);
         m_caustics.setRayScene(&m_rays);
         m_caustics.setSpectralTables(&m_spectral);
         m_caustics.initialize(m_rhi);
@@ -632,6 +649,8 @@ void Renderer::release()
     m_backgroundUbuf.reset();
     m_shadows.release();
     m_caustics.release();
+    m_traceAlbedo.release();
+    m_sceneRays.release();
     m_rays.release();
     m_ibl.release();
     m_post.release();
@@ -1164,6 +1183,9 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
     // Caustic maps: opaque receivers, and the glass (closed blend meshes with transmission).
     std::vector<CausticMaps::Draw> causticReceivers, glassBacks, glassFronts;
     std::vector<RayScene::Instance> glassInstances; // the same glass, as triangles
+    // The whole scene as triangles, while something traces it (TraceAlbedo, once).
+    const bool sceneRaysWanted = !m_traceAlbedoFile.isEmpty() && !m_traceAlbedoDone && scene && !dataView;
+    std::vector<RayScene::Instance> sceneInstances;
     QVector3D glassMin(1e30f, 1e30f, 1e30f), glassMax(-1e30f, -1e30f, -1e30f);
     int boundTextures = 0;
     QVector3D boundsMin(1e30f, 1e30f, 1e30f), boundsMax(-1e30f, -1e30f, -1e30f); // of every drawn mesh, world space
@@ -1343,6 +1365,8 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
                     bindTextures(gs, textures);
 
                     const Submesh &sm = e.mesh->submeshes[size_t(slot)];
+                    if (sceneRaysWanted && sm.indexCount > 0)
+                        sceneInstances.push_back(rayInstance(e.mesh, slot, model, fm ? fm->graph : nullptr, e));
                     const bool blend = fm && fm->alphaMode == AlphaMode::Blend;
                     if (sm.indexCount > 0) {
                         if (blend && e.mesh->closed && fm->cullFrontPipe && fm->cullBackPipe) {
@@ -1360,7 +1384,7 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
                                                        ge.causticSrb.get(), mirrored });
                                 glassFronts.push_back({ gm.vertices.get(), gm.indices.get(), sm.firstIndex, sm.indexCount,
                                                         slotCausticSrb(gs), mirrored, fm->causticPipes[0], fm->causticPipes[1] });
-                                glassInstances.push_back(glassInstance(e.mesh, slot, model, *fm->graph));
+                                glassInstances.push_back(rayInstance(e.mesh, slot, model, fm->graph, e));
                                 const QVector3D &lo = e.mesh->boundsMin, &hi = e.mesh->boundsMax;
                                 for (int c = 0; c < 8; ++c) {
                                     const QVector3D p = model.map(QVector3D(c & 1 ? hi.x() : lo.x(), c & 2 ? hi.y() : lo.y(),
@@ -1461,6 +1485,10 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
         m_caustics.prepare(rub, causticLights, hasGlass, glassMin, glassMax, boundsMin, boundsMax,
                            m_rhi->clipSpaceCorrMatrix() * viewProj, eye, (camera.target - eye).normalized());
         m_rays.update(rub, hasGlass ? glassInstances : std::vector<RayScene::Instance>());
+        if (sceneRaysWanted) {
+            m_sceneRays.update(rub, sceneInstances);
+            m_traceAlbedo.prepare(rub, viewProj, eye, m_pixelSize);
+        }
     }
 
     // --- Overlay ---
@@ -1731,6 +1759,10 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
     // The light through glass, from the lights with caustics (after the shadows: nothing reads
     // the maps in between).
     m_caustics.render(cb, causticReceivers, glassBacks, glassFronts);
+    if (sceneRaysWanted) {
+        m_traceAlbedo.render(cb, m_traceAlbedoFile);
+        m_traceAlbedoDone = true;
+    }
     m_stats.drawCalls += m_caustics.viewCount() * int(causticReceivers.size() + glassBacks.size() + glassFronts.size() + 2);
 
     // 1. Scene (HDR, linear): environment and grid as background (no depth), opaque meshes,
