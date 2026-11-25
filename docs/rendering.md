@@ -471,10 +471,19 @@ Two passes at the end of `CausticMaps::render()` decide it per pixel of the scre
    through along the rays that cross it (Fresnel at each surface, Beer-Lambert per wavelength
    with the spectral tables of `spectral.glsl`), a the fraction of the rays that cross it.
 
-`mesh.frag` reads it with `glassShadowLookup(i, coverage, through)` at its own pixel (binding
-30, through the material sampler). It answers only for opaque surfaces, since the rays start
-from the camera's view of those. The map is made at the screen's size by
-`CausticMaps::resize()`, in place, so the mesh binding sets keep pointing at it.
+The rays run at half the screen's resolution (`CausticMaps::ShadowScale`: one pixel in 2 x 2,
+the top-left one, into a smaller map), then `glass_shadow_upsample.comp` brings them back to the
+screen's size: each pixel takes the 4 x 4 nearest traced ones, weighted by a tent 1.5 traced
+pixels wide (which also smooths the 8 rays' noise) and by how close their surfaces are to its
+own (distance from its plane, rebuilt from the positions map, relative to its distance from the
+camera), so the shadows don't bleed across the edges of objects. This is a pass of its own on
+purpose: done in `mesh.frag`, the same reconstruction made every mesh 8 ms slower on the monkey
+even with the toggle off (the shader's registers grow whether the branch runs or not).
+
+`mesh.frag` reads the result with `glassShadowLookup(i, coverage, through)` at its own pixel
+(binding 30, through the material sampler), one texel. It answers only for opaque surfaces,
+since the rays start from the camera's view of those. Both maps are made by
+`CausticMaps::resize()`, in place, so the mesh binding sets keep pointing at them.
 
 **The "Traced shadows" toggle** (`ViewSettings::tracedShadows`: the viewport's Shading bar,
 "Rays", and View > Shading > Traced Glass Shadows; saved with the scene, used by F4 and
@@ -491,10 +500,12 @@ The spectral tables are in `spectral.glsl`, included by `mesh.frag` and `glass_s
 `#include` has no file to resolve against: `Renderer` replaces the include line with
 `:/shadersrc/spectral.glsl` when it reads the source.
 
-Cost of the first version (one ray per pixel, toward the light's center) on the RTX 4070 Super
-at 1080p: +0.2 ms on `demos/glass_caustics.lune` (1280 triangles), +1.1 ms on the monkey
-(250 000), for about 2 million rays per light. Eight rays per pixel cost up to eight times that
-where the glass covers the screen (rays that miss every instance's bounds are almost free).
+Cost on the RTX 4070 Super at 1080p, monkey scene (250 000 triangles; GPU 14.0 ms with the
+toggle off): 8 rays per pixel with every surface found by tracing again from the last hit
++57 ms; with one traversal collecting every hit (`traceGlassAll()`, the Author's: the optical
+depth and the Fresnel product don't depend on the order of the hits) +23 ms; at half resolution
+with the upsampling pass +8 ms. The first version (one ray toward the light's center, full
+resolution) cost +1.1 ms.
 
 ## Viewport shading
 

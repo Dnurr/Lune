@@ -170,6 +170,9 @@ void CausticMaps::initialize(QRhi *rhi)
                                           QRhiTexture::UsedWithLoadStore | QRhiTexture::MipMapped));
     m_glassShadow->setName("Glass shadows");
     m_glassShadow->create();
+    m_glassShadowTraced.reset(m_rhi->newTexture(QRhiTexture::RGBA16F, QSize(MaxViews, 1), 1, QRhiTexture::UsedWithLoadStore));
+    m_glassShadowTraced->setName("Glass shadows (traced, 1 / ShadowScale)");
+    m_glassShadowTraced->create();
     {
         QRhiTextureRenderTargetDescription desc({ QRhiColorAttachment(m_positions.get()) });
         desc.setDepthStencilBuffer(m_positionsDepth.get());
@@ -179,6 +182,7 @@ void CausticMaps::initialize(QRhi *rhi)
         m_positionsRt->create();
     }
     m_shadowSrb.reset(m_rhi->newShaderResourceBindings());
+    m_upsampleSrb.reset(m_rhi->newShaderResourceBindings());
     m_shadowGeneration = ~quint64(0);
     updateShadowBindings();
     m_traceSrb.reset(m_rhi->newShaderResourceBindings());
@@ -249,6 +253,11 @@ void CausticMaps::createPipelines()
     m_shadowPipe->setShaderResourceBindings(m_shadowSrb.get());
     if (!m_shadowPipe->create())
         qWarning("CausticMaps: the glass shadow pipeline (glass_shadow.comp) couldn't be created.");
+    m_upsamplePipe.reset(m_rhi->newComputePipeline());
+    m_upsamplePipe->setShaderStage({ QRhiShaderStage::Compute, loadShader(QStringLiteral("glass_shadow_upsample.comp")) });
+    m_upsamplePipe->setShaderResourceBindings(m_upsampleSrb.get());
+    if (!m_upsamplePipe->create())
+        qWarning("CausticMaps: the glass shadow upsampling pipeline (glass_shadow_upsample.comp) couldn't be created.");
 
     // Trace: a compute shader, one invocation per texel of a view.
     m_tracePipe.reset(m_rhi->newComputePipeline());
@@ -286,8 +295,11 @@ void CausticMaps::release()
     m_backPipes = {};
     m_tracePipe.reset();
     m_shadowPipe.reset();
+    m_upsamplePipe.reset();
     m_positionsPipe.reset();
     m_shadowSrb.reset();
+    m_upsampleSrb.reset();
+    m_glassShadowTraced.reset();
     m_positionsRt.reset();
     m_positionsRp.reset();
     m_positionsDepth.reset();
@@ -342,6 +354,8 @@ void CausticMaps::resize(const QSize &pixelSize)
     m_positionsDepth->create();
     m_glassShadow->setPixelSize(QSize(MaxViews * pixelSize.width(), pixelSize.height()));
     m_glassShadow->create();
+    m_glassShadowTraced->setPixelSize(QSize(MaxViews * shadowSize().width(), shadowSize().height()));
+    m_glassShadowTraced->create();
     m_positionsRt->create();
     m_shadowGeneration = ~quint64(0); // the textures were made again
 }
@@ -364,12 +378,18 @@ void CausticMaps::updateShadowBindings()
                                B::bufferLoad(9, cs, m_rays ? m_rays->vertices() : m_standIn.get()),
                                B::bufferLoad(10, cs, m_rays ? m_rays->triangles() : m_standIn.get()),
                                B::bufferLoad(11, cs, m_rays ? m_rays->instances() : m_standIn.get()),
-                               B::imageStore(2, cs, m_glassShadow.get(), 0),
+                               B::imageStore(2, cs, m_glassShadowTraced.get(), 0),
                                // spectral.glsl's tables
                                B::texture(25, cs, m_spectral->cie()),
                                B::texture(26, cs, m_spectral->table()),
                                B::sampler(27, cs, m_spectral->sampler()) });
     m_shadowSrb->create();
+    // images under 8 (OpenGL has 8 units)
+    m_upsampleSrb->setBindings({ B::uniformBuffer(0, cs, m_shadowUbuf.get()),
+                                 B::sampledTexture(1, cs, m_positions.get(), m_nearest.get()),
+                                 B::imageStore(2, cs, m_glassShadow.get(), 0),
+                                 B::imageLoad(3, cs, m_glassShadowTraced.get(), 0) });
+    m_upsampleSrb->create();
 }
 
 void CausticMaps::updateTraceBindings()
@@ -655,7 +675,7 @@ void CausticMaps::prepare(QRhiResourceUpdateBatch *rub, const std::vector<Light>
             data[k * 4 + 2] = p.z();
             data[k * 4 + 3] = v.point ? 1.0f : 0.0f;
         }
-        const qint32 info[4] = { qint32(m_views.size()), m_pixelSize.width(), m_pixelSize.height(), 0 };
+        const qint32 info[4] = { qint32(m_views.size()), shadowSize().width(), shadowSize().height(), ShadowScale };
         std::memcpy(data + 8, info, sizeof(info));
         for (size_t k = 0; k < m_views.size() && k < 2; ++k) {
             const View &v = m_views[k];
@@ -773,6 +793,12 @@ void CausticMaps::render(QRhiCommandBuffer *cb, const std::vector<Draw> &receive
         cb->beginComputePass();
         cb->setComputePipeline(m_shadowPipe.get());
         cb->setShaderResources(m_shadowSrb.get());
+        cb->dispatch((shadowSize().width() + 7) / 8, (shadowSize().height() + 7) / 8, 1);
+        cb->endComputePass();
+        // back to the screen's size, for mesh.frag
+        cb->beginComputePass();
+        cb->setComputePipeline(m_upsamplePipe.get());
+        cb->setShaderResources(m_upsampleSrb.get());
         cb->dispatch((m_pixelSize.width() + 7) / 8, (m_pixelSize.height() + 7) / 8, 1);
         cb->endComputePass();
     }

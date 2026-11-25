@@ -49,12 +49,16 @@ class QRhiTextureRenderTarget;
 //   6. resolve    causticMap = (light that came through glass, glass's front axis depth)
 //   7. positions  the camera's view of the receivers (screen size): scenePositions = (world
 //                 position, distance along the camera's axis)
-//   8. shadows    glass_shadow.comp (only with traced shadows, setTraced()): per pixel, per
-//                 light with caustics, ShadowSamples rays from the pixel's surface toward the
-//                 light's disk against the glass's triangles (RayScene): glassShadowMap, rgba16f,
-//                 twice the screen's width (view k's half at x + k * width): rgb the light the
-//                 glass lets through along the rays that cross it (spectral), a the fraction of
-//                 the rays that cross it. The photons then leave the absorption to these rays.
+//   8. shadows    glass_shadow.comp (only with traced shadows, setTraced()): at half the
+//                 screen's resolution (ShadowScale), per light with caustics, ShadowSamples rays
+//                 from a pixel's surface toward the light's disk against the glass's triangles
+//                 (RayScene): glassShadowMap, rgba16f, two half-size views side by side (view k at
+//                 x + k * half width): rgb the light the glass lets through along the rays that
+//                 cross it (spectral), a the fraction of the rays that cross it. The photons then
+//                 leave the absorption to these rays. Then glass_shadow_upsample.comp brings it
+//                 back to the screen's size (glassShadowMap: each pixel from the 4 nearest traced
+//                 ones, weighted by how close their surfaces are to its own), so mesh.frag reads
+//                 one texel per pixel and pays nothing for the reconstruction.
 //
 // "Axis depth": distance along the view's axis, dot(p, forward) - dot(eye, forward), the same
 // measure for both kinds of view. Normalization: without glass, each photon would fall on its
@@ -75,6 +79,7 @@ public:
     static constexpr int MapBinding = 28;     // causticMap in mesh.frag
     static constexpr int UniformBinding = 29; // causticBuf in mesh.frag
     static constexpr int ShadowBinding = 30;  // glassShadowMap in mesh.frag
+    static constexpr int ShadowScale = 2;     // the traced shadows: one pixel in ShadowScale x ShadowScale
     static constexpr int ShadowSamples = 8;   // shadow rays per pixel and light (soft glass shadows)
     static constexpr int ViewBinding = 20;    // the view in the geometry passes (as shadow_material.vert's)
     static constexpr int MaxLights = 8;       // Renderer::MaxLights, MAX_LIGHTS in mesh.frag
@@ -121,7 +126,7 @@ public:
     // reads the rays' answer (causticInfo.w). Off: the photons carry it, as before the rays.
     void setTraced(bool traced) { m_traced = traced; }
 
-    // Bindings MapBinding and UniformBinding of every mesh SRB.
+    // Bindings MapBinding, UniformBinding and ShadowBinding of every mesh SRB.
     QList<QRhiShaderResourceBinding> meshBindings() const;
     // A built-in caster's SRB in the geometry passes: entity uniforms (0) and the view (ViewBinding).
     QList<QRhiShaderResourceBinding> casterBindings(QRhiBuffer *entityUniforms) const;
@@ -140,14 +145,14 @@ public:
     void prepare(QRhiResourceUpdateBatch *rub, const std::vector<Light> &lights, bool hasGlass, const QVector3D &glassMin,
                  const QVector3D &glassMax, const QVector3D &sceneMin, const QVector3D &sceneMax,
                  const QMatrix4x4 &cameraClip, const QVector3D &cameraEye, const QVector3D &cameraForward);
-    // The screen's size (the positions and glass shadow maps). Resized in place: the mesh binding
-    // sets that reference the glass shadow map stay valid.
+    // The screen's size (the positions and glass shadow maps; the traced one at 1 / ShadowScale).
+    // Resized in place: the mesh binding sets that reference the glass shadow map stay valid.
     void resize(const QSize &pixelSize);
     int viewCount() const { return int(m_views.size()); }
     // Records the passes (nothing without views; the map is then cleared once, so it's valid).
     void render(QRhiCommandBuffer *cb, const std::vector<Draw> &receivers, const std::vector<Draw> &glassBacks,
                 const std::vector<Draw> &glassFronts);
-    int passCount() const { return m_views.empty() ? 0 : m_traced ? 8 : 7; }
+    int passCount() const { return m_views.empty() ? 0 : m_traced ? 9 : 7; } // traced: the rays, then upsampling
 
 private:
     struct View
@@ -197,8 +202,17 @@ private:
     std::unique_ptr<QRhiBuffer> m_shadowUbuf;
     std::unique_ptr<QRhiShaderResourceBindings> m_shadowSrb;
     std::unique_ptr<QRhiComputePipeline> m_shadowPipe;
+    // The traced shadows at 1 / ShadowScale, and the pass that brings them to the screen's size.
+    std::unique_ptr<QRhiTexture> m_glassShadowTraced;
+    std::unique_ptr<QRhiShaderResourceBindings> m_upsampleSrb;
+    std::unique_ptr<QRhiComputePipeline> m_upsamplePipe;
     quint64 m_shadowGeneration = ~quint64(0);
     void updateShadowBindings();
+    // The traced shadows' size: the screen's over ShadowScale, rounded up.
+    QSize shadowSize() const
+    {
+        return QSize((m_pixelSize.width() + ShadowScale - 1) / ShadowScale, (m_pixelSize.height() + ShadowScale - 1) / ShadowScale);
+    }
     quint64 m_traceGeneration = 0;
     std::unique_ptr<QRhiBuffer> m_standIn; // a storage buffer for the trace pass without a ray scene
     QShader m_geometryVs;

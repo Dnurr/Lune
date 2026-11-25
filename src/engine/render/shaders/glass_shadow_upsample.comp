@@ -1,0 +1,108 @@
+#version 440
+
+// Glass shadows, traced: back to the screen's resolution (CausticMaps, right after
+// glass_shadow.comp). The rays are traced at one pixel in ShadowScale x ShadowScale (the
+// top-left one); each screen pixel here takes the 4 x 4 nearest traced ones, weighted by a tent
+// 1.5 traced pixels wide (wider than bilinear: it also smooths the few rays' noise) and by how
+// close their surfaces are to its own (distance from its surface's plane, relative to its
+// distance from the camera), so the shadows don't bleed across the edges of objects. All of them
+// on other surfaces (a thin edge): the closest. Writes glassShadowMap, which mesh.frag
+// reads with one texelFetch per pixel.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(std140, binding = 0) uniform shadowBuf {
+    vec4 shadowLight[2];
+    ivec4 shadowInfo;        // x: views in use, yz: the traced map's size (one view), w: ShadowScale
+    vec4 shadowLightSize[2];
+};
+// The opaque surface at each screen pixel: xyz world position, w camera axis depth (0: nothing).
+layout(binding = 1) uniform sampler2D scenePositions;
+// Screen-sized, two views side by side (view k at x + k * screen width): what mesh.frag reads.
+layout(binding = 2, rgba16f) uniform writeonly image2D glassShadow;
+// The traced map: two views side by side, each shadowInfo.yz (glass_shadow.comp).
+layout(binding = 3, rgba16f) uniform readonly image2D glassShadowTraced;
+
+const vec4 CLEAR = vec4(1.0, 1.0, 1.0, 0.0); // nothing in the way
+const int TAPS = 16;                         // 4 x 4 traced pixels
+
+vec4 positionAt(ivec2 p, ivec2 size)
+{
+    return texelFetch(scenePositions, clamp(p, ivec2(0), size - 1), 0);
+}
+
+// The step from c to its neighbor along one axis, from the side whose surface is closer in depth
+// (the other may be across an edge); zero if neither has a surface.
+vec3 surfaceStep(vec4 c, vec4 before, vec4 after)
+{
+    bool b = before.w > 0.0, a = after.w > 0.0;
+    if (a && (!b || abs(after.w - c.w) <= abs(c.w - before.w)))
+        return after.xyz - c.xyz;
+    if (b)
+        return c.xyz - before.xyz;
+    return vec3(0.0);
+}
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = textureSize(scenePositions, 0);
+    if (any(greaterThanEqual(pixel, size)))
+        return;
+    vec4 c = positionAt(pixel, size);
+    if (c.w <= 0.0) {
+        for (int k = 0; k < 2; ++k)
+            imageStore(glassShadow, pixel + ivec2(k * size.x, 0), CLEAR);
+        return;
+    }
+
+    // this surface's plane, from its neighbors on the screen
+    vec3 n = cross(surfaceStep(c, positionAt(pixel - ivec2(1, 0), size), positionAt(pixel + ivec2(1, 0), size)),
+                   surfaceStep(c, positionAt(pixel - ivec2(0, 1), size), positionAt(pixel + ivec2(0, 1), size)));
+    float len = length(n);
+    n = len > 0.0 ? n / len : vec3(0.0);
+    float tolerance = 0.01 * c.w;
+
+    // the 4 x 4 nearest traced pixels (traced pixel i stands for screen pixel i * scale), weights
+    int scale = shadowInfo.w;
+    ivec2 traced = shadowInfo.yz;
+    vec2 f = vec2(pixel) / float(scale);
+    vec2 i0 = floor(f);
+    vec2 w = f - i0;
+    ivec2 taps[TAPS];
+    float weight[TAPS];
+    float total = 0.0;
+    int nearest = -1;
+    float nearestPlane = 1e30;
+    for (int t = 0; t < TAPS; ++t) {
+        vec2 o = vec2(t & 3, t >> 2) - 1.0; // -1 .. 2 around i0
+        taps[t] = clamp(ivec2(i0 + o), ivec2(0), traced - 1);
+        weight[t] = 0.0;
+        vec4 s = positionAt(taps[t] * scale, size);
+        if (s.w <= 0.0)
+            continue;
+        float plane = (len > 0.0 ? abs(dot(s.xyz - c.xyz, n)) : abs(s.w - c.w)) / tolerance;
+        vec2 tent = max(1.0 - abs(o - w) / 1.5, 0.0);
+        weight[t] = tent.x * tent.y * exp(-plane * plane);
+        total += weight[t];
+        if (plane < nearestPlane) {
+            nearestPlane = plane;
+            nearest = t;
+        }
+    }
+
+    for (int k = 0; k < 2; ++k) {
+        vec4 result = CLEAR;
+        if (k < shadowInfo.x && nearest >= 0) {
+            ivec2 view = ivec2(k * traced.x, 0);
+            if (total > 1e-4) {
+                result = vec4(0.0);
+                for (int t = 0; t < TAPS; ++t)
+                    if (weight[t] > 0.0)
+                        result += imageLoad(glassShadowTraced, taps[t] + view) * (weight[t] / total);
+            } else {
+                result = imageLoad(glassShadowTraced, taps[nearest] + view);
+            }
+        }
+        imageStore(glassShadow, pixel + ivec2(k * size.x, 0), result);
+    }
+}

@@ -12,14 +12,17 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(std140, binding = 0) uniform shadowBuf {
     vec4 shadowLight[2]; // per caustic view (0, 1): xyz a point light's position, or the direction a
                          // directional light travels; w: 1 point light, 0 directional
-    ivec4 shadowInfo;    // x: views in use, yz: screen size in pixels
+    ivec4 shadowInfo;    // x: views in use, yz: this map's size (one view), w: the screen's pixels
+                         // per map pixel along each axis (ShadowScale)
     vec4 shadowLightSize[2]; // per view: x a point light's radius (world units), or for a directional
                              // light the tangent of half its angular diameter; y rays per pixel
 };
-// The opaque surface at each pixel (the camera's view of the receivers): xyz its world position,
-// w its distance along the camera's axis (0: nothing there, e.g. the sky).
+// The opaque surface at each pixel of the screen (the camera's view of the receivers): xyz its
+// world position, w its distance along the camera's axis (0: nothing there, e.g. the sky). This
+// map is smaller: map pixel p stands for screen pixel p * shadowInfo.w.
 layout(binding = 1) uniform sampler2D scenePositions;
-// Twice the screen's width: view k's answer for pixel (x, y) at (x + k * width, y).
+// Two views side by side, each shadowInfo.yz: view k's answer for map pixel (x, y) at
+// (x + k * shadowInfo.y, y).
 //   rgb  the light the glass lets through along the rays that cross it, averaged over those rays
 //        (1 if none does): Fresnel at each surface, Beer-Lambert per wavelength inside
 //   a    the fraction of the rays that cross glass
@@ -191,7 +194,9 @@ void main()
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(pixel, shadowInfo.yz)))
         return;
-    vec4 surface = texelFetch(scenePositions, pixel, 0);
+    // the screen pixel this map pixel stands for (mesh.frag rebuilds the others from it)
+    ivec2 screen = min(pixel * shadowInfo.w, textureSize(scenePositions, 0) - 1);
+    vec4 surface = texelFetch(scenePositions, screen, 0);
     for (int k = 0; k < 2; ++k) {
         vec4 result = vec4(1.0, 1.0, 1.0, 0.0); // nothing in the way
         if (surface.w > 0.0 && k < shadowInfo.x)
