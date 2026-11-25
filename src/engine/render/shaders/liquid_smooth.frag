@@ -20,10 +20,39 @@ layout(binding = 3) uniform sampler2D liquidDepth; // pass 1's, unsmoothed
 // Smoothing (Author). See "Liquids (Author)" in docs/materials.md.
 // ---------------------------------------------------------------------------------------------
 
+const int MAX_RADIUS = 24;
+
 // Stand-in: no smoothing (the spheres stay spheres).
 float smoothDepth(ivec2 pixel)
 {
-    return texelFetch(depthIn, pixel, 0).r;
+    float d0 = texelFetch(depthIn, pixel, 0).r;
+    if (d0 <= 0.0 || liquid.y <= 0.0) return d0;
+
+    float dropRadius   = liquid.x > 0.0 ? liquid.x : 0.04;
+    float pixelPerUnit = screen.y / (2.0 * d0 * projInfo.y);
+    
+    float R = clamp(liquid.y * dropRadius * pixelPerUnit, 1.0, float(MAX_RADIUS));
+
+    float sigma  = 0.5 * R;
+    
+    ivec2 dir  = ivec2(smoothDir.xy);
+    ivec2 last = ivec2(screen.xy) - 1;
+    
+    float sum = 0.0, weights = 0.0;
+    float threshold = 2.0 * dropRadius;
+    for (int k = -MAX_RADIUS; k <= MAX_RADIUS; ++k)
+    {
+        if (float(abs(k)) > R) continue;
+        float dk = texelFetch(depthIn, clamp(pixel + dir * k, ivec2(0), last), 0).r;
+        if (dk <= 0.0) continue;
+        if (dk < d0 - threshold) continue;
+        dk = min(dk, d0 + threshold);
+        float w = exp(-float(k * k) / (2.0 * sigma * sigma));
+        sum += w * dk;
+        weights += w;
+    }
+
+    return weights > 0.0 ? sum / weights : d0;
 }
 
 void main()

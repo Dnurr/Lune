@@ -57,6 +57,7 @@ layout(std140, binding = 2) uniform environmentBuf {
     mat4 envRotation; // world direction -> environment direction: mat3(envRotation) * dir
     vec4 envParams;   // x: intensity, y: prefiltered max mip (levels - 1), z: background blur, w: background shown
 };
+
 // Diffuse irradiance per normal direction (already divided by PI): kD * albedo * irradiance.
 layout(binding = 3) uniform samplerCube irradianceMap;
 // Specular reflection, blurred per roughness: mip = roughness * envParams.y (textureLod).
@@ -173,13 +174,14 @@ vec3 sceneUv(vec3 world)
     return vec3(0.5 + 0.5 * ndc.x, 0.5 + 0.5 * sceneInfo.x * ndc.y, clip.w);
 }
 
-#include "spectral.glsl" // the spectral tables and their lookups (Claude)
-
 // Direction in the world -> direction to sample the environment maps with.
 vec3 toEnvironment(vec3 dir)
 {
     return mat3(envRotation) * dir;
 }
+
+#include "spectral.glsl" // the spectral tables and their lookups (Claude)
+#include "refraction.glsl" // refraction shared by the glass and the liquids
 
 const float PI = 3.14159265359;
 
@@ -657,21 +659,6 @@ vec3 debugValue(vec3 value)
     return mix(value / 12.92, pow((value + 0.055) / 1.055, vec3(2.4)), step(0.04045, value));
 }
 
-float Cauchy(float ior, float dispersion, float lambda)
-{
-    float lambdaUm = lambda * 1e-3;
-
-    const float invLambda = 1.0 / (0.5876 * 0.5876);
-    const float invDiff   = 1.0 / (1.0 / (0.4861 * 0.4861) - 1.0 / (0.6563 * 0.6563));
-
-    float invV = dispersion * 0.05;
-
-    float b = (ior - 1.0) * invV * invDiff;
-    float a = ior - b * invLambda;
-
-    return a + b / (lambdaUm * lambdaUm);
-}
-
 float ExitDistance(vec3 t1, float thickGuess, out vec3 Nb)
 {
     float sFront = 0.0;
@@ -707,64 +694,6 @@ float ExitDistance(vec3 t1, float thickGuess, out vec3 Nb)
     return sBack;
 }
 
-vec3 SceneAlong(vec3 P, vec3 dir, float roughness, float travelled)
-{
-    float behind = 1.0;
-    if (sceneInfo.z > 0.5)
-    {
-        float sFront = 0.0;
-        float sBack = -1.0;
-        float s = 0.0;
-        float stepLen = 0.05;
-        for (int k = 0; k < 24; k++)
-        {
-            s += stepLen;
-            stepLen *= 1.2;
-            vec3 q = sceneUv(P + dir * s);
-            if (q.z <= 0.0 || any(lessThan(q.xy, vec2(0.0))) || any(greaterThan(q.xy, vec2(1.0))))
-                break;
-            if (q.z > textureLod(sceneDistance, q.xy, 0.0).r)
-            {
-                sBack = s;
-                break;
-            }
-            sFront = s;
-        }
-        if (sBack > 0.0)
-        {
-            for (int k = 0; k < 5; k++)
-            {
-                float mid = 0.5 * (sFront + sBack);
-                vec3 q = sceneUv(P + dir * mid);
-                if (q.z > textureLod(sceneDistance, q.xy, 0.0).r) sBack = mid;
-                else sFront = mid;
-            }
-            behind = sBack;
-        }
-        else
-        {
-            behind = max(s, 1.0);
-        }
-    }
-    vec3 P2 = P + dir * behind;
-    vec3 proj = sceneUv(P2);
-
-    float spread = roughness * roughness;
-    float radius = (travelled + behind) * spread;
-    vec3 side = normalize(cross(dir, abs(dir.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
-    float pixels = length((sceneUv(P2 + side * radius).xy - proj.xy) * viewport.xy);
-
-    vec2 du = dFdx(proj.xy) * viewport.xy;
-    vec2 dv = dFdy(proj.xy) * viewport.xy;
-    float footprint = sqrt(max(dot(du, du), dot(dv, dv)));
-
-    float lod = clamp(log2(max(max(pixels, footprint), 1.0)), 0.0, sceneInfo.w);
-
-    bool onScreen = proj.z > 0.0 && all(greaterThan(proj.xy, vec2(0.0))) && all(lessThan(proj.xy, vec2(1.0)));
-    return onScreen ? textureLod(sceneColor, proj.xy, lod).rgb
-                    : textureLod(prefilteredMap, toEnvironment(dir), roughness * envParams.y).rgb * envParams.x;
-}
-
 vec3 RefractedLight(vec3 V, vec3 N, float ior, float roughness, vec4 back, inout float path)
 {
     vec3 t1 = refract(-V, N, 1.0 / ior);
@@ -793,6 +722,37 @@ vec3 RefractedLight(vec3 V, vec3 N, float ior, float roughness, vec4 back, inout
     vec3 refracted = SceneAlong(P1, t2, roughness, path);
     vec3 reflected = SceneAlong(P1, r, roughness, path);
     return (1.0 - F) * refracted + F * reflected;
+}
+
+void SpectralTransmission(Surface surf, vec3 kS, vec3 V, vec3 N, inout vec3 diffuse, inout float outAlpha)
+{
+    outAlpha = surf.alpha;
+    if (material.w > 1.5 && sceneInfo.y > 0.5 && surf.transmission > 0.0)
+    {
+        vec3 front = sceneUv(v_world);
+        vec4 back = textureLod(sceneBackFaces, front.xy, 0.0);
+        float thick = back.w > 0.0 ? max(back.w - front.z, 0.0) : 0.0;
+        float path = thick;
+
+        vec3 transmitted;
+        if (surf.dispersion <= 0.0) {
+            vec3 sc = RefractedLight(V, N, surf.ior, surf.roughness, back, path);
+            transmitted = absorbRGB(sc, surf.attenuationColor, surf.attenuationDistance, path);
+        } else {
+            const int SAMPLES = 16;
+            vec3 cAtt = spectralCoefficients(clamp(surf.attenuationColor, 0.0, 1.0));
+            vec3 xyz = vec3(0.0), white = vec3(0.0);
+            for (int i = 0; i < SAMPLES; i++) {
+                float lambda = spectralLambda(i, SAMPLES);
+                float path = thick;
+                vec3 sc = RefractedLight(V, N, Cauchy(surf.ior, surf.dispersion, lambda), surf.roughness, back, path);
+                addWavelength(xyz, white, lambda, transmittedAt(sc, cAtt, surf.attenuationDistance, lambda, path));
+            }
+            transmitted = xyzToLinear(xyz, white);
+        }
+
+        diffuse = mix(diffuse, transmitted * (1.0 - kS), surf.transmission);
+    }
 }
 
 // Cook-Torrance PBR Model
@@ -950,50 +910,8 @@ void main()
         specular += ambientSpec * alpha;
     }
 
-    float outAlpha = surf.alpha;
-    if (material.w > 1.5 && sceneInfo.y > 0.5 && surf.transmission > 0.0)
-    {
-        vec3 front = sceneUv(v_world);
-        vec4 back = textureLod(sceneBackFaces, front.xy, 0.0);
-        float thick = back.w > 0.0 ? max(back.w - front.z, 0.0) : 0.0;
-        float path = thick;
-
-        vec3 transmitted;
-        if (surf.dispersion <= 0.0)
-        {
-            vec3 sc = RefractedLight(V, N, surf.ior, surf.roughness, back, path);
-            vec3 sigma = -log(max(surf.attenuationColor, vec3(1e-4))) / surf.attenuationDistance;
-            transmitted = sc * exp(-sigma * path);
-        }
-        else
-        {
-            const int SAMPLES = 16;
-            float size = (SPECTRAL_LAMBDA_MAX - SPECTRAL_LAMBDA_MIN) / float(SAMPLES);
-            vec3 cAtt = spectralCoefficients(clamp(surf.attenuationColor, 0.0, 1.0));
-            vec3 xyz = vec3(0.0);
-            vec3 white = vec3(0.0);
-
-            for (int i = 0; i < SAMPLES; i++)
-            {
-                float path = thick;
-                float lambda = SPECTRAL_LAMBDA_MIN + (float(i) + 0.5) * size;
-                vec3 sc = RefractedLight(V, N, Cauchy(surf.ior, surf.dispersion, lambda), surf.roughness, back, path);
-
-                float m = 2.0 * max(max(max(sc.r, sc.g), sc.b), 1e-6);
-                float S = spectralEval(spectralCoefficients(sc / m), lambda) * m;
-
-                float sigma = -log(max(spectralEval(cAtt, lambda), 1e-4)) / surf.attenuationDistance;
-                S *= exp(-sigma * path);
-
-                vec4 cie = spectralCieAt(lambda);
-                xyz += cie.xyz * cie.w * S;
-                white += cie.xyz * cie.w;
-            }
-            transmitted = (XYZ_TO_LINEAR_SRGB * xyz) / (XYZ_TO_LINEAR_SRGB * white);
-        }
-
-        diffuse = mix(diffuse, transmitted * (1.0 - kS), surf.transmission);
-    }
+    float outAlpha;
+    SpectralTransmission(surf, kS, V, N, diffuse, outAlpha);
     
     final += diffuse + specular;
     if (debugView != 4) final += surf.emission;
