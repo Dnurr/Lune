@@ -906,10 +906,11 @@ void main()
         else thickness = surf.subsurfaceRadius;
         if (causticLookup(i, v_world, cs))
         {
-            float blocked;
             vec3 causticFactor = vec3(0.0);
-            if (glassShadowLookup(i, blocked)) {
-                causticFactor = blocked * cs.light + (1.0 - blocked) * (vec3(1.0) + cs.clear * cs.light);
+            float coverage;
+            vec3 through;
+            if (glassShadowLookup(i, coverage, through)) {
+                causticFactor = coverage * cs.light * through + (1.0 - coverage) * (vec3(1.0) + cs.clear * cs.light);
             } else {
                 causticFactor = cs.clear * (vec3(1.0) + cs.light)
                                           + cs.behind * cs.light

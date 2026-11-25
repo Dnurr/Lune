@@ -141,7 +141,7 @@ bool tracePhoton(vec3 P, vec3 N, float ior, vec4 front2, vec4 front3, out vec3 h
     float F2 = F0 + (1.0 - F0) * pow(1.0 - dot(t2, Nb), 5.0);
 
     vec3 sigma = -log(max(front2.rgb, vec3(1e-4))) / front3.x;
-    vec3 absorbed = exp(-sigma * L);
+    vec3 absorbed = viewOptions.x > 0.5 ? exp(-sigma * L) : vec3(1.0);
 
     float sFront = 0.0;
     float sBack = -1.0;

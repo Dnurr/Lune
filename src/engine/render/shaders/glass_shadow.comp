@@ -68,25 +68,122 @@ void lightRay(vec3 p, int k, int s, int n, float rotation, out vec3 dir, out flo
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Glass shadows (Author). See "Glass shadows, traced" in docs/materials.md.
-// ---------------------------------------------------------------------------------------------
-
-bool glassBlocks(vec3 p, int k)
-{
-    vec3 dir = vec3(0.0);
-    if (shadowLight[k].w > 0.5) dir = shadowLight[k].xyz - p;
-    else dir = -shadowLight[k].xyz;
-    Hit h;
-    return traceGlass(Ray(p, normalize(dir)), 1e-3, shadowLight[k].w == 1 ? length(dir) : 1e30, h);
-}
-
 // View k's answer for the surface point p (see glassShadow above): rgb the light let through
 // along the rays that cross glass, a the fraction of the rays that do.
 // Stand-in until it traces shadowLightSize[k].y rays with lightRay(): glassBlocks()'s one ray.
+
+const int GLASS_LAMBDAS = 4;
+
+bool traceGlassAll(Ray r, float tMax, float lambda[GLASS_LAMBDAS],
+                   inout float tau[GLASS_LAMBDAS], inout float fresnel)
+{
+    bool crossed = false;
+    vec3 invWorld = 1.0 / r.dir;
+    for (int i = 0; i < int(rayInstanceCount.x); i++)
+    {
+        float tBox;
+        if (!intersectBox(r.origin, invWorld, rayInstances[i].lo.xyz, rayInstances[i].hi.xyz, tMax, tBox)) continue;
+
+        float ior = rayInstances[i].material0.a;
+        float f0 = (ior - 1.0) / (ior + 1.0); f0 *= f0;
+        vec3 cAtt = spectralCoefficients(rayInstances[i].material0.rgb);
+        float d = max(rayInstances[i].material1.y, 1e-4);
+        float sigma[GLASS_LAMBDAS];
+        for (int j = 0; j < GLASS_LAMBDAS; j++)
+            sigma[j] = -log(max(spectralEval(cAtt, lambda[j]), 1e-4)) / d;
+
+        Ray ro = toObject(i, r);
+        vec3 inv = 1.0 / ro.dir;
+
+        int stack[BVH_STACK];
+        int sp = 0;
+        stack[sp++] = int(rayInstances[i].info.x);
+
+        while (sp > 0)
+        {
+            BvhNode n = bvhNodes[stack[--sp]];
+
+            float tNode;
+            if (!intersectBox(ro.origin, inv, n.lo.xyz, n.hi.xyz, tMax, tNode)) continue;
+
+            if (nodeCount(n) > 0)
+            {
+                for (int k = 0; k < nodeCount(n); k++)
+                {
+                    vec3 p0, p1, p2, n0, n1, n2;
+                    triangleAt(nodeFirst(n) + k, p0, p1, p2, n0, n1, n2);
+                    float t;
+                    vec2 uv;
+                    if (intersectTriangle(ro, p0, p1, p2, 1e-3, tMax, t, uv))
+                    {
+                        crossed = true;
+                        vec3 faceN = cross(p1 - p0, p2 - p0);
+                        float s = dot(ro.dir, faceN) > 0.0 ? 1.0 : -1.0;
+                        for (int j = 0; j < GLASS_LAMBDAS; j++)
+                            tau[j] += s * sigma[j] * t;
+                        float c = abs(dot(r.dir, normalToWorld(i, faceN)));
+                        fresnel *= 1.0 - (f0 + (1.0 - f0) * pow(1.0 - c, 5.0));
+                    }
+                }
+            }
+            else
+            {
+                if (sp + 2 <= BVH_STACK)
+                {
+                    stack[sp++] = nodeFirst(n) + 1;
+                    stack[sp++] = nodeFirst(n);
+                }
+            }
+        }
+    }
+    return crossed;
+}
+
 vec4 glassTransmittance(vec3 p, int k, ivec2 pixel)
 {
-    return vec4(1.0, 1.0, 1.0, glassBlocks(p, k) ? 1.0 : 0.0);
+    int n       = max(int(shadowLightSize[k].y), 1);
+    float noise = pixelNoise(pixel);
+    float rot   = 6.2831853 * noise;
+
+    int crossed = 0;
+    vec3 xyz    = vec3(0.0);
+    vec3 white  = vec3(0.0);
+
+    for (int s = 0; s < n; s++)
+    {
+        vec3 dir;
+        float tMax;
+        lightRay(p, k, s, n, rot, dir, tMax);
+
+        float lambda[GLASS_LAMBDAS];
+        float tau[GLASS_LAMBDAS];
+
+        for (int j = 0; j < GLASS_LAMBDAS; j++)
+        {
+            lambda[j] = 360.0 + 470.0 * (float(j) + fract(noise + 0.618034 * float(s))) / float(GLASS_LAMBDAS);
+            tau[j]    = 0.0;
+        }
+
+        float fresnel = 1.0;
+        bool hitGlass = traceGlassAll(Ray(p, dir), tMax, lambda, tau, fresnel);
+        if (!hitGlass) continue;
+        
+        for (int j = 0; j < GLASS_LAMBDAS; j++) tau[j] = max(tau[j], 0.0);
+
+        crossed++;
+
+        for (int j = 0; j < GLASS_LAMBDAS; j++)
+        {
+            vec4 cie = spectralCieAt(lambda[j]);
+            xyz += cie.xyz * cie.w * fresnel * exp(-tau[j]);
+            white += cie.xyz * cie.w;
+        }
+    }
+
+    if (crossed == 0) return vec4(1.0, 1.0, 1.0, 0.0);
+    vec3 rgb = (XYZ_TO_LINEAR_SRGB * xyz) / max(XYZ_TO_LINEAR_SRGB * white, vec3(1e-6));
+
+    return vec4(max(rgb, vec3(0.0)), float(crossed) / float(n));
 }
 
 void main()
