@@ -17,13 +17,21 @@ layout(location = 0) out vec2 v_corner;      // -1..1 across the quad: the spher
 layout(location = 1) out vec3 v_centerView;  // the sphere's center in view space
 layout(location = 2) out float v_radius;     // its radius (world units)
 
+// The share of a particle's life its drop takes to grow to full size, and to shrink away.
+const float GROW_IN = 0.1;
+const float SHRINK_OUT = 0.15;
+
 void main()
 {
     const vec2 corners[6] = vec2[](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0),
                                    vec2(-1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0));
     vec2 corner = corners[gl_VertexIndex];
     v_corner = corner;
-    v_radius = liquid.x > 0.0 ? liquid.x : 0.5 * extra.x;
+    // The drop grows from nothing as the particle is born and shrinks away before it dies: a drop
+    // appearing or vanishing at full size would pop a bump into the surface in one frame.
+    float life = clamp(position.w / max(velocity.w, 1e-4), 0.0, 1.0);
+    float grow = smoothstep(0.0, GROW_IN, life) * (1.0 - smoothstep(1.0 - SHRINK_OUT, 1.0, life));
+    v_radius = (liquid.x > 0.0 ? liquid.x : 0.5 * extra.x) * grow;
     v_centerView = (view * vec4(position.xyz, 1.0)).xyz;
     if (position.w >= velocity.w || v_radius <= 0.0) { // dead: outside the clip volume, nothing drawn
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
