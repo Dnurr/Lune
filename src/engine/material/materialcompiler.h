@@ -101,6 +101,11 @@ QString insertInto(const QString &fragmentSource, const QString &code);
 // Empty if the markers are missing.
 QString shadowSource(const QString &fragmentSource, const QString &code, const QString &shadowMain);
 
+// `source` with each `#include "name"` line replaced by read(name) (one level: the included
+// files include nothing). For the runtime compile of mesh.frag, which has no file to resolve
+// includes against (the build's qsb does): `read` gives the shader sources by name.
+QString expandIncludes(const QString &source, const std::function<QString(const QString &)> &read);
+
 // Value of an input: its own, or the type's default.
 QVariant inputValue(const GraphNode &node, const PortDesc &port);
 } // namespace MaterialCompiler

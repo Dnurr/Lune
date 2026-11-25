@@ -7,7 +7,6 @@
 
 #include <QColor>
 #include <QFile>
-#include <QRegularExpression>
 #include <rhi/qrhi.h>
 #include <rhi/qshaderbaker.h>
 
@@ -190,6 +189,7 @@ void Renderer::initialize(QRhi *rhi, QRhiRenderTarget *target)
         m_ibl.initialize(m_rhi);
         m_post.initialize(m_rhi);
         m_particles.initialize(m_rhi);
+        m_liquids.initialize(m_rhi);
         m_fluids.initialize(m_rhi);
         m_shadows.initialize(m_rhi);
         m_rays.initialize(m_rhi);
@@ -330,6 +330,7 @@ void Renderer::createSizeDependentResources()
     }
     m_particles.setSceneDistance(m_distanceTex.get());
     m_fluids.setSceneDistance(m_distanceTex.get());
+    m_liquids.resize(m_pixelSize);
 
     // Refraction: the opaque scene's color (mips: as many as the size allows) and the far
     // side of closed blend meshes, with a depth buffer of its own.
@@ -498,6 +499,7 @@ void Renderer::createPipelines(QRhiRenderTarget *target)
     m_displayPipe = pipeline(fullscreen, QStringLiteral("display.frag"), m_displaySrb.get(), m_ldrRp.get(), 1);
     m_post.createPipelines(fullscreen);
     m_particles.createPipelines(m_sceneKeepRp.get(), 1);
+    m_liquids.createPipelines(m_sceneKeepRp.get());
     m_fluids.createPipelines(m_sceneKeepRp.get(), 1);
     m_fluids.createShadowPipeline(m_shadows.translucencyRenderPass());
     // The far side of closed blend meshes (refraction): mesh.vert with the entity uniforms
@@ -542,6 +544,7 @@ void Renderer::release()
     m_sceneColorTex.reset();
     m_mipSampler.reset();
     m_particles.release();
+    m_liquids.release();
     m_fluids.release();
     m_distancePipe.reset();
     m_distanceSrb.reset();
@@ -785,20 +788,13 @@ QShader Renderer::compileFragment(const QString &source, const QString &name, QS
     return withReflectedMemberNames(shader);
 }
 
-// #include "name" lines replaced by :/shadersrc/name (one level: the included files include
-// nothing). The runtime compile has no file to resolve them against; the build's (qsb) does.
+// mesh.frag's includes, from the shader sources in the resources (:/shadersrc/).
 static QString expandIncludes(const QString &source)
 {
-    static const QRegularExpression include(QStringLiteral("^#include \"([^\"]+)\"[^\n]*$"),
-                                            QRegularExpression::MultilineOption);
-    QString out = source;
-    QRegularExpressionMatch m;
-    while ((m = include.match(out)).hasMatch()) {
-        QFile f(QStringLiteral(":/shadersrc/") + m.captured(1));
-        const QString text = f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
-        out.replace(m.capturedStart(), m.capturedLength(), text);
-    }
-    return out;
+    return MaterialCompiler::expandIncludes(source, [](const QString &name) {
+        QFile f(QStringLiteral(":/shadersrc/") + name);
+        return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+    });
 }
 
 Renderer::MaterialShader &Renderer::materialShader(const QString &code)
@@ -1526,6 +1522,30 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
         m_particles.sort(cb, eye, -back.toVector3D().normalized());
     }
     m_particles.prepareDraw(rub, m_rhi->clipSpaceCorrMatrix() * viewProj, camera.view(), eye, m_pixelSize, m_seconds);
+    {
+        // The liquids: the Renderer's maps and blocks they read, the camera.
+        LiquidRenderer::SceneInputs in;
+        in.sceneDistance = m_distanceTex.get();
+        in.sceneColor = m_sceneColorTex.get();
+        in.sceneColorSampler = m_mipSampler.get();
+        in.lights = m_lightsUbuf.get();
+        in.environment = m_envUbuf.get();
+        in.irradiance = m_ibl.irradiance();
+        in.irradianceSampler = m_ibl.irradianceSampler();
+        in.prefiltered = m_ibl.prefiltered();
+        in.cubeSampler = m_ibl.cubeSampler();
+        in.spectralCie = m_spectral.cie();
+        in.spectralTable = m_spectral.table();
+        in.spectralSampler = m_spectral.sampler();
+        m_liquids.setSceneInputs(in);
+        LiquidRenderer::Camera c;
+        c.view = camera.view();
+        c.projection = camera.projection(aspect);
+        c.eye = eye;
+        c.nearPlane = camera.nearPlane;
+        c.farPlane = camera.farPlane;
+        m_liquids.prepare(rub, particles ? m_particles.liquids() : std::vector<ParticleSystem::LiquidEmitter>(), c);
+    }
     m_stats.emitters = m_particles.emitterCount();
     m_stats.particles = m_particles.particleCount();
     m_stats.particleSteps = m_particles.stepsLastFrame();
@@ -1573,7 +1593,7 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
     m_stats.fluidSteps = m_fluids.stepsLastFrame();
     m_stats.fluidCache = m_fluids.cacheBytes();
     m_stats.drawCalls += m_stats.fluids;
-    const bool particlePass = m_stats.emitters > 0 || m_stats.fluids > 0;
+    const bool particlePass = m_stats.emitters > 0 || m_stats.fluids > 0 || m_liquids.active();
     // Blend surfaces refract the opaque scene: it's copied (and its depth turned into view
     // depth) before they're drawn.
     const bool refraction = !wireOnly && std::any_of(surfaces.begin(), surfaces.end(),
@@ -1584,7 +1604,7 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
         rub->updateDynamicBuffer(m_distanceUbuf.get(), 0, 16, planes);
         m_stats.drawCalls += 1;
     }
-    m_stats.renderPasses += (particlePass ? 1 : 0) + (distancePass ? 1 : 0) + (refraction ? 2 : 0);
+    m_stats.renderPasses += (particlePass ? 1 : 0) + (distancePass ? 1 : 0) + (refraction ? 2 : 0) + m_liquids.passCount();
     if (refraction)
         m_stats.drawCalls += int(backFaces.size());
     {
@@ -1668,7 +1688,17 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
             fullscreen(m_distancePipe.get(), m_distanceSrb.get(), m_pixelSize);
             cb->endPass();
         }
+        if (m_liquids.active()) {
+            // Liquids: their surface (depth, thickness, smoothing), then what they refract (the
+            // scene so far, see-through meshes included, with mips), composited first in the pass.
+            m_liquids.render(cb);
+            QRhiResourceUpdateBatch *copy = m_rhi->nextResourceUpdateBatch();
+            copy->copyTexture(m_sceneColorTex.get(), m_sceneTex.get());
+            copy->generateMips(m_sceneColorTex.get());
+            cb->resourceUpdate(copy);
+        }
         cb->beginPass(m_sceneKeepRt.get(), black, { 1.0f, 0 });
+        m_liquids.shade(cb);
         m_fluids.draw(cb, fullViewport);
         m_particles.draw(cb, fullViewport);
         cb->endPass();

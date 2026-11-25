@@ -61,6 +61,7 @@ add_library(lune_engine STATIC
     src/engine/render/imagerender.cpp
     src/engine/render/postprocess.cpp
     src/engine/render/particles.cpp
+    src/engine/render/liquids.cpp
     src/engine/render/fluids.cpp
     src/engine/render/shadernames.cpp
     src/engine/render/spectraltables.cpp
@@ -232,6 +233,11 @@ qt6_add_shaders(Lune "compute_shaders"
         src/engine/render/shaders/caustic_trace.comp
         src/engine/render/shaders/glass_shadow.comp
         src/engine/render/shaders/glass_shadow_upsample.comp
+        src/engine/render/shaders/liquid_sphere.vert
+        src/engine/render/shaders/liquid_depth.frag
+        src/engine/render/shaders/liquid_thickness.frag
+        src/engine/render/shaders/liquid_smooth.frag
+        src/engine/render/shaders/liquid_shade.frag
 )
 
 if(WIN32)

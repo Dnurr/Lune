@@ -2,12 +2,21 @@
 
 #include <cmath>
 
+namespace
+{
+float linearChannel(float c)
+{
+    return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+}
+} // namespace
+
 namespace ParticleGraph
 {
 Compiled compile(const NodeGraph &graph, const NodeLibrary &library)
 {
     Compiled result;
     std::vector<quint64> objects;
+    Liquid liquid;
     // Built-in nodes: their statements.
     const BuiltinNode builtin = [&](const GraphNode &node, const NodeType &type,
                                     const std::function<QString(const PortDesc &)> &input) -> QString {
@@ -18,6 +27,21 @@ Compiled compile(const NodeGraph &graph, const NodeLibrary &library)
                                   "    for (uint i = s.forces.x; i < s.forces.x + s.forces.y; ++i)\n"
                                   "        %1 += forceAcceleration(forces[i], p, time);\n")
                 .arg(out, input(*type.input(QStringLiteral("acceleration"))));
+        }
+        if (type.id == QLatin1String("to_liquid")) {
+            // its settings stay on the CPU (LiquidRenderer); the acceleration passes through
+            auto value = [&](const char *port) {
+                return MaterialCompiler::inputValue(node, *type.input(QString::fromLatin1(port)));
+            };
+            liquid.enabled = true;
+            liquid.radius = qMax(0.0f, value("radius").toFloat());
+            liquid.ior = qMax(1.0f, value("ior").toFloat());
+            const QVector3D c = value("attenuationColor").value<QVector3D>();
+            liquid.attenuationColor = QVector3D(linearChannel(c.x()), linearChannel(c.y()), linearChannel(c.z()));
+            liquid.attenuationDistance = qMax(1e-3f, value("attenuationDistance").toFloat());
+            liquid.smoothing = qMax(0.0f, value("smoothing").toFloat());
+            return QStringLiteral("    vec3 %1 = %2;\n")
+                .arg(var("result"), input(*type.input(QStringLiteral("acceleration"))));
         }
         if (type.id == QLatin1String("object")) {
             const int slot = int(objects.size());
@@ -55,6 +79,7 @@ Compiled compile(const NodeGraph &graph, const NodeLibrary &library)
     }
     result.params = g.params;
     result.objects = objects;
+    result.liquid = liquid;
     result.code = QStringLiteral("// Generated from the emitter's node graph.\n") + library.source()
         + QStringLiteral("\nvec3 graphAcceleration(Particle p, Step s, float time)\n{\n") + g.body
         + QStringLiteral("    return %1;\n}\n").arg(g.outputInputs.at(QStringLiteral("acceleration")));

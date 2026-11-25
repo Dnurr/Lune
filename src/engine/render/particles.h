@@ -74,8 +74,18 @@ public:
     // draw reads). A compute pass; after simulate(), outside any render pass. Additive emitters
     // need no order and aren't sorted.
     void sort(QRhiCommandBuffer *cb, const QVector3D &eye, const QVector3D &forward);
-    // Draws every emitter, inside the scene pass (depth tested, not written).
+    // Draws every emitter, inside the scene pass (depth tested, not written). Liquid emitters
+    // (a To Liquid node in their graph) aren't drawn here: LiquidRenderer draws liquids().
     void draw(QRhiCommandBuffer *cb, const QRhiViewport &viewport);
+    // The emitters whose graph has a To Liquid node, with particles this frame (after simulate()).
+    struct LiquidEmitter
+    {
+        EntityId id;
+        QRhiBuffer *particles = nullptr; // capacity * ParticleSize, the Particle of particles.comp
+        int capacity = 0;
+        ParticleGraph::Liquid liquid;
+    };
+    std::vector<LiquidEmitter> liquids() const;
     // The scene's view depth per pixel (Renderer's distance pass), sampled by particle.frag for
     // soft particles; null where the depth can't be sampled (a stand-in is bound, DrawBuf.soft.x = 0).
     void setSceneDistance(QRhiTexture *texture);

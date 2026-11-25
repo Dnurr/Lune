@@ -119,6 +119,30 @@ NodeType objectNode()
     return t;
 }
 
+// The particles as a liquid (LiquidRenderer): in the chain like a force, the acceleration
+// passes through unchanged; its settings say how the particles are drawn: as one smooth
+// surface of drops instead of sprites. Settings, not inputs: they never reach the simulation.
+NodeType toLiquidNode()
+{
+    NodeType t;
+    t.id = QStringLiteral("to_liquid");
+    t.title = QStringLiteral("To Liquid");
+    t.category = QStringLiteral("Liquid");
+    t.builtin = true;
+    // the drops' radius (world units); 0: half each particle's size
+    PortDesc radius { QStringLiteral("radius"), PortType::Float, false, false, 0.05f, 0.0, 0.5, true };
+    PortDesc ior { QStringLiteral("ior"), PortType::Float, false, false, 1.33f, 1.0, 2.0, true };
+    // the color light takes on after attenuationDistance inside (world units), as the materials'
+    PortDesc attenuationColor { QStringLiteral("attenuationColor"), PortType::Vec3, true, false, QVector3D(0.55f, 0.85f, 0.95f) };
+    PortDesc attenuationDistance { QStringLiteral("attenuationDistance"), PortType::Float, false, false, 0.5f, 0.01, 10.0, true };
+    // how much the drops melt into one surface: the smoothing filter's width, in drop radii
+    PortDesc smoothing { QStringLiteral("smoothing"), PortType::Float, false, false, 1.0f, 0.0, 4.0, true };
+    t.inputs = { { QStringLiteral("acceleration"), PortType::Vec3, false, true, QVector3D() },
+                 radius, ior, attenuationColor, attenuationDistance, smoothing };
+    t.outputs = { { QStringLiteral("result"), PortType::Vec3, false, true, QVector3D() } };
+    return t;
+}
+
 // "expr(...)" in a @param spec: removed from `spec`, its content returned (parentheses
 // may nest). Empty if there's none.
 QString takeExpression(QString &spec, QString *error)
@@ -314,6 +338,7 @@ NodeLibrary::NodeLibrary(const QString &glslSource, Kind kind)
     if (kind == Kind::Particle) {
         m_types.push_back(sceneForcesNode());
         m_types.push_back(objectNode());
+        m_types.push_back(toLiquidNode());
         m_types.push_back(particleOutputNode());
     } else {
         m_types.push_back(outputNode());

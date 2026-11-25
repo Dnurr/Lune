@@ -61,9 +61,20 @@ Entity at(const Entity &e, double frame)
     return copy;
 }
 
+// The emitter without its To Liquid nodes' settings: how the particles look, not where they go.
+std::optional<ParticleEmitter> simulated(const std::optional<ParticleEmitter> &emitter)
+{
+    std::optional<ParticleEmitter> e = emitter;
+    if (e)
+        for (GraphNode &n : e->graph.nodes)
+            if (n.type == QLatin1String("to_liquid"))
+                n.values.clear();
+    return e;
+}
+
 bool sameSimulation(const Entity &a, const Entity &b)
 {
-    return a.emitter == b.emitter && a.transform == b.transform && a.animation == b.animation;
+    return simulated(a.emitter) == simulated(b.emitter) && a.transform == b.transform && a.animation == b.animation;
 }
 
 bool sameForces(const std::vector<Entity> &a, const std::vector<Entity> &b)
@@ -735,13 +746,26 @@ void ParticleSystem::sort(QRhiCommandBuffer *cb, const QVector3D &eye, const QVe
     cb->endComputePass();
 }
 
+std::vector<ParticleSystem::LiquidEmitter> ParticleSystem::liquids() const
+{
+    std::vector<LiquidEmitter> out;
+    if (!m_supported)
+        return out;
+    for (const auto &[id, e] : m_emitters) {
+        // a graph that doesn't compile runs on the default shader, and draws as sprites
+        if (e.particles && e.stepsDone > 0 && e.seen && e.pipeline && e.graph.liquid.enabled)
+            out.push_back({ id, e.particles.get(), e.capacity, e.graph.liquid });
+    }
+    return out;
+}
+
 void ParticleSystem::draw(QRhiCommandBuffer *cb, const QRhiViewport &viewport)
 {
     if (!m_supported || !m_additivePipe)
         return;
     for (auto &[id, e] : m_emitters) {
-        if (!e.particles || e.stepsDone <= 0 || !e.drawSrb)
-            continue;
+        if (!e.particles || e.stepsDone <= 0 || !e.drawSrb || e.graph.liquid.enabled)
+            continue; // liquids: LiquidRenderer draws them
         cb->setGraphicsPipeline(e.blend == ParticleEmitter::Additive ? m_additivePipe.get() : m_alphaPipe.get());
         cb->setViewport(viewport);
         cb->setShaderResources(e.drawSrb.get());

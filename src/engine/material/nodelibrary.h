@@ -27,7 +27,7 @@
 // inputs are the fields of the Surface struct in mesh.frag.
 //
 // The same reader serves particle graphs (Kind::Particle, particle_nodes.glsl): there the
-// built-in nodes are the Particle Output, Scene Forces and Object (engine/material/
+// built-in nodes are the Particle Output, Scene Forces, Object and To Liquid (engine/material/
 // particlegraph.h), and inputs may take `expr()`s of the particle being simulated.
 enum class PortType
 {
@@ -103,7 +103,7 @@ public:
     enum class Kind
     {
         Material, // built in: Material Output
-        Particle, // built in: Particle Output, Scene Forces, Object
+        Particle, // built in: Particle Output, Scene Forces, Object, To Liquid
     };
 
     // Parses node types out of GLSL source (see above) and adds the built-in nodes of the

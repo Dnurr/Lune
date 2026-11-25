@@ -648,6 +648,44 @@ Entities with a **Particle Emitter** component (`ParticleEmitter` in `entity.h`)
 - **Stats.** The overlay shows the particles alive (estimated from the emission: born within
   a lifetime, at most the buffer), the emitters and the steps simulated in the last frame.
 
+## Liquids
+
+A particle graph with a **To Liquid** node in its chain (between the forces and the Particle
+Output, like Houdini's particles into a FLIP fluid) draws its particles as a liquid instead of
+sprites: one smooth surface of drops that refracts and absorbs what's behind it.
+`demos/liquid_vortex.lune` is the vortex of `particle_nodes.glsl` turned into water. The
+particles still don't interact (each follows the forces on its own), so the motion is the
+graph's, not a fluid solver's; the node is where one would plug in.
+
+**The node** (`toLiquidNode()` in `nodelibrary.cpp`, compiled by `ParticleGraph`): the
+acceleration passes through unchanged; its settings are fixed values, not inputs, kept on the
+CPU in `ParticleGraph::Liquid`: `radius` (the drops', world units; 0 = half each particle's
+size), `ior`, `attenuationColor` and `attenuationDistance` (as the materials'), `smoothing`
+(the smoothing filter's width in drop radii). Editing them never simulates again
+(`sameSimulation()` ignores them). A graph that doesn't compile runs on the default shader and
+draws as sprites.
+
+**The passes** (`LiquidRenderer`, `engine/render/liquids.*`; screen-space fluid rendering),
+after the scene pass and the distance pass, before the particles:
+
+| Pass | Target | Shaders | What |
+|---|---|---|---|
+| Depth | `liquidDepth` R32F + its own depth buffer | `liquid_sphere.vert` + `liquid_depth.frag` | Every particle a sphere, a camera-facing quad whose fragments find its surface (impostors): the nearest sphere's view depth (0: no liquid), dropped behind the meshes (`sceneDistance`), `gl_FragDepth` from `windowDepth()`. |
+| Thickness | `liquidThickness` R16F, added (one / one) | `liquid_sphere.vert` + `liquid_thickness.frag` | Each sphere's chord along the view ray, `2 r sqrt(1 - c^2)`: how much liquid the ray crosses. |
+| Smoothing | two R32F maps, ping-pong | `fullscreen.vert` + `liquid_smooth.frag` (Author) | `SmoothPasses` (4) passes alternating horizontal and vertical (`smoothDir`, one `SmoothBuf` entry per pass through a dynamic offset): the spheres melt into one surface. |
+| (copy) | `sceneColor` with mips | | The scene so far, see-through meshes included: what the liquid refracts. |
+| Shade | the scene (kept), first in the particle pass | `fullscreen.vert` + `liquid_shade.frag` (Author) | Where the smoothed depth isn't 0, the liquid's color replaces the scene's. |
+
+`liquid.glsl` holds the block every pass shares (`LiquidBuf`: camera, projection, screen size,
+the node's settings) and the lookups between pixels and view space: `viewPosition(pixel,
+depth)`, `pixelOf(viewPos)`, `windowDepth(viewPos)`. `liquid_shade.frag` also gets mesh.frag's
+lights and environment blocks and maps (bindings 1..4), the spectral tables (`spectral.glsl`)
+and `liquidNormal()`, the surface's normal from the smoothed depth. All the liquid emitters
+share one surface with the first one's settings.
+
+Cost on the RTX 4070 Super at 1080p: the whole `liquid_vortex.lune` frame, 7860 particles a
+second living 1 s, about 5 ms of GPU with the stand-ins.
+
 ## Fluids
 
 Entities with a **Fluid Volume** component (`FluidVolume` in `entity.h`) hold a box of gas

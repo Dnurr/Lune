@@ -1,5 +1,6 @@
 #include "materialcompiler.h"
 
+#include <QRegularExpression>
 #include <algorithm>
 #include <functional>
 
@@ -211,4 +212,15 @@ QString shadowSource(const QString &fragmentSource, const QString &code, const Q
         return QString();
     return fragmentSource.left(begin) + code + QLatin1Char('\n') + shadowMain;
 }
+QString expandIncludes(const QString &source, const std::function<QString(const QString &)> &read)
+{
+    static const QRegularExpression include(QStringLiteral("^#include \"([^\"]+)\"[^\n]*$"),
+                                            QRegularExpression::MultilineOption);
+    QString out = source;
+    QRegularExpressionMatch m;
+    while ((m = include.match(out)).hasMatch())
+        out.replace(m.capturedStart(), m.capturedLength(), read(m.captured(1)));
+    return out;
+}
+
 } // namespace MaterialCompiler

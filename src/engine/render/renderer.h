@@ -18,6 +18,7 @@
 #include "fluids.h"
 #include "iblmaps.h"
 #include "particles.h"
+#include "liquids.h"
 #include "postprocess.h"
 #include "shadowmaps.h"
 #include "spectraltables.h"
@@ -338,6 +339,7 @@ private:
 
     PostProcessor m_post; // post-processing targets and passes
     ParticleSystem m_particles; // emitters' buffers, simulation and draws
+    LiquidRenderer m_liquids;   // the liquid emitters (To Liquid), as one refracting surface
     FluidSystem m_fluids;       // fluid volumes' grids, solver passes and draws
 
     // Offscreen targets:

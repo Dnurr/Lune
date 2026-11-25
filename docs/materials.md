@@ -627,6 +627,57 @@ the shadow's edge widens with the light's `size` and a colored glass (attenuatio
 its shadow, deeper where the glass is thicker; off, the old shadow. Then
 `compare_mitsuba.py` on `demos/glass_caustics.lune` with each.
 
+### Liquids (Author)
+
+The renderer side is in [rendering.md](rendering.md#liquids). Two pieces: the smoothing filter,
+which turns the spheres into one surface, and the shading, which makes it water.
+
+#### 1. `smoothDepth(pixel)` in `liquid_smooth.frag`
+A bilateral filter along `smoothDir` (one pixel, horizontal or vertical: the passes alternate,
+so two of them make a 2D filter). Per pixel:
+
+- `d0 = texelFetch(depthIn, pixel, 0).r`; 0 means no liquid: return 0 (the silhouette must not
+  grow into the background);
+- the filter's radius in pixels: `smoothing` drop radii at this depth. One world unit at view
+  depth `d0` spans `screen.y / (2 * d0 * projInfo.y)` pixels, so
+  `R = liquid.w * radius * screen.y / (2.0 * d0 * projInfo.y)`, clamped to about 24 pixels
+  (`radius` = `liquid.x`, or a typical particle size when it's 0);
+- for `k` from `-R` to `R`: `dk = texelFetch(depthIn, pixel + ivec2(smoothDir.xy) * k, 0).r`,
+  skipped if 0; weight `exp(-k^2 / (2 sigma^2))` (spatial, `sigma = R / 2`) times
+  `exp(-(dk - d0)^2 / (2 sigmaR^2))` (range: neighbors much nearer or farther are another part
+  of the liquid; `sigmaR` about two drop radii);
+- return `sum(w * dk) / sum(w)`.
+
+The range weight keeps separate streams from merging into each other. A known refinement is
+the *narrow-range filter* (Truong and Yuksel 2018): instead of only weighting far neighbors
+down, clamp `dk` to `d0 +- threshold` first, which keeps the surface from shrinking at its
+edges.
+
+#### 2. `shadeLiquid(pixel, depth)` in `liquid_shade.frag`
+The stand-in has the frame: `N` (world normal from `liquidNormal()`), `P`, `V`, the thickness,
+the Fresnel mix with the environment. What's missing is what makes it water:
+
+- **Refraction.** `T = refract(-V, N, 1.0 / ior)`; the point the ray reaches behind the surface,
+  approximately `P + T * thickness` (the liquid's far side), seen through the screen: its view
+  position `(view * vec4(..., 1.0)).xyz`, then `pixelOf()`. Read `sceneColor` there with
+  `textureLod(sceneColor, uv, 0.0)` (`uv = pixel * screen.zw`). If that pixel is outside the
+  screen, or `sceneDistance` there is nearer than the liquid (an object in front), fall back
+  to the straight pixel.
+- **Absorption per wavelength**, as the glass's: uplift `attenuation.rgb`
+  (`spectralCoefficients()`), `sigma(lambda) = -log(max(spectralEval(c, lambda), 1e-4)) /
+  liquid.z`, `T(lambda) = exp(-sigma(lambda) * thickness)`; the scene behind uplifted too, as
+  mesh.frag's spectral refraction does, and both summed through `spectralCieAt()` into XYZ, then
+  `XYZ_TO_LINEAR_SRGB`. Deep water then shifts in hue, not only in darkness.
+- **Dispersion** (optional, the spectral showcase): a slightly different `ior` per wavelength
+  (`Cauchy()` as in mesh.frag) gives each wavelength its own refracted pixel: the edges of the
+  cubes seen through the vortex split into colors.
+- **Lights** (optional): `lights[]` and `lightCount.x` are there, with mesh.frag's layout: a GGX
+  highlight with a small roughness makes the surface read as wet.
+
+To check it, render `demos/liquid_vortex.lune` (or play it): after the smoothing the drops are
+one surface with soft bumps; after the refraction the cubes behind the vortex bend and swirl
+with it, deeper blue where it's thicker.
+
 ### Normal maps
 
 Meshes carry a tangent per vertex (from the glTF file, or computed from the UVs), and

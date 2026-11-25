@@ -40,10 +40,12 @@ void node_bad(mat3 m, out float result) { result = m[0][0]; }
 void node_broken(float a, out float result) { result = a; }
 )");
 
+// A shader source, with its includes expanded as the Renderer does for the runtime compile.
 QString readSource(const QString &name)
 {
     QFile f(QStringLiteral(LUNE_SOURCE_DIR "/src/engine/render/shaders/") + name);
-    return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+    const QString source = f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+    return MaterialCompiler::expandIncludes(source, readSource);
 }
 
 // Compiles generated material code inside the real mesh.frag, for Vulkan and Direct3D.
