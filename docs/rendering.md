@@ -421,10 +421,27 @@ internal bounces, glass behind glass). `RayScene` (`rayscene.h`) holds them in t
 - **Top:** the instances of the frame, uploaded every frame. For each one: which tree, its
   matrices (`worldToObject`, `objectToWorld`), its world bounds, its material's values (the
   Material Output's unlinked values: attenuation, ior, transmission, distance, dispersion,
-  roughness). Up to `MaxInstances` (64).
+  roughness, base color, metallic, emission; a slot without a node material gets its entity's
+  color, roughness and metallic). Up to `maxInstances()`, set per ray scene.
 
-Which instances go in is the Renderer's choice, by material: the glass slots, the same ones
-that draw into the caustic maps (closed blend meshes with transmission > 0 or linked).
+Which instances go in is the Renderer's choice. It keeps two ray scenes:
+
+- **`m_rays`, the glass** (up to 64): the glass slots, the same ones that draw into the caustic
+  maps (closed blend meshes with transmission > 0 or linked), for the caustics and the traced
+  glass shadows.
+- **`m_sceneRays`, the whole scene** (up to 1024): every visible mesh slot, for the traced
+  render. It's updated only while something traces it, so it costs nothing otherwise; its
+  trees are built the first time a mesh range goes in (CPU, cached per range).
+
+The top level is a plain list: a ray tests every instance's world bounds, then descends into
+the trees whose bounds it crosses. Fine for tens of instances; a tree over the instances is
+the next step for scenes with many objects.
+
+`TraceAlbedo` (`tracealbedo.*`, `trace_albedo.comp`) checks the whole-scene ray scene: with
+`LUNE_TRACE_ALBEDO=<file.png>` (or `.pfm` for linear values) the first frame with a scene shoots
+one ray per pixel from the camera (`traceGlass()`, against every instance) and writes the
+nearest hit's base color, lit plainly from the eye, plus its emission. On `glass_caustics`,
+`materials` and the monkey it matches the rasterized frame's shapes and colors.
 Changing a material only changes the instance list. The trees are rebuilt only for mesh ranges
 that weren't glass before, and then the buffers are uploaded again: `generation()` changes,
 and the binding sets that use them are rebuilt (`CausticMaps::updateTraceBindings()`).
@@ -436,7 +453,7 @@ The layout, as `caustic_trace.comp` declares it (std430, every member a vec4, uv
 | `bvhNodes` (binding 8) | `vec4 lo, hi`: the box; `lo.w` the first child (interior: the children are adjacent) or the first triangle (leaf), `hi.w` the triangle count, 0 for interior (int bits) |
 | `bvhVertices` (9) | `vec4 position, normal`, object space |
 | `bvhTriangles` (10) | `uvec4`: three vertex indices |
-| `rayInstances` (11) | a `uvec4` header (count), then `mat4 worldToObject, objectToWorld; vec4 lo, hi, material0, material1; uvec4 info` (root node, depth, first triangle, count) |
+| `rayInstances` (11) | a `uvec4` header (count), then `mat4 worldToObject, objectToWorld; vec4 lo, hi, material0, material1, material2, material3; uvec4 info` (root node, depth, first triangle, count). `material0` attenuation color + ior, `material1` transmission, attenuation distance, dispersion, roughness, `material2` base color + metallic, `material3` emission |
 
 The shader has the lookups: `nodeFirst()`, `nodeCount()`, `triangleAt()`, `toObject()`, which
 leaves the direction unnormalized so a distance t is the same in both spaces, and
