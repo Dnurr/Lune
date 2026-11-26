@@ -47,7 +47,14 @@ bool createDevice(QVulkanInstance *inst, Device *out, QString *error, QString *l
 // Destroys a device from createDevice() (after the QRhi that imported it).
 void destroyDevice(QVulkanInstance *inst, Device *device);
 
-// Whether `dev` came from createDevice() (and is still alive): ray queries can be used on it.
+// Whether ray queries can be used on `dev`: it came from createDevice() (and is still alive), or
+// VK_LAYER_LUNE_ray_tracing turned them on when Qt created it (the viewport's).
 bool isRayTracingDevice(VkDevice dev);
+
+// Lets the Vulkan devices Qt creates (the viewport's QRhiWidget) have ray queries: enables
+// VK_LAYER_LUNE_ray_tracing (src/vklayer, next to the executable) for this process through the
+// loader's VK_ADD_LAYER_PATH and VK_INSTANCE_LAYERS. Before any Vulkan instance is created
+// (main, after the QApplication). Nothing when disabled() or the layer isn't there.
+void enableViewportLayer();
 } // namespace VkRayTracing
 #endif

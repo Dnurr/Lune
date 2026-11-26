@@ -271,6 +271,18 @@ if(TARGET Vulkan::glslangValidator)
         BASE "${LUNE_RQ_DIR}"
         OPTIONS --no-compress
         FILES "${LUNE_RQ_SPV}")
+
+    # VK_LAYER_LUNE_ray_tracing (src/vklayer): turns on ray queries in the Vulkan device Qt
+    # creates for the viewport, which QRhi can't be asked to do. Next to Lune.exe with its
+    # manifest; Lune enables it for its own process (VkRayTracing::enableViewportLayer).
+    add_library(lune_vk_layer SHARED src/vklayer/lune_vk_layer.cpp)
+    target_link_libraries(lune_vk_layer PRIVATE Vulkan::Headers)
+    set_target_properties(lune_vk_layer PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:Lune>"
+                                                   LIBRARY_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:Lune>")
+    # Lune.exe's folder (single-configuration generator: the build folder).
+    configure_file(src/vklayer/VK_LAYER_LUNE_ray_tracing.json.in
+                   "${CMAKE_CURRENT_BINARY_DIR}/VK_LAYER_LUNE_ray_tracing.json" @ONLY)
+    add_dependencies(Lune lune_vk_layer)
 else()
     message(STATUS "No Vulkan SDK (glslangValidator): the traced render won't use the RT cores")
 endif()

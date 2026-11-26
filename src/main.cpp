@@ -4,12 +4,18 @@
 #include "frontend/editor.h"
 #include "frontend/frameanimationdriver.h"
 #include "frontend/theme/theme.h"
+#include "engine/render/vkraytracing.h"
 
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
     // Where QSettings keeps the editor layout (on Windows: HKEY_CURRENT_USER\Software\Lune\Lune).
     QApplication::setOrganizationName(QStringLiteral("Lune"));
     QApplication::setApplicationName(QStringLiteral("Lune"));
+#ifdef LUNE_VULKAN_RT
+    // The viewport's Vulkan device with ray queries (VK_LAYER_LUNE_ray_tracing): the traced
+    // shading on the RT cores in the viewport too.
+    VkRayTracing::enableViewportLayer();
+#endif
 
     // "Lune.exe --render scene.lune [image.png]": the scene's image, without the editor.
     const QStringList args = QApplication::arguments();

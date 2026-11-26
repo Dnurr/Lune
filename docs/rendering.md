@@ -568,15 +568,26 @@ maps) still run in this mode; leaving them out is an optimization for later.
 
 ### Hardware ray tracing (RT cores)
 
-Image renders of the traced shading (F4, F5, `--render`) trace on the GPU's RT cores when it has
-Vulkan ray queries, whatever backend the viewport uses; elsewhere (no such GPU, no Vulkan SDK at
-build time, the viewport) the compute BVH traces as before. The feasibility study is
+The traced shading traces on the GPU's RT cores when it has Vulkan ray queries: image renders
+(F4, F5, `--render`) whatever backend the viewport uses, and the viewport itself on the Vulkan
+backend. Elsewhere (the viewport on D3D11, D3D12 or OpenGL, a GPU without ray queries, a build
+without the Vulkan SDK) the compute BVH traces as before. The feasibility study is
 [rt-spike.md](rt-spike.md).
 
 - **The device:** `ImageRenderSession::preferHardwareRayTracing()` (set when a view is traced)
   makes `begin()` create a Vulkan device with the acceleration structure and ray query features
   (`VkRayTracing::createDevice`, `vkraytracing.*`) and import it into the QRhi, which QRhi
   can't do for its own devices. `VkRayTracing::isRayTracingDevice()` tells the PathTracer.
+- **The viewport:** `QRhiWidget`'s device is created inside Qt, which enables extensions but never
+  their feature structs and can't import a device. `VK_LAYER_LUNE_ray_tracing`
+  (`src/vklayer/lune_vk_layer.cpp`, `lune_vk_layer.dll` and its manifest next to `Lune.exe`) is
+  a Vulkan layer that adds them in `vkCreateDevice` when the GPU supports them: the ray tracing
+  extensions, `accelerationStructure`, `rayQuery`, `bufferDeviceAddress` (in Qt's Vulkan 1.2
+  features struct when it has one). Valid Vulkan, unlike enabling the extensions alone. `main()`
+  enables it for Lune's process only (`VkRayTracing::enableViewportLayer`: `VK_ADD_LAYER_PATH`,
+  and first in `VK_INSTANCE_LAYERS` so that layers below, validation among them, see the device
+  as created); `isRayTracingDevice()` asks it which devices it changed
+  (`luneLayerIsRayTracingDevice`). Instances older than API 1.2 are left alone.
 - **The shader:** `path_trace.comp` itself, built a second time by glslangValidator with
   `#version 460`, `GL_EXT_ray_query` and `LUNE_RAY_QUERY` (`cmake/rayquery_variant.cmake`, into
   `:/shaders/path_trace_rq.spv`). With `LUNE_RAY_QUERY`, `raytrace.glsl`'s `traceGlass()` is a

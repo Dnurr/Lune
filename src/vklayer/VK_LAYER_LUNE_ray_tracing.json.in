@@ -1,0 +1,11 @@
+{
+    "file_format_version": "1.2.0",
+    "layer": {
+        "name": "VK_LAYER_LUNE_ray_tracing",
+        "type": "GLOBAL",
+        "library_path": ".\\lune_vk_layer.dll",
+        "api_version": "1.3.0",
+        "implementation_version": "1",
+        "description": "Lune: ray queries on the Vulkan devices Qt creates (the viewport)"
+    }
+}

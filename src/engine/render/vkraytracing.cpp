@@ -6,6 +6,10 @@
 #include <rhi/qrhi.h>
 #include <rhi/qrhi_platform.h>
 
+#include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QLibrary>
 #include <QMutex>
 #include <QSet>
 
@@ -46,8 +50,36 @@ bool disabled()
 
 bool isRayTracingDevice(VkDevice dev)
 {
-    QMutexLocker lock(&g_devicesMutex);
-    return dev && g_devices.contains(dev);
+    if (!dev)
+        return false;
+    {
+        QMutexLocker lock(&g_devicesMutex);
+        if (g_devices.contains(dev))
+            return true;
+    }
+    // A device Qt created, given ray queries by the layer (the loader loaded it from here).
+    using IsRayTracingDevice = VkBool32 (*)(VkDevice);
+    static const auto layerQuery = reinterpret_cast<IsRayTracingDevice>(
+        QLibrary::resolve(QCoreApplication::applicationDirPath() + QStringLiteral("/lune_vk_layer"),
+                          "luneLayerIsRayTracingDevice"));
+    return layerQuery && layerQuery(dev);
+}
+
+void enableViewportLayer()
+{
+    if (disabled())
+        return;
+    const QString dir = QCoreApplication::applicationDirPath();
+    if (!QFileInfo::exists(dir + QStringLiteral("/VK_LAYER_LUNE_ray_tracing.json")))
+        return;
+    auto prepend = [](const char *name, const QByteArray &value) {
+        const QByteArray current = qgetenv(name);
+        qputenv(name, current.isEmpty() ? value : value + ';' + current);
+    };
+    prepend("VK_ADD_LAYER_PATH", QDir::toNativeSeparators(dir).toLocal8Bit());
+    // First: the layer nearest the application, so the layers below it (validation) see the
+    // device as it really is created, ray tracing extensions included.
+    prepend("VK_INSTANCE_LAYERS", "VK_LAYER_LUNE_ray_tracing");
 }
 
 bool createDevice(QVulkanInstance *inst, Device *out, QString *error, QString *log)
