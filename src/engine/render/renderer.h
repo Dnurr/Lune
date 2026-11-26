@@ -103,6 +103,12 @@ struct ViewSettings
     // Shading::Traced: the samples per pixel it accumulates, then stops (image renders: what
     // --samples or the viewport ask for).
     int tracedSamples = 1024;
+    // Shading::Traced, against fireflies (both trade a little accuracy for less noise; 0: off,
+    // the exact render, as for comparisons with Mitsuba). tracedClamp: the most light one path
+    // may bring after its first bounce. tracedFilterGlossy: after a diffuse bounce, surfaces
+    // count as at least this rough (light reflected by mirrors onto diffuse surfaces).
+    float tracedClamp = 10.0f;
+    float tracedFilterGlossy = 0.3f;
     DebugView debug = DebugView::None; // Shading::Unlit always uses DebugView::Unlit
 
     bool operator==(const ViewSettings &) const = default;

@@ -33,12 +33,23 @@ private slots:
         s.height = 1440;
         s.folder = QStringLiteral("out/frames");
         s.passes = { QStringLiteral("clay"), QStringLiteral("normals") };
+        s.tracedSamples = 512;
+        s.tracedClamp = 0.0f;
+        s.tracedFilterGlossy = 0.5f;
         const RenderSettings r = RenderSettings::fromJson(s.toJson());
         QCOMPARE(r.viewportSize, false);
         QCOMPARE(r.width, 2560);
         QCOMPARE(r.height, 1440);
         QCOMPARE(r.folder, s.folder);
         QCOMPARE(r.passes, s.passes);
+        QCOMPARE(r.tracedSamples, 512);
+        QCOMPARE(r.tracedClamp, 0.0f);
+        QCOMPARE(r.tracedFilterGlossy, 0.5f);
+
+        ViewSettings v;
+        r.applyTraced(v);
+        QCOMPARE(v.tracedClamp, 0.0f);
+        QCOMPARE(v.tracedFilterGlossy, 0.5f);
     }
 
     void invalidValues()

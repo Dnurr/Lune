@@ -105,8 +105,10 @@ int renderFromCommandLine(const QStringList &arguments)
         }
         args.remove(samplesAt, 2);
     }
+    // --exact: the traced render without its noise options (clamp, glossy filter), for comparisons.
+    const bool exact = args.removeAll(QStringLiteral("--exact")) > 0;
     if (args.isEmpty() || args.size() > 2) {
-        print(stderr, QStringLiteral("Usage: Lune --render scene.lune [image.png | image.pfm] [--samples N]"));
+        print(stderr, QStringLiteral("Usage: Lune --render scene.lune [image.png | image.pfm] [--samples N] [--exact]"));
         return 2;
     }
     CommandLineScene s;
@@ -121,6 +123,9 @@ int renderFromCommandLine(const QStringList &arguments)
         if (samples > 0) {
             v.shading = Shading::Traced;
             v.tracedSamples = samples;
+            s.settings.applyTraced(v);
+            if (exact)
+                v.tracedClamp = v.tracedFilterGlossy = 0.0f;
         }
         return v;
     };

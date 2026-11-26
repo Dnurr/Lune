@@ -27,7 +27,7 @@ void PathTracer::initialize(QRhi *rhi, const RayScene *rays)
     m_size = QSize(1, 1);
     m_samples = 0;
     m_active = false;
-    m_ubuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 96));
+    m_ubuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 112));
     m_ubuf->create();
     m_resolveUbuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 16));
     m_resolveUbuf->create();
@@ -124,7 +124,7 @@ void PathTracer::rebuildBindings()
 }
 
 void PathTracer::prepare(QRhiResourceUpdateBatch *rub, const QMatrix4x4 &viewProj, const QVector3D &eye, const QSize &size,
-                         quint64 sceneHash, int targetSamples)
+                         quint64 sceneHash, int targetSamples, float clamp, float filterGlossy)
 {
     m_active = true;
     m_addThisFrame = false;
@@ -137,16 +137,18 @@ void PathTracer::prepare(QRhiResourceUpdateBatch *rub, const QMatrix4x4 &viewPro
         m_bindingsDirty = true;
         m_samples = 0;
     }
-    if (viewProj != m_viewProj || sceneHash != m_sceneHash) {
+    if (viewProj != m_viewProj || sceneHash != m_sceneHash || clamp != m_clamp || filterGlossy != m_filterGlossy) {
         m_viewProj = viewProj;
         m_sceneHash = sceneHash;
+        m_clamp = clamp;
+        m_filterGlossy = filterGlossy;
         m_samples = 0;
     }
     m_target = qMax(1, targetSamples);
     if (m_samples >= m_target)
         return;
     m_addThisFrame = true;
-    float d[24] = {};
+    float d[28] = {};
     const QMatrix4x4 inv = viewProj.inverted();
     std::memcpy(d, inv.constData(), 16 * sizeof(float));
     d[16] = eye.x();
@@ -154,6 +156,8 @@ void PathTracer::prepare(QRhiResourceUpdateBatch *rub, const QMatrix4x4 &viewPro
     d[18] = eye.z();
     const qint32 f[4] = { m_samples, size.width(), size.height(), MaxBounces };
     std::memcpy(d + 20, f, sizeof(f));
+    d[24] = qMax(0.0f, clamp);        // options.x
+    d[25] = qMax(0.0f, filterGlossy); // options.y
     rub->updateDynamicBuffer(m_ubuf.get(), 0, sizeof(d), d);
     const qint32 r[4] = { m_rhi->isYUpInFramebuffer() ? 1 : 0, 0, 0, 0 };
     rub->updateDynamicBuffer(m_resolveUbuf.get(), 0, sizeof(r), r);

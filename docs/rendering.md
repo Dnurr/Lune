@@ -551,6 +551,14 @@ scene (`m_sceneRays`, see [Ray tracing](#ray-tracing)), the **Traced** shading
   with N samples per pixel (`.pfm`: linear radiance, for the comparisons with Mitsuba; `.png`:
   with the scene's exposure and tonemapping). Without `--samples`, a scene saved with the Traced
   shading renders traced with its Render Settings' samples, as F4 would.
+- **Against fireflies:** Render Settings > Traced clamp (`tracedClamp`, 10) and Traced glossy
+  filter (`tracedFilterGlossy`, 0.3), saved with the scene and followed by the viewport and the
+  images (`RenderSettings::applyTraced` into `ViewSettings`; changing them starts over). The
+  clamp caps the light one path brings after its first bounce; the glossy filter makes surfaces
+  at least that rough after a diffuse bounce (the light mirrors reflect onto diffuse surfaces:
+  caustics that neither light sampling nor BRDF sampling finds well). Both trade a little
+  accuracy for less noise; 0 turns them off, and `--exact` turns both off for one command-line
+  render (the comparisons with Mitsuba). `path_trace.comp` reads them as `options.xy`.
 
 `path_trace.comp` gets the whole-scene ray scene (bindings 8..11, `raytrace.glsl`), mesh.frag's
 lights and environment blocks (2, 3) and the sky's cube (4), the spectral tables (25..27,

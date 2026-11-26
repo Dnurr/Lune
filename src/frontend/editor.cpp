@@ -600,10 +600,13 @@ void Editor::alignCameraToView()
     m_undo->push(new SetTransformCommand(m_scene, cam->id, cam->transform, t, TransformField::Rotation));
 }
 
-void Editor::updateRenderAspect()
+void Editor::applyRenderSettings()
 {
     const float aspect = m_renderSettings.viewportSize ? 0.0f : float(m_renderSettings.width) / float(m_renderSettings.height);
     m_viewport->setRenderAspect(aspect);
+    ViewSettings v = m_viewport->viewSettings();
+    m_renderSettings.applyTraced(v);
+    m_viewport->setViewSettings(v);
 }
 
 void Editor::importMeshFile()
@@ -652,7 +655,7 @@ void Editor::newScene()
     m_display->reset();
     m_viewport->setViewSettings(ViewSettings {});
     m_renderSettings = RenderSettings();
-    updateRenderAspect();
+    applyRenderSettings();
     m_playback->pause();
     m_playback->goToStart();
     resetDocument(QString());
@@ -805,7 +808,7 @@ void Editor::applyEditorState(const QJsonObject &state)
     v.tracedShadows = shading["tracedShadows"].toBool(true);
     m_viewport->setViewSettings(v);
     m_renderSettings = RenderSettings::fromJson(state["render"].toObject());
-    updateRenderAspect();
+    applyRenderSettings();
     m_playback->pause();
     m_playback->setFrame(state["timeline"].toObject()["frame"].toDouble(m_scene->timeline().start));
     Animation::apply(*m_scene); // also when the frame didn't change
@@ -842,6 +845,7 @@ void Editor::renderVideo()
     if (m_viewport->viewSettings().shading == Shading::Traced) { // the traced render, if that's what the viewport shows
         view.shading = Shading::Traced;
         view.tracedSamples = m_renderSettings.tracedSamples;
+        m_renderSettings.applyTraced(view);
     }
     view.skybox = m_viewport->viewSettings().skybox;
     view.post = m_viewport->viewSettings().post;
@@ -938,7 +942,7 @@ void Editor::editRenderSettings()
     RenderSettingsDialog dialog(m_renderSettings, viewportPixels, m_scenePath, this);
     if (dialog.exec() == QDialog::Accepted)
         m_renderSettings = dialog.settings();
-    updateRenderAspect();
+    applyRenderSettings();
 }
 
 void Editor::renderImages(bool allPasses)
@@ -970,6 +974,7 @@ void Editor::renderImages(bool allPasses)
         if (p == &imagePasses().front() && m_viewport->viewSettings().shading == Shading::Traced) {
             v.shading = Shading::Traced;
             v.tracedSamples = m_renderSettings.tracedSamples;
+            m_renderSettings.applyTraced(v);
         }
         request.views.push_back(v);
     }

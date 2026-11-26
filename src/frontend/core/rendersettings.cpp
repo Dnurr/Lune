@@ -23,6 +23,8 @@ QJsonObject RenderSettings::toJson() const
         json["folder"] = folder;
     json["passes"] = QJsonArray::fromStringList(passes);
     json["tracedSamples"] = tracedSamples;
+    json["tracedClamp"] = tracedClamp;
+    json["tracedFilterGlossy"] = tracedFilterGlossy;
     return json;
 }
 
@@ -34,6 +36,8 @@ RenderSettings RenderSettings::fromJson(const QJsonObject &json)
     s.height = qBound(MinSize, json["height"].toInt(s.height), MaxSize);
     s.folder = json["folder"].toString();
     s.tracedSamples = qBound(1, json["tracedSamples"].toInt(s.tracedSamples), MaxTracedSamples);
+    s.tracedClamp = qBound(0.0f, float(json["tracedClamp"].toDouble(s.tracedClamp)), 1e6f);
+    s.tracedFilterGlossy = qBound(0.0f, float(json["tracedFilterGlossy"].toDouble(s.tracedFilterGlossy)), 1.0f);
     if (json.contains("passes")) {
         s.passes.clear();
         for (const QJsonValue &v : json["passes"].toArray()) {
@@ -43,6 +47,12 @@ RenderSettings RenderSettings::fromJson(const QJsonObject &json)
         }
     }
     return s;
+}
+
+void RenderSettings::applyTraced(ViewSettings &view) const
+{
+    view.tracedClamp = tracedClamp;
+    view.tracedFilterGlossy = tracedFilterGlossy;
 }
 
 QString RenderSettings::outputFolder(const QString &scenePath) const

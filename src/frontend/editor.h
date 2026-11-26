@@ -93,7 +93,8 @@ private:
     void alignCameraToView();
     void showPreferences(); // Edit > Preferences
     // The viewport's passepartout and camera icons follow the render size.
-    void updateRenderAspect();
+    // The viewport follows the Render Settings: the frame's aspect, the traced render's options.
+    void applyRenderSettings();
     static Entity lightPrototype(Light::Type type); // name, transform and light of a new light
     void importMeshFile();
     void deleteSelected();

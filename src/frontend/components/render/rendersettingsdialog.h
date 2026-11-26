@@ -7,6 +7,7 @@
 
 class QCheckBox;
 class QLineEdit;
+class QDoubleSpinBox;
 class QSpinBox;
 
 // Render > Render Settings: image size, output folder, and which passes
@@ -30,6 +31,8 @@ private:
     QSpinBox *m_width = nullptr;
     QSpinBox *m_height = nullptr;
     QSpinBox *m_tracedSamples = nullptr;
+    QDoubleSpinBox *m_tracedClamp = nullptr;
+    QDoubleSpinBox *m_tracedFilterGlossy = nullptr;
     QLineEdit *m_folder = nullptr;
     QHash<QString, QCheckBox *> m_passes; // by pass id
 };

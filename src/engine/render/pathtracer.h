@@ -51,9 +51,11 @@ public:
     void setInputs(const Inputs &inputs);
 
     // This frame: the camera (`viewProj`: OpenGL convention), the image's size, the scene's
-    // hash and the target of samples. Starts over when any of them (but the target) changed.
+    // hash, the target of samples and the noise options (ViewSettings::tracedClamp,
+    // tracedFilterGlossy: path_trace.comp's options.xy). Starts over when any of them (but the
+    // target) changed.
     void prepare(QRhiResourceUpdateBatch *rub, const QMatrix4x4 &viewProj, const QVector3D &eye, const QSize &size,
-                 quint64 sceneHash, int targetSamples);
+                 quint64 sceneHash, int targetSamples, float clamp, float filterGlossy);
     // Adds this frame's sample (a compute pass, outside any render pass), unless the target is met.
     void render(QRhiCommandBuffer *cb);
     // Inside the scene pass: the average so far.
@@ -73,6 +75,7 @@ private:
     QSize m_size;
     QMatrix4x4 m_viewProj;
     quint64 m_sceneHash = 0;
+    float m_clamp = -1.0f, m_filterGlossy = -1.0f;
     int m_samples = 0;    // added so far
     int m_target = 0;
     bool m_active = false;

@@ -775,6 +775,18 @@ After 3 bounces, continue with probability `p = clamp(max(throughput.r, max(thro
 throughput.b)), 0.05, 1.0)`: stop if `random(rng) > p`, else `throughput /= p`. Dark paths end
 early, bright ones go on, and the average stays the same.
 
+#### 5. Against fireflies (clamp, glossy filter)
+The renderer passes two values in `TraceBuf` after `frame`: `vec4 options;`, x the clamp and y
+the glossy filter, both 0 when off (Render Settings, `--exact`).
+- **Glossy filter:** remember whether the path has bounced off a diffuse surface (a `bool`, set
+  in the diffuse branch). After that, an opaque surface's roughness is at least `options.y`:
+  `if (diffused) roughness = max(roughness, options.y);` right where the roughness is read, so
+  NEE, the BRDF sample and `brdfPdf` all see the same value.
+- **Clamp:** every addition to `L` after the first bounce (`bounce > 0`): the light the path
+  brings, `c = throughput * ...`, is scaled down when its brightest channel exceeds
+  `options.x`: `float m = max(c.r, max(c.g, c.b)); if (options.x > 0.0 && m > options.x) c *=
+  options.x / m;` then `L += c`. The direct view (bounce 0) stays exact.
+
 #### To check it
 - `Lune --render demos/materials.lune out.png --samples 64`: lit spheres with soft shadows and
   reflections, noise falling as samples grow (try 16, 64, 256).

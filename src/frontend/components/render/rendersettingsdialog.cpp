@@ -48,6 +48,23 @@ RenderSettingsDialog::RenderSettingsDialog(const RenderSettings &settings, const
     m_tracedSamples->setValue(settings.tracedSamples);
     m_tracedSamples->setToolTip("With the viewport's shading on Traced: the samples per pixel of the final image");
     form->addRow("Traced samples", m_tracedSamples);
+    m_tracedClamp = new QDoubleSpinBox(image);
+    m_tracedClamp->setRange(0.0, 1e6);
+    m_tracedClamp->setDecimals(1);
+    m_tracedClamp->setSpecialValueText("Off");
+    m_tracedClamp->setValue(settings.tracedClamp);
+    m_tracedClamp->setToolTip("The traced render: the most light one path may bring after its first bounce, against "
+                              "fireflies (Off: the exact render)");
+    form->addRow("Traced clamp", m_tracedClamp);
+    m_tracedFilterGlossy = new QDoubleSpinBox(image);
+    m_tracedFilterGlossy->setRange(0.0, 1.0);
+    m_tracedFilterGlossy->setDecimals(2);
+    m_tracedFilterGlossy->setSingleStep(0.05);
+    m_tracedFilterGlossy->setSpecialValueText("Off");
+    m_tracedFilterGlossy->setValue(settings.tracedFilterGlossy);
+    m_tracedFilterGlossy->setToolTip("The traced render: after a diffuse bounce, surfaces count as at least this rough, "
+                                     "against the fireflies of light reflected by mirrors (Off: the exact render)");
+    form->addRow("Traced glossy filter", m_tracedFilterGlossy);
     auto *sky = new QLabel("Background: as the viewport's Sky toggle shows it", image);
     sky->setEnabled(false);
     form->addRow(sky);
@@ -110,6 +127,8 @@ RenderSettings RenderSettingsDialog::settings() const
     s.width = m_width->value();
     s.height = m_height->value();
     s.tracedSamples = m_tracedSamples->value();
+    s.tracedClamp = float(m_tracedClamp->value());
+    s.tracedFilterGlossy = float(m_tracedFilterGlossy->value());
     s.folder = m_folder->text().trimmed();
     s.passes.clear();
     for (const ImagePass &p : imagePasses()) // in the passes' order

@@ -5,6 +5,8 @@
 #include <QString>
 #include <QStringList>
 
+struct ViewSettings;
+
 // Settings of the Render menu (Render > Render Settings), saved per scene in the "editor"
 // section of the scene file ("render").
 //
@@ -26,12 +28,19 @@ struct RenderSettings
     // With the viewport's shading on Traced, the final image (F4, F5) is the traced render with
     // this many samples per pixel.
     int tracedSamples = 256;
+    // The traced render's noise options (ViewSettings::tracedClamp, tracedFilterGlossy; 0: off),
+    // for the viewport and the images.
+    float tracedClamp = 10.0f;
+    float tracedFilterGlossy = 0.3f;
 
     static constexpr int MinSize = 16;
     static constexpr int MaxSize = 16384;
     static constexpr int MaxTracedSamples = 65536;
 
     static QStringList defaultPasses();
+
+    // Copies the traced render's noise options into `view`.
+    void applyTraced(ViewSettings &view) const;
 
     QJsonObject toJson() const;
     // Missing or invalid values (older files, unknown passes): defaults, sizes clamped.
