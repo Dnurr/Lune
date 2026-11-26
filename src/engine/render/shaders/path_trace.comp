@@ -1,5 +1,6 @@
 #version 440
 #extension GL_GOOGLE_include_directive : enable
+#include "brdf.glsl"
 
 // The traced render (PathTracer, the "Traced" shading): one path per pixel per frame against the
 // whole scene's ray scene, added into the accumulation image; trace_resolve.frag shows the
@@ -77,11 +78,101 @@ vec3 environment(vec3 dir)
 // environment where nothing is hit (it converges to TraceAlbedo's image, antialiased).
 vec3 radiance(Ray ray, inout uint rng)
 {
-    Hit h;
-    if (!traceGlass(ray, 1e-4, 1e30, h))
-        return environment(ray.dir);
-    RayInstance inst = rayInstances[h.instance];
-    return inst.material2.rgb * (0.25 + 0.75 * abs(dot(h.normal, ray.dir))) + inst.material3.rgb;
+    vec3 L = vec3(0.0), throughput = vec3(1.0);
+    for (int bounce = 0; bounce < frame.w; ++bounce)
+    {
+        Hit h;
+        if (!traceGlass(ray, 1e-4, 1e30, h)) { L += throughput * environment(ray.dir); break; }
+        RayInstance inst = rayInstances[h.instance];
+        // the material: inst.material2.rgb base color, .a metallic; material1.w roughness,
+        // .x transmission, .y attenuation distance, .z dispersion; material0.rgb attenuation
+        // color, .a ior; material3.rgb emission
+        
+        L += throughput * inst.material3.rgb;
+
+        if (inst.material1.x > 0.0) // transmission: on
+        {
+            float ior = inst.material0.a;
+
+            vec3 n    = h.entering ? h.normal : -h.normal;
+            float eta = h.entering ? 1.0 / ior : ior;
+            vec3 t    = refract(ray.dir, n, eta);
+            bool tir  = dot(t, t) < 1e-6;
+
+            float F = 1.0;
+            if (!tir) {
+                float cosT = h.entering ? -dot(ray.dir, n) : -dot(t, n);
+                float F0   = ((ior - 1.0) / (ior + 1.0)) * ((ior - 1.0) / (ior + 1.0));
+                F = F0 + (1.0 - F0) * pow(1.0 - cosT, 5.0);
+            }
+
+            if (!h.entering)
+            {
+                vec3 sigma = -log(max(inst.material0.rgb, vec3(1e-4))) / inst.material1.y;
+                throughput *= exp(-sigma * h.t);
+            }
+
+            vec3 next = (tir || random(rng) < F) ? reflect(ray.dir, n) : t;
+            ray = Ray(h.position, next);
+        }
+        else // opaque
+        {
+            vec3 P          = h.position;
+            vec3 N          = h.normal;
+            vec3 V          = -ray.dir;
+            vec3 baseColor  = inst.material2.rgb;
+            float metallic  = inst.material2.a;
+            float roughness = max(inst.material1.x, 0.045);
+
+            for (int i = 0; i < lightCount.x; i++) {
+                vec3 lDir;
+                float dist;
+
+                vec3 radiance = lights[i].color.rgb * lights[i].color.w;
+
+                float angle = 6.2831853 * random(rng);
+
+                vec2 disk = sqrt(random(rng)) * vec2(cos(angle), sin(angle));
+                
+                if (lights[i].position.w > 0.5) // point light
+                {
+                    vec3 toCenter = lights[i].position.xyz - P;
+                    vec3 w = normalize(toCenter);
+                    vec3 u = normalize(cross(abs(w.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), w));
+
+                    vec3 v = cross(w, u);
+                    vec3 toPoint = toCenter + (u * disk.x + v * disk.y) * lights[i].direction.w;
+                    dist = length(toPoint);
+                    lDir = toPoint / dist;
+                    radiance /= max(dot(toCenter, toCenter), lights[i].direction.w * lights[i].direction.w);
+                }
+                else // directional light
+                {
+                    vec3 w = -lights[i].direction.xyz;
+                    vec3 u = normalize(cross(abs(w.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), w));
+                    
+                    vec3 v = cross(w, u);
+                    float spread = tan(radians(lights[i].direction.w) * 0.5);
+                    lDir = normalize(w + (u * disk.x + v * disk.y) * spread);
+                    dist = 1e30;
+                }
+
+                float NdotL = dot(N, lDir);
+                if (NdotL <= 0.0) continue;
+
+                Hit shadow;
+                if (traceGlass(Ray(P, lDir), 1e-3, dist - 1e-3, shadow)) continue;
+
+                L += throughput * EvalBRDF(N, V, lDir, baseColor, metallic, roughness) * radiance * NdotL;
+            }
+
+            break;
+        }
+
+        // ... the surface: 2 (transmissive) or 3 (opaque), which sets throughput and the next ray
+        // ... Russian roulette: 4
+    }
+    return L;
 }
 
 void main()
