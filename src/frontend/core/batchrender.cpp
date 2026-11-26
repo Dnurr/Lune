@@ -109,16 +109,21 @@ int renderFromCommandLine(const QStringList &arguments)
         print(stderr, QStringLiteral("Usage: Lune --render scene.lune [image.png | image.pfm] [--samples N]"));
         return 2;
     }
-    auto traced = [tracedSamples](ViewSettings v) {
-        if (tracedSamples > 0) {
-            v.shading = Shading::Traced;
-            v.tracedSamples = tracedSamples;
-        }
-        return v;
-    };
     CommandLineScene s;
     if (!loadScene(args.at(0), s))
         return 1;
+    // Without --samples, a scene saved with the Traced shading renders traced, with its Render
+    // Settings' samples (as F4 would).
+    auto traced = [&](ViewSettings v) {
+        int samples = tracedSamples;
+        if (samples <= 0 && s.state["shading"].toObject()["mode"].toString() == QLatin1String("traced"))
+            samples = s.settings.tracedSamples;
+        if (samples > 0) {
+            v.shading = Shading::Traced;
+            v.tracedSamples = samples;
+        }
+        return v;
+    };
 
     const QJsonObject display = s.state["display"].toObject();
     const QJsonObject shading = s.state["shading"].toObject();

@@ -43,6 +43,11 @@ RenderSettingsDialog::RenderSettingsDialog(const RenderSettings &settings, const
     size->addWidget(new QLabel("x", image));
     size->addWidget(m_height);
     form->addRow("Size", size);
+    m_tracedSamples = new QSpinBox(image);
+    m_tracedSamples->setRange(1, RenderSettings::MaxTracedSamples);
+    m_tracedSamples->setValue(settings.tracedSamples);
+    m_tracedSamples->setToolTip("With the viewport's shading on Traced: the samples per pixel of the final image");
+    form->addRow("Traced samples", m_tracedSamples);
     auto *sky = new QLabel("Background: as the viewport's Sky toggle shows it", image);
     sky->setEnabled(false);
     form->addRow(sky);
@@ -104,6 +109,7 @@ RenderSettings RenderSettingsDialog::settings() const
     s.viewportSize = m_viewportSize->isChecked();
     s.width = m_width->value();
     s.height = m_height->value();
+    s.tracedSamples = m_tracedSamples->value();
     s.folder = m_folder->text().trimmed();
     s.passes.clear();
     for (const ImagePass &p : imagePasses()) // in the passes' order

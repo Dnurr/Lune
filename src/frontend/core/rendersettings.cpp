@@ -22,6 +22,7 @@ QJsonObject RenderSettings::toJson() const
     if (!folder.isEmpty())
         json["folder"] = folder;
     json["passes"] = QJsonArray::fromStringList(passes);
+    json["tracedSamples"] = tracedSamples;
     return json;
 }
 
@@ -32,6 +33,7 @@ RenderSettings RenderSettings::fromJson(const QJsonObject &json)
     s.width = qBound(MinSize, json["width"].toInt(s.width), MaxSize);
     s.height = qBound(MinSize, json["height"].toInt(s.height), MaxSize);
     s.folder = json["folder"].toString();
+    s.tracedSamples = qBound(1, json["tracedSamples"].toInt(s.tracedSamples), MaxTracedSamples);
     if (json.contains("passes")) {
         s.passes.clear();
         for (const QJsonValue &v : json["passes"].toArray()) {

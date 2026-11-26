@@ -23,9 +23,13 @@ struct RenderSettings
     int height = 1080;
     QString folder;           // empty: the default folder
     QStringList passes = defaultPasses();
+    // With the viewport's shading on Traced, the final image (F4, F5) is the traced render with
+    // this many samples per pixel.
+    int tracedSamples = 256;
 
     static constexpr int MinSize = 16;
     static constexpr int MaxSize = 16384;
+    static constexpr int MaxTracedSamples = 65536;
 
     static QStringList defaultPasses();
 

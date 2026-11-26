@@ -839,6 +839,10 @@ void Editor::renderVideo()
         return;
     }
     ViewSettings view = imagePasses().front().view; // the final image
+    if (m_viewport->viewSettings().shading == Shading::Traced) { // the traced render, if that's what the viewport shows
+        view.shading = Shading::Traced;
+        view.tracedSamples = m_renderSettings.tracedSamples;
+    }
     view.skybox = m_viewport->viewSettings().skybox;
     view.post = m_viewport->viewSettings().post;
     view.tracedShadows = m_viewport->viewSettings().tracedShadows;
@@ -960,8 +964,15 @@ void Editor::renderImages(bool allPasses)
     request.post = m_viewport->viewSettings().post;
     request.tracedShadows = m_viewport->viewSettings().tracedShadows;
     request.seconds = m_playback->seconds(); // the frame shown in the Timeline
-    for (const ImagePass *p : passes)
-        request.views.push_back(p->view);
+    for (const ImagePass *p : passes) {
+        ViewSettings v = p->view;
+        // The final image is the traced render when that's what the viewport shows.
+        if (p == &imagePasses().front() && m_viewport->viewSettings().shading == Shading::Traced) {
+            v.shading = Shading::Traced;
+            v.tracedSamples = m_renderSettings.tracedSamples;
+        }
+        request.views.push_back(v);
+    }
 
     QString error;
     QApplication::setOverrideCursor(Qt::WaitCursor);

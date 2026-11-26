@@ -544,9 +544,13 @@ scene (`m_sceneRays`, see [Ray tracing](#ray-tracing)), the **Traced** shading
 - **Stopping:** at `ViewSettings::tracedSamples` (1024 in the viewport). While it accumulates,
   `Renderer::needsAnotherFrame()` is true, so the viewport keeps asking for frames, and an image
   render waits for the samples (without the 30-second cap that texture loading has).
+- **Image renders:** with the viewport's shading on Traced, the final image of F4 and the frames
+  of F5 are the traced render, with Render Settings > Traced samples (`RenderSettings::
+  tracedSamples`, 256) samples per pixel. The other passes of F6 stay rasterized.
 - **The command line:** `Lune --render scene.lune out.pfm --samples N` renders the traced image
   with N samples per pixel (`.pfm`: linear radiance, for the comparisons with Mitsuba; `.png`:
-  with the scene's exposure and tonemapping).
+  with the scene's exposure and tonemapping). Without `--samples`, a scene saved with the Traced
+  shading renders traced with its Render Settings' samples, as F4 would.
 
 `path_trace.comp` gets the whole-scene ray scene (bindings 8..11, `raytrace.glsl`), mesh.frag's
 lights and environment blocks (2, 3) and the sky's cube (4), the spectral tables (25..27,

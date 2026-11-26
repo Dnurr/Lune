@@ -29,6 +29,7 @@ private:
     QCheckBox *m_viewportSize = nullptr;
     QSpinBox *m_width = nullptr;
     QSpinBox *m_height = nullptr;
+    QSpinBox *m_tracedSamples = nullptr;
     QLineEdit *m_folder = nullptr;
     QHash<QString, QCheckBox *> m_passes; // by pass id
 };
