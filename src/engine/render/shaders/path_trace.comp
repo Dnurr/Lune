@@ -76,6 +76,13 @@ vec3 environment(vec3 dir)
 // (random(rng)). frame.w: the most bounces a path may take.
 // Stand-in: the nearest hit's base color under a plain light from the eye, plus its emission; the
 // environment where nothing is hit (it converges to TraceAlbedo's image, antialiased).
+
+void basis(vec3 N, out vec3 T, out vec3 B)
+{
+    T = normalize(cross(abs(N.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), N));
+    B = cross(N, T);
+}
+
 vec3 radiance(Ray ray, inout uint rng)
 {
     vec3 L = vec3(0.0), throughput = vec3(1.0);
@@ -118,11 +125,11 @@ vec3 radiance(Ray ray, inout uint rng)
         else // opaque
         {
             vec3 P          = h.position;
-            vec3 N          = h.normal;
+            vec3 N          = dot(h.normal, ray.dir) > 0.0 ? -h.normal : h.normal;
             vec3 V          = -ray.dir;
             vec3 baseColor  = inst.material2.rgb;
             float metallic  = inst.material2.a;
-            float roughness = max(inst.material1.x, 0.045);
+            float roughness = max(inst.material1.w, 0.045);
 
             for (int i = 0; i < lightCount.x; i++) {
                 vec3 lDir;
@@ -166,11 +173,54 @@ vec3 radiance(Ray ray, inout uint rng)
                 L += throughput * EvalBRDF(N, V, lDir, baseColor, metallic, roughness) * radiance * NdotL;
             }
 
-            break;
+            vec3 F0 = mix(vec3(0.04), baseColor, metallic);
+            float NdotV = max(dot(N, V), 1e-4);
+            vec3 Fv = Fresnel(NdotV, F0);
+
+            float specW = dot(Fv, vec3(0.2126, 0.7152, 0.0722));
+            float diffW = dot((1.0 - Fv) * (1.0 - metallic) * baseColor, vec3(0.2126, 0.7152, 0.0722));
+            float pSpec = clamp(specW / max(specW + diffW, 1e-4), 0.1, 0.9);
+
+            vec3 next;
+            if (random(rng) < pSpec)
+            {
+                float alpha = roughness * roughness;
+                float u1 = random(rng), u2 = random(rng);
+                float phi = 6.2831853 * u2;
+                float cosH = sqrt((1.0 - u1) / (1.0 + (alpha * alpha - 1.0) * u1));
+                float sinH = sqrt(max(1.0 - cosH * cosH, 0.0));
+                vec3 T, B; basis(N, T, B);
+                vec3 H = normalize(T * (sinH * cos(phi)) + B * (sinH * sin(phi)) + N * cosH);
+
+                next = reflect(-V, H);
+                if (dot(N, next) <= 0.0) break;
+
+                float NdotH = max(dot(N, H), 1e-4);
+                float VdotH = max(dot(V, H), 1e-4);
+                vec3 F = Fresnel(VdotH, F0);
+                float G = GeomSmith(N, V, next, alpha * 0.5);
+
+                throughput *= G * F * VdotH / (NdotV * NdotH) / pSpec;
+            }
+            else
+            {
+                float u1 = random(rng), u2 = random(rng);
+                float r = sqrt(u1), phi = 6.2831853 * u2;
+                vec3 T, B; basis(N, T, B);
+                next = normalize(T * (r * cos(phi)) + B * (r * sin(phi)) + N * sqrt(max(1.0 - u1, 0.0)));
+                
+                throughput *= (1.0 - Fv) * (1.0 - metallic) * baseColor / (1.0 - pSpec);
+            }
+            
+            ray = Ray(P, next);
         }
 
-        // ... the surface: 2 (transmissive) or 3 (opaque), which sets throughput and the next ray
-        // ... Russian roulette: 4
+        if (bounce >= 3)
+        {
+            float p = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.05, 1.0);
+            if (random(rng) > p) break;
+            throughput /= p;
+        }
     }
     return L;
 }

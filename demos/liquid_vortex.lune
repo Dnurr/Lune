@@ -25,6 +25,7 @@
                 "unlit",
                 "preview"
             ],
+            "tracedSamples": 256,
             "viewportSize": true,
             "width": 1920
         },
