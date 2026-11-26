@@ -65,6 +65,11 @@ RenderSettingsDialog::RenderSettingsDialog(const RenderSettings &settings, const
     m_tracedFilterGlossy->setToolTip("The traced render: after a diffuse bounce, surfaces count as at least this rough, "
                                      "against the fireflies of light reflected by mirrors (Off: the exact render)");
     form->addRow("Traced glossy filter", m_tracedFilterGlossy);
+    m_tracedDenoise = new QCheckBox("Denoise traced images", image);
+    m_tracedDenoise->setChecked(settings.tracedDenoise);
+    m_tracedDenoise->setToolTip("With the viewport's shading on Traced: the final image is denoised (Intel Open Image "
+                                "Denoise) once it has its samples");
+    form->addRow(m_tracedDenoise);
     auto *sky = new QLabel("Background: as the viewport's Sky toggle shows it", image);
     sky->setEnabled(false);
     form->addRow(sky);
@@ -129,6 +134,7 @@ RenderSettings RenderSettingsDialog::settings() const
     s.tracedSamples = m_tracedSamples->value();
     s.tracedClamp = float(m_tracedClamp->value());
     s.tracedFilterGlossy = float(m_tracedFilterGlossy->value());
+    s.tracedDenoise = m_tracedDenoise->isChecked();
     s.folder = m_folder->text().trimmed();
     s.passes.clear();
     for (const ImagePass &p : imagePasses()) // in the passes' order

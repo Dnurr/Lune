@@ -65,6 +65,7 @@ add_library(lune_engine STATIC
     src/engine/render/tracealbedo.cpp
     src/engine/render/pathtracer.cpp
     src/engine/render/rtpathtracer.cpp
+    src/engine/render/denoiser.cpp
     src/engine/render/vkraytracing.cpp
     src/engine/render/fluids.cpp
     src/engine/render/shadernames.cpp
@@ -285,6 +286,27 @@ if(TARGET Vulkan::glslangValidator)
     add_dependencies(Lune lune_vk_layer)
 else()
     message(STATUS "No Vulkan SDK (glslangValidator): the traced render won't use the RT cores")
+endif()
+
+# Intel Open Image Denoise (the traced render's denoiser, engine/render/denoiser.*): its headers
+# from third_party/oidn-<version> (unpacked there, not in git), its DLLs copied next to Lune.exe
+# and loaded at run time. Without the folder, Lune builds without the denoiser.
+file(GLOB LUNE_OIDN_DIRS LIST_DIRECTORIES true "${CMAKE_CURRENT_SOURCE_DIR}/third_party/oidn-*")
+if(LUNE_OIDN_DIRS)
+    list(SORT LUNE_OIDN_DIRS)
+    list(GET LUNE_OIDN_DIRS -1 LUNE_OIDN_DIR) # the newest
+    target_include_directories(lune_engine PRIVATE "${LUNE_OIDN_DIR}/include")
+    # The core, the CPU device (with TBB) and the CUDA one; OIDN skips devices it can't load.
+    set(LUNE_OIDN_DLLS OpenImageDenoise.dll OpenImageDenoise_core.dll OpenImageDenoise_device_cpu.dll
+                       OpenImageDenoise_device_cuda.dll tbb12.dll)
+    foreach(dll IN LISTS LUNE_OIDN_DLLS)
+        add_custom_command(TARGET Lune POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LUNE_OIDN_DIR}/bin/${dll}" "$<TARGET_FILE_DIR:Lune>"
+            VERBATIM)
+    endforeach()
+    message(STATUS "Open Image Denoise: ${LUNE_OIDN_DIR}")
+else()
+    message(STATUS "No Open Image Denoise in third_party/: the traced render won't be denoised")
 endif()
 
 if(WIN32)

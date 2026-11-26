@@ -66,6 +66,11 @@ public:
     void resolve(QRhiCommandBuffer *cb);
 
     int samples() const { return m_samples; }
+    // The accumulation (rgb: the sum of the samples, a: their count) and the denoiser's guides,
+    // summed the same way: the first surface's albedo and normal (RGBA32F, the image's size).
+    QRhiTexture *accumulation() const { return m_accumulation.get(); }
+    QRhiTexture *albedoGuide() const { return m_albedoGuide.get(); }
+    QRhiTexture *normalGuide() const { return m_normalGuide.get(); }
     // Whether the samples are traced on the RT cores (RtPathTracer: a Vulkan device with ray
     // queries, as image renders make) rather than with the compute BVH.
     bool hardware() const { return m_rt != nullptr; }
@@ -91,7 +96,7 @@ private:
     bool m_bindingsDirty = true;
 
     std::unique_ptr<QRhiBuffer> m_ubuf, m_resolveUbuf;
-    std::unique_ptr<QRhiTexture> m_accumulation;
+    std::unique_ptr<QRhiTexture> m_accumulation, m_albedoGuide, m_normalGuide;
     std::unique_ptr<QRhiSampler> m_nearest;
     std::unique_ptr<QRhiShaderResourceBindings> m_traceSrb, m_resolveSrb;
     std::unique_ptr<QRhiComputePipeline> m_tracePipe;

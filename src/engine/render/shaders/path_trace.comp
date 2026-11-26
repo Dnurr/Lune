@@ -17,6 +17,10 @@ layout(std140, binding = 0) uniform TraceBuf {
 // rgb: the sum of the samples so far, a: how many. Row 0 is the image's top. Binding under 8:
 // OpenGL has 8 image units.
 layout(binding = 1, rgba32f) uniform image2D accumulation;
+// The denoiser's guides, summed like the accumulation (a: the count): the first surface's albedo
+// and normal (PathTracer::albedoGuide(), normalGuide(); Denoiser). Bindings under 8 too.
+layout(binding = 5, rgba32f) uniform image2D accumulationAlbedo;
+layout(binding = 6, rgba32f) uniform image2D accumulationNormal;
 
 // mesh.frag's lights and environment (the same blocks, from the Renderer).
 #define MAX_LIGHTS 8 // Renderer::MaxLights
@@ -67,6 +71,23 @@ float random(inout uint state)
 vec3 environment(vec3 dir)
 {
     return textureLod(environmentMap, mat3(envRotation) * dir, 0.0).rgb * envParams.x;
+}
+
+// What the denoiser is guided by, along a camera ray: the first surface's albedo (its base
+// color; 1 for glass and liquids, which only redirect the light; the sky's color, at most 1,
+// where nothing is hit) and its world normal (0 where nothing is hit). No random numbers: the
+// paths stay what they were.
+void firstSurface(Ray ray, out vec3 albedo, out vec3 normal)
+{
+    Hit h;
+    if (!traceGlass(ray, 1e-4, 1e30, h)) {
+        albedo = min(environment(ray.dir), vec3(1.0));
+        normal = vec3(0.0);
+        return;
+    }
+    RayInstance inst = rayInstances[h.instance];
+    albedo = inst.material1.x > 0.0 ? vec3(1.0) : clamp(inst.material2.rgb, 0.0, 1.0);
+    normal = h.normal;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -331,4 +352,11 @@ void main()
 
     vec4 sum = frame.x == 0 ? vec4(0.0) : imageLoad(accumulation, pixel);
     imageStore(accumulation, pixel, sum + vec4(L, 1.0));
+
+    vec3 albedo, normal;
+    firstSurface(Ray(eye.xyz, dir), albedo, normal);
+    vec4 albedoSum = frame.x == 0 ? vec4(0.0) : imageLoad(accumulationAlbedo, pixel);
+    vec4 normalSum = frame.x == 0 ? vec4(0.0) : imageLoad(accumulationNormal, pixel);
+    imageStore(accumulationAlbedo, pixel, albedoSum + vec4(albedo, 1.0));
+    imageStore(accumulationNormal, pixel, normalSum + vec4(normal, 1.0));
 }

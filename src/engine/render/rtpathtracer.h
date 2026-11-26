@@ -33,6 +33,8 @@ public:
         const RayScene *rays = nullptr;
         QRhiBuffer *trace = nullptr;        // binding 0 (dynamic uniform)
         QRhiTexture *accumulation = nullptr; // binding 1 (RGBA32F, load/store)
+        QRhiTexture *albedoGuide = nullptr;  // binding 5 (RGBA32F, load/store)
+        QRhiTexture *normalGuide = nullptr;  // binding 6 (RGBA32F, load/store)
         QRhiBuffer *lights = nullptr;       // binding 2 (dynamic uniform)
         QRhiBuffer *environment = nullptr;  // binding 3 (dynamic uniform)
         QRhiTexture *environmentMap = nullptr; // binding 4 (cube)

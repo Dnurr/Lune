@@ -109,6 +109,9 @@ struct ViewSettings
     // count as at least this rough (light reflected by mirrors onto diffuse surfaces).
     float tracedClamp = 10.0f;
     float tracedFilterGlossy = 0.3f;
+    // Image renders of the traced shading: denoised once the samples are in (Denoiser, Open
+    // Image Denoise, guided by the first surface's albedo and normal). The viewport ignores it.
+    bool tracedDenoise = true;
     DebugView debug = DebugView::None; // Shading::Unlit always uses DebugView::Unlit
 
     bool operator==(const ViewSettings &) const = default;
@@ -217,6 +220,8 @@ public:
     }
     // Shading::Traced: samples accumulated so far (0 in the other modes).
     int tracedSamples() const { return m_pathTracer.samples(); }
+    // Shading::Traced: the accumulation and the denoiser's guides (PathTracer).
+    const PathTracer &pathTracer() const { return m_pathTracer; }
 
 private:
     struct GpuMesh

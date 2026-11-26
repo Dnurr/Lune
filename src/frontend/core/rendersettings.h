@@ -32,6 +32,8 @@ struct RenderSettings
     // for the viewport and the images.
     float tracedClamp = 10.0f;
     float tracedFilterGlossy = 0.3f;
+    // The traced images denoised (ViewSettings::tracedDenoise).
+    bool tracedDenoise = true;
 
     static constexpr int MinSize = 16;
     static constexpr int MaxSize = 16384;

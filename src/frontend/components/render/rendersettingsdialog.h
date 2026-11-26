@@ -33,6 +33,7 @@ private:
     QSpinBox *m_tracedSamples = nullptr;
     QDoubleSpinBox *m_tracedClamp = nullptr;
     QDoubleSpinBox *m_tracedFilterGlossy = nullptr;
+    QCheckBox *m_tracedDenoise = nullptr;
     QLineEdit *m_folder = nullptr;
     QHash<QString, QCheckBox *> m_passes; // by pass id
 };

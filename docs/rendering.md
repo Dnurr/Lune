@@ -605,8 +605,33 @@ without the Vulkan SDK) the compute BVH traces as before. The feasibility study 
 - **Checking it:** `--software-rays` (or `LUNE_SOFTWARE_RAYS=1`) renders with the compute BVH:
   the same random numbers, so the two images agree to the noise (`demos/materials.lune`, 256
   samples: the same mean, half the pixels bit-identical, 0.06% mean difference). RTX 4070
-  SUPER, 1080p: 8 ms a sample instead of 32 (`materials.lune`), 10 instead of 44
-  (`glass_caustics.lune`).
+  SUPER, 1080p image renders: 1.6 ms a sample instead of 15.5 (`materials.lune`), 3.4 instead
+  of 15.7 (`glass_caustics.lune`).
+
+### Denoising
+
+Image renders of the traced shading are denoised once they have their samples (Render Settings
+> Denoise traced images, `RenderSettings::tracedDenoise` / `ViewSettings::tracedDenoise`, on by
+default; `--no-denoise`, and `--exact`, turn it off for one command-line render). The viewport
+isn't denoised.
+
+- **The guides:** `path_trace.comp`'s `main()` also follows each camera ray to its first surface
+  (`firstSurface()`, no random numbers: the paths don't change) and sums its albedo (the base
+  color; 1 for glass and liquids; the sky's color, at most 1, where nothing is hit) and world
+  normal into two more images like the accumulation (`PathTracer::albedoGuide()`,
+  `normalGuide()`, bindings 5 and 6; RtPathTracer binds them too).
+- **The step:** `ImageRenderSession::render()`, after the last sample: the three images are read
+  back, turned into averages and given to `Denoiser::denoise()` (Intel Open Image Denoise, the
+  "RT" filter, HDR, high quality, albedo and normal guides). The result goes back into the
+  accumulation as a sum with its count, so the resolve, exposure, tonemapping and post effects
+  that follow treat it as any traced image.
+- **The library:** OIDN (Apache 2.0) is unpacked into `third_party/oidn-<version>` (not in git;
+  `git`-ignored); CMake takes its headers and copies its DLLs next to `Lune.exe` (the core, the
+  CPU device with TBB, the CUDA device). `denoiser.cpp` loads `OpenImageDenoise.dll` at run time,
+  so Lune builds and runs without it (no denoising then). Its device is the fastest OIDN finds
+  (CUDA on NVIDIA), made once per process.
+- `demos/materials.lune`, 32 samples: the RMS difference from a 1024-sample render falls from
+  0.017 to 0.005; about 0.7 s for the denoise at 1080p, starting CUDA included.
 
 ## Viewport shading
 

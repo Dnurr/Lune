@@ -39,6 +39,12 @@ void PathTracer::initialize(QRhi *rhi, const RayScene *rays)
     m_accumulation.reset(m_rhi->newTexture(QRhiTexture::RGBA32F, m_size, 1, QRhiTexture::UsedWithLoadStore));
     m_accumulation->setName("Traced render accumulation");
     m_accumulation->create();
+    for (auto [texture, name] : { std::pair { &m_albedoGuide, "Traced render albedo guide" },
+                                  std::pair { &m_normalGuide, "Traced render normal guide" } }) {
+        texture->reset(m_rhi->newTexture(QRhiTexture::RGBA32F, m_size, 1, QRhiTexture::UsedWithLoadStore));
+        (*texture)->setName(name);
+        (*texture)->create();
+    }
     m_nearest.reset(m_rhi->newSampler(QRhiSampler::Nearest, QRhiSampler::Nearest, QRhiSampler::None,
                                       QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
     m_nearest->create();
@@ -79,6 +85,8 @@ void PathTracer::release()
     m_resolveSrb.reset();
     m_nearest.reset();
     m_accumulation.reset();
+    m_albedoGuide.reset();
+    m_normalGuide.reset();
     m_resolveUbuf.reset();
     m_ubuf.reset();
     m_inputs = {};
@@ -110,6 +118,8 @@ void PathTracer::rebuildBindings()
     const auto cs = B::ComputeStage;
     m_traceSrb->setBindings({ B::uniformBuffer(0, cs, m_ubuf.get()),
                               B::imageLoadStore(1, cs, m_accumulation.get(), 0),
+                              B::imageLoadStore(5, cs, m_albedoGuide.get(), 0),
+                              B::imageLoadStore(6, cs, m_normalGuide.get(), 0),
                               B::uniformBuffer(2, cs, in.lights),
                               B::uniformBuffer(3, cs, in.environment),
                               B::sampledTexture(4, cs, in.environmentMap, in.cubeSampler),
@@ -141,8 +151,10 @@ void PathTracer::prepare(QRhiResourceUpdateBatch *rub, const QMatrix4x4 &viewPro
         return;
     if (size != m_size) {
         m_size = size;
-        m_accumulation->setPixelSize(size);
-        m_accumulation->create(); // in place: the resolve's binding set follows
+        for (QRhiTexture *t : { m_accumulation.get(), m_albedoGuide.get(), m_normalGuide.get() }) {
+            t->setPixelSize(size);
+            t->create(); // in place: the resolve's binding set follows
+        }
         m_bindingsDirty = true;
         m_samples = 0;
     }
@@ -184,6 +196,8 @@ void PathTracer::render(QRhiCommandBuffer *cb)
         r.rays = m_rays;
         r.trace = m_ubuf.get();
         r.accumulation = m_accumulation.get();
+        r.albedoGuide = m_albedoGuide.get();
+        r.normalGuide = m_normalGuide.get();
         r.lights = in.lights;
         r.environment = in.environment;
         r.environmentMap = in.environmentMap;

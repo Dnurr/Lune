@@ -23,7 +23,8 @@ constexpr quint64 kRetireFrames = 3;
 constexpr int kSlots = 2; // QRhi's frames in flight (QVK_FRAMES_IN_FLIGHT)
 
 // path_trace.comp's bindings (the ray query build adds the TLAS at 12).
-constexpr uint32_t kTraceBuf = 0, kAccumulation = 1, kLights = 2, kEnvironment = 3, kEnvironmentMap = 4, kNodes = 8,
+constexpr uint32_t kTraceBuf = 0, kAccumulation = 1, kLights = 2, kEnvironment = 3, kEnvironmentMap = 4,
+                   kAlbedoGuide = 5, kNormalGuide = 6, kNodes = 8,
                    kVertices = 9, kTriangles = 10, kInstances = 11, kTlas = 12, kSpectralCie = 25, kSpectralTable = 26,
                    kSpectralSampler = 27;
 
@@ -213,6 +214,8 @@ bool RtPathTracer::Impl::createPipeline()
     const VkDescriptorSetLayoutBinding bindings[] = {
         { kTraceBuf, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, cs, nullptr },
         { kAccumulation, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, cs, nullptr },
+        { kAlbedoGuide, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, cs, nullptr },
+        { kNormalGuide, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, cs, nullptr },
         { kLights, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, cs, nullptr },
         { kEnvironment, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, cs, nullptr },
         { kEnvironmentMap, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, cs, nullptr },
@@ -248,7 +251,7 @@ bool RtPathTracer::Impl::createPipeline()
 
     const VkDescriptorPoolSize sizes[] = {
         { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 3 * kSlots },
-        { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1 * kSlots },
+        { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 3 * kSlots },
         { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1 * kSlots },
         { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 * kSlots },
         { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1 * kSlots },
@@ -602,7 +605,7 @@ void RtPathTracer::release()
 bool RtPathTracer::render(QRhiCommandBuffer *cb, const Resources &r, const QSize &size)
 {
 #ifdef LUNE_VULKAN_RT
-    if (!d || !r.rays || !r.trace || !r.accumulation || !r.lights || !r.environment || !r.environmentMap || !r.spectralCie
+    if (!d || !r.rays || !r.trace || !r.accumulation || !r.albedoGuide || !r.normalGuide || !r.lights || !r.environment || !r.environmentMap || !r.spectralCie
         || !r.spectralTable || !r.rays->nodes())
         return false;
     Impl &D = *d;
@@ -623,10 +626,12 @@ bool RtPathTracer::render(QRhiCommandBuffer *cb, const Resources &r, const QSize
 
     // The views first: nothing is recorded if one can't be made.
     const VkImageView accumulationView = D.view(slot, r.accumulation, VK_IMAGE_VIEW_TYPE_2D);
+    const VkImageView albedoView = D.view(slot, r.albedoGuide, VK_IMAGE_VIEW_TYPE_2D);
+    const VkImageView normalView = D.view(slot, r.normalGuide, VK_IMAGE_VIEW_TYPE_2D);
     const VkImageView environmentView = D.view(slot, r.environmentMap, VK_IMAGE_VIEW_TYPE_CUBE);
     const VkImageView cieView = D.view(slot, r.spectralCie, VK_IMAGE_VIEW_TYPE_2D);
     const VkImageView tableView = D.view(slot, r.spectralTable, VK_IMAGE_VIEW_TYPE_3D);
-    if (!accumulationView || !environmentView || !cieView || !tableView)
+    if (!accumulationView || !albedoView || !normalView || !environmentView || !cieView || !tableView)
         return false;
 
     cb->beginExternal();
@@ -638,7 +643,8 @@ bool RtPathTracer::render(QRhiCommandBuffer *cb, const Resources &r, const QSize
               VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_UNIFORM_READ_BIT);
     bool ok = D.buildBlases(vcb, *r.rays) && D.buildTlas(vcb, slot, *r.rays);
     if (ok) {
-        D.toLayout(vcb, r.accumulation, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+        for (QRhiTexture *t : { r.accumulation, r.albedoGuide, r.normalGuide })
+            D.toLayout(vcb, t, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
         D.toLayout(vcb, r.environmentMap, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT);
         D.toLayout(vcb, r.spectralCie, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT);
         D.toLayout(vcb, r.spectralTable, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT);
@@ -658,6 +664,8 @@ bool RtPathTracer::render(QRhiCommandBuffer *cb, const Resources &r, const QSize
         const VkDescriptorBufferInfo trianglesInfo { vkBuffer(r.rays->triangles()), 0, VK_WHOLE_SIZE };
         const VkDescriptorBufferInfo instancesInfo { vkBuffer(r.rays->instances()), 0, VK_WHOLE_SIZE };
         const VkDescriptorImageInfo accumulationInfo { VK_NULL_HANDLE, accumulationView, VK_IMAGE_LAYOUT_GENERAL };
+        const VkDescriptorImageInfo albedoInfo { VK_NULL_HANDLE, albedoView, VK_IMAGE_LAYOUT_GENERAL };
+        const VkDescriptorImageInfo normalInfo { VK_NULL_HANDLE, normalView, VK_IMAGE_LAYOUT_GENERAL };
         const VkDescriptorImageInfo environmentInfo { D.cubeSampler, environmentView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
         const VkDescriptorImageInfo cieInfo { VK_NULL_HANDLE, cieView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
         const VkDescriptorImageInfo tableInfo { VK_NULL_HANDLE, tableView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
@@ -679,6 +687,8 @@ bool RtPathTracer::render(QRhiCommandBuffer *cb, const Resources &r, const QSize
         writes.reserve(16);
         write(kTraceBuf, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).pBufferInfo = &traceInfo;
         write(kAccumulation, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo = &accumulationInfo;
+        write(kAlbedoGuide, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo = &albedoInfo;
+        write(kNormalGuide, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo = &normalInfo;
         write(kLights, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).pBufferInfo = &lightsInfo;
         write(kEnvironment, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).pBufferInfo = &envInfo;
         write(kEnvironmentMap, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).pImageInfo = &environmentInfo;

@@ -1,5 +1,6 @@
 #include "imagerender.h"
 
+#include "denoiser.h"
 #include "engine/scene/scene.h"
 #include "vkraytracing.h"
 
@@ -187,12 +188,18 @@ struct ImageRenderSession::Impl
     bool linear = false;
     double gpuSeconds = 0.0; // of the last frame, when the backend reports it
 
-    // One offscreen frame; with `out`, the image is read back into it.
-    bool frame(const Scene &scene, const OrbitCamera &camera, QImage *out)
+    // One offscreen frame; with `out`, the image is read back into it. `before`: uploads recorded
+    // ahead of the Renderer's frame (released).
+    bool frame(const Scene &scene, const OrbitCamera &camera, QImage *out, QRhiResourceUpdateBatch *before = nullptr)
     {
         QRhiCommandBuffer *cb = nullptr;
-        if (rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess)
+        if (rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess) {
+            if (before)
+                before->release();
             return false;
+        }
+        if (before)
+            cb->resourceUpdate(before);
         renderer.render(cb, target.get(), camera, &scene, InvalidEntity);
         QRhiReadbackResult result;
         if (out) {
@@ -212,6 +219,61 @@ struct ImageRenderSession::Impl
             *out = linear ? image : image.convertToFormat(QImage::Format_RGB32);
         }
         return true;
+    }
+
+    // The traced render, its samples in: read back the accumulation and the guides, denoise,
+    // and put the result back in the accumulation (as a sum, with its count), which the next
+    // frame's resolve then shows. Nothing changes if it can't (logged).
+    void denoiseTraced(const Scene &scene, const OrbitCamera &camera)
+    {
+        const PathTracer &pt = renderer.pathTracer();
+        QRhiTexture *textures[3] = { pt.accumulation(), pt.albedoGuide(), pt.normalGuide() };
+        if (!textures[0] || !textures[1] || !textures[2] || pt.samples() <= 0)
+            return;
+        QElapsedTimer timer;
+        timer.start();
+        QRhiReadbackResult results[3];
+        QRhiCommandBuffer *cb = nullptr;
+        if (rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess)
+            return;
+        QRhiResourceUpdateBatch *rub = rhi->nextResourceUpdateBatch();
+        for (int i = 0; i < 3; ++i)
+            rub->readBackTexture({ textures[i] }, &results[i]);
+        cb->resourceUpdate(rub);
+        if (rhi->endOffscreenFrame() != QRhi::FrameOpSuccess)
+            return;
+        const QSize size = results[0].pixelSize;
+        const qsizetype floats = qsizetype(size.width()) * size.height() * 4;
+        for (const QRhiReadbackResult &r : results)
+            if (r.pixelSize != size || r.data.size() < floats * qsizetype(sizeof(float)))
+                return;
+        // The sums into averages (each pixel's count is in its alpha).
+        std::vector<float> image[3];
+        for (int i = 0; i < 3; ++i) {
+            const float *src = reinterpret_cast<const float *>(results[i].data.constData());
+            image[i].assign(src, src + floats);
+            for (qsizetype p = 0; p < floats; p += 4) {
+                const float n = image[i][size_t(p) + 3];
+                const float inv = n > 0.0f ? 1.0f / n : 0.0f;
+                for (int c = 0; c < 3; ++c)
+                    image[i][size_t(p) + c] *= inv;
+            }
+        }
+        QString error, device;
+        if (!Denoiser::denoise(image[0].data(), image[1].data(), image[2].data(), size.width(), size.height(), &error,
+                               &device)) {
+            qWarning("Traced render: not denoised (%s)", qPrintable(error));
+            return;
+        }
+        // Back to sums: the resolve divides by the count again.
+        for (qsizetype p = 0; p < floats; p += 4)
+            for (int c = 0; c < 3; ++c)
+                image[0][size_t(p) + c] *= image[0][size_t(p) + 3];
+        const QByteArray bytes(reinterpret_cast<const char *>(image[0].data()), floats * qsizetype(sizeof(float)));
+        QRhiResourceUpdateBatch *upload = rhi->nextResourceUpdateBatch();
+        upload->uploadTexture(textures[0], QRhiTextureUploadEntry(0, 0, QRhiTextureSubresourceUploadDescription(bytes)));
+        frame(scene, camera, nullptr, upload);
+        qInfo("Traced render denoised (Open Image Denoise, %s) in %lld ms.", qPrintable(device), timer.elapsed());
     }
 };
 
@@ -275,11 +337,14 @@ QImage ImageRenderSession::render(const Scene &scene, OrbitCamera camera, const 
     waiting.start();
     bool ok = d->frame(scene, camera, nullptr);
     // Textures still loading: up to kTextureWaitMs. The traced render: until it has its samples.
-    while (ok && d->renderer.needsAnotherFrame()
-           && (waiting.elapsed() < kTextureWaitMs || view.shading == Shading::Traced)) {
-        QThread::msleep(5);
+    const bool traced = view.shading == Shading::Traced;
+    while (ok && d->renderer.needsAnotherFrame() && (waiting.elapsed() < kTextureWaitMs || traced)) {
+        if (!traced) // the traced render's frames each wait for the GPU: no need to pause
+            QThread::msleep(5);
         ok = d->frame(scene, camera, nullptr);
     }
+    if (ok && traced && view.tracedDenoise)
+        d->denoiseTraced(scene, camera);
     QImage image;
     if (!ok || !d->frame(scene, camera, &image) || image.isNull()) {
         if (error)
