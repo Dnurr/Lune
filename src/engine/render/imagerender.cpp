@@ -207,7 +207,9 @@ QImage ImageRenderSession::render(const Scene &scene, OrbitCamera camera, const 
     QElapsedTimer waiting;
     waiting.start();
     bool ok = d->frame(scene, camera, nullptr);
-    while (ok && d->renderer.needsAnotherFrame() && waiting.elapsed() < kTextureWaitMs) {
+    // Textures still loading: up to kTextureWaitMs. The traced render: until it has its samples.
+    while (ok && d->renderer.needsAnotherFrame()
+           && (waiting.elapsed() < kTextureWaitMs || view.shading == Shading::Traced)) {
         QThread::msleep(5);
         ok = d->frame(scene, camera, nullptr);
     }

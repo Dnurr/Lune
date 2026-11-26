@@ -699,6 +699,92 @@ one surface with soft bumps; after the refraction the cubes behind the vortex be
 with it, deeper blue where it's thicker. Give its Water material another attenuation color or
 some dispersion: the liquid follows, like the glass would.
 
+### The traced render (Author)
+
+The renderer side is in [rendering.md](rendering.md#traced-render). One function:
+`radiance(ray, rng)` in `path_trace.comp`, the light arriving along a camera ray. The stand-in
+returns the nearest hit's base color; the real one follows the path through the scene, bounce
+after bounce. The pieces you already have: `traceGlass()` (the nearest hit against every
+instance), Fresnel, refraction, Beer-Lambert, the light sampling of the glass shadows
+(`lightRay()` is in `glass_shadow.comp`: copy what you need).
+
+#### 1. The loop
+An iterative path tracer keeps two things along the path: `L`, the light found so far, and
+`throughput`, how much of the light found from here on reaches the camera (it starts at 1 and
+is multiplied at each bounce by what the surface lets through, divided by the probability of the
+direction chosen).
+
+```glsl
+vec3 radiance(Ray ray, inout uint rng)
+{
+    vec3 L = vec3(0.0), throughput = vec3(1.0);
+    for (int bounce = 0; bounce < frame.w; ++bounce)
+    {
+        Hit h;
+        if (!traceGlass(ray, 1e-4, 1e30, h)) { L += throughput * environment(ray.dir); break; }
+        RayInstance inst = rayInstances[h.instance];
+        // the material: inst.material2.rgb base color, .a metallic; material1.w roughness,
+        // .x transmission, .y attenuation distance, .z dispersion; material0.rgb attenuation
+        // color, .a ior; material3.rgb emission
+        L += throughput * inst.material3.rgb;
+        // ... the surface: 2 (transmissive) or 3 (opaque), which sets throughput and the next ray
+        // ... Russian roulette: 4
+    }
+    return L;
+}
+```
+
+The next ray starts at `h.position` and the 1e-4 `tMin` keeps it from hitting the surface it
+leaves; `h.normal` points out of the mesh, `h.entering` says which side the ray came from.
+
+#### 2. Transmissive surfaces (glass, liquids: transmission > 0)
+- **Which way:** with `eta = h.entering ? 1.0 / ior : ior` and the normal facing the ray
+  (`n = h.entering ? h.normal : -h.normal`), the Fresnel reflectance `F` (Schlick, or the exact
+  dielectric one). Pick one: reflect with probability `F`, refract otherwise
+  (`refract(ray.dir, n, eta)`; total internal reflection when it returns zero: reflect).
+  Choosing with the same probability as the weight keeps `throughput` unchanged.
+- **Absorption:** a ray that leaves the medium (`!h.entering`) travelled `h.t` inside it:
+  `throughput *= exp(-sigma * h.t)`, `sigma = -log(attenuationColor) / attenuationDistance`, as
+  in the glass shadows.
+- **Roughness:** for frosted glass, bend `n` around the microfacet normal (GGX sample) before
+  choosing; leave it for later and use the smooth surface first.
+- **Dispersion** (later, spectral): each path picks one wavelength (`random(rng)` over 360..830),
+  uses `Cauchy(ior, dispersion, lambda)` as its ior and carries a single-wavelength throughput;
+  the result is turned into RGB with `spectralCieAt()` as in the glass shadows. Without
+  dispersion RGB paths are fine.
+
+#### 3. Opaque surfaces
+- **Direct light (next event estimation):** for each of `lightCount.x` lights, a point on it
+  (a point light is a sphere of radius `direction.w`: a random point of the disk facing the
+  surface, as `lightRay()`; a directional light, a direction inside its cone), a shadow ray
+  `traceGlass(Ray(P, dir), 1e-4, distance, hit)`; unblocked: `L += throughput * f * radiance *
+  max(dot(N, dir), 0)` with `radiance = color.rgb * color.w` (and `/ distance^2` for a point
+  light), `f` the surface's BRDF for that direction: `baseColor / PI * (1 - metallic)` for the
+  diffuse part, plus the GGX specular (the same as mesh.frag's) for the rest.
+- **The bounce:** a new direction from the BRDF. Diffuse: a cosine-weighted direction around `N`
+  (with `u1 = random(rng)`, `u2 = random(rng)`: `r = sqrt(u1)`, `phi = 2 PI u2`, the point
+  `(r cos phi, r sin phi, sqrt(1 - u1))` in a basis around `N`); its pdf is `cos / PI`, so
+  `throughput *= baseColor` (the cosine and PI cancel). Metallic and glossy: a GGX sample, chosen
+  with a probability (e.g. by metallic and the Fresnel at normal incidence), the weight divided
+  by it.
+- The environment is found by the bounces that escape (step 1): with direct light from the lights
+  only, the sky's light comes in through the BRDF samples, which is noisier but unbiased.
+
+#### 4. Russian roulette
+After 3 bounces, continue with probability `p = clamp(max(throughput.r, max(throughput.g,
+throughput.b)), 0.05, 1.0)`: stop if `random(rng) > p`, else `throughput /= p`. Dark paths end
+early, bright ones go on, and the average stays the same.
+
+#### To check it
+- `Lune --render demos/materials.lune out.png --samples 64`: lit spheres with soft shadows and
+  reflections, noise falling as samples grow (try 16, 64, 256).
+- A white furnace: a white diffuse sphere under a uniform white environment (no lights) must
+  disappear into it (same brightness): the energy is right.
+- `demos/glass_caustics.lune`: the glass refracts the scene, and its shadow fills with the
+  caustic light (noisy: path tracing finds caustics only by chance, which is why the photon map
+  exists).
+- Then `compare_mitsuba.py` against the `.pfm` (phase 4).
+
 ### Normal maps
 
 Meshes carry a tangent per vertex (from the glTF file, or computed from the UVs), and

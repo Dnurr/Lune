@@ -63,6 +63,7 @@ add_library(lune_engine STATIC
     src/engine/render/particles.cpp
     src/engine/render/liquids.cpp
     src/engine/render/tracealbedo.cpp
+    src/engine/render/pathtracer.cpp
     src/engine/render/fluids.cpp
     src/engine/render/shadernames.cpp
     src/engine/render/spectraltables.cpp
@@ -235,6 +236,8 @@ qt6_add_shaders(Lune "compute_shaders"
         src/engine/render/shaders/glass_shadow.comp
         src/engine/render/shaders/glass_shadow_upsample.comp
         src/engine/render/shaders/trace_albedo.comp
+        src/engine/render/shaders/path_trace.comp
+        src/engine/render/shaders/trace_resolve.frag
         src/engine/render/shaders/liquid_sphere.vert
         src/engine/render/shaders/liquid_depth.frag
         src/engine/render/shaders/liquid_thickness.frag

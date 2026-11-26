@@ -271,7 +271,7 @@ void Editor::createMenus()
     auto *shadingGroup = new QActionGroup(this);
     const std::pair<Shading, const char *> shadingModes[] = { { Shading::Wireframe, "Wireframe" }, { Shading::Clay, "Clay" },
                                                              { Shading::Unlit, "Unlit" }, { Shading::Preview, "Preview" },
-                                                             { Shading::Rendered, "Rendered" } };
+                                                             { Shading::Rendered, "Rendered" }, { Shading::Traced, "Traced" } };
     for (const auto &[mode, name] : shadingModes) {
         auto *a = new QAction(name, shadingGroup);
         a->setCheckable(true);
@@ -761,7 +761,7 @@ QJsonObject Editor::editorState() const
     display["tonemapper"] = DisplaySettings::tonemapperIds().value(m_display->tonemapper());
     const ViewSettings &v = m_viewport->viewSettings();
     QJsonObject shading;
-    static const char *shadingIds[] = { "wireframe", "clay", "unlit", "preview", "rendered" };
+    static const char *shadingIds[] = { "wireframe", "clay", "unlit", "preview", "rendered", "traced" };
     shading["mode"] = QString::fromLatin1(shadingIds[int(v.shading)]);
     shading["skybox"] = v.skybox;
     shading["post"] = v.post;
@@ -796,7 +796,7 @@ void Editor::applyEditorState(const QJsonObject &state)
     m_display->setTonemapper(tonemapper >= 0 ? tonemapper : DisplaySettings::None);
 
     const QJsonObject shading = state["shading"].toObject();
-    static const QStringList shadingIds = { "wireframe", "clay", "unlit", "preview", "rendered" };
+    static const QStringList shadingIds = { "wireframe", "clay", "unlit", "preview", "rendered", "traced" };
     ViewSettings v;
     const int mode = shadingIds.indexOf(shading["mode"].toString());
     v.shading = mode >= 0 ? Shading(mode) : Shading::Rendered;

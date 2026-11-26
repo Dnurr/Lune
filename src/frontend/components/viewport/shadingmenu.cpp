@@ -30,6 +30,7 @@ const Mode kModes[] = {
     { Shading::Unlit, "Unlit", "unlit", "The materials' base color, no lighting" },
     { Shading::Preview, "Preview", "preview", "The materials lit by the environment only (no scene lights)" },
     { Shading::Rendered, "Rendered", "rendered", "Materials, lights, shadows and environment" },
+    { Shading::Traced, "Traced", "traced", "The traced render: paths against the whole scene, refining over frames" },
 };
 constexpr QSize kIconSize(18, 18);
 

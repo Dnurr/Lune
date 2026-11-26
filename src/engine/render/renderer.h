@@ -15,6 +15,7 @@
 #include "causticmaps.h"
 #include "rayscene.h"
 #include "tracealbedo.h"
+#include "pathtracer.h"
 #include "engine/scene/entity.h"
 #include "fluids.h"
 #include "iblmaps.h"
@@ -74,6 +75,7 @@ enum class Shading
     Unlit,     // materials' base color only (mesh.frag: DebugView::Unlit)
     Preview,   // materials lit by the environment only (no scene lights, no shadows)
     Rendered,  // everything
+    Traced,    // the traced render (PathTracer): paths against the whole scene, accumulated over frames
 };
 
 // What mesh.frag's main() writes instead of the shaded color: lightCount.y in the lights
@@ -98,6 +100,9 @@ struct ViewSettings
     // light's size, the glass's absorption per wavelength at the screen's resolution. Off: from
     // the caustic map alone (the photons carry the absorption), as before the rays.
     bool tracedShadows = true;
+    // Shading::Traced: the samples per pixel it accumulates, then stops (image renders: what
+    // --samples or the viewport ask for).
+    int tracedSamples = 1024;
     DebugView debug = DebugView::None; // Shading::Unlit always uses DebugView::Unlit
 
     bool operator==(const ViewSettings &) const = default;
@@ -200,7 +205,12 @@ public:
     // Also while particles catch up with a long jump in time (ParticleSystem::pending()).
     // Frames the fluid volumes show without simulating (FluidSystem::cachedFrames()).
     QList<QPair<int, int>> fluidCachedFrames() const { return m_fluids.cachedFrames(); }
-    bool needsAnotherFrame() const { return m_textures.loading() || m_particles.pending() || m_fluids.pending(); }
+    bool needsAnotherFrame() const
+    {
+        return m_textures.loading() || m_particles.pending() || m_fluids.pending() || m_pathTracer.accumulating();
+    }
+    // Shading::Traced: samples accumulated so far (0 in the other modes).
+    int tracedSamples() const { return m_pathTracer.samples(); }
 
 private:
     struct GpuMesh
@@ -355,6 +365,7 @@ private:
     // traced render; updated only while something traces it (for now TraceAlbedo).
     RayScene m_sceneRays { 1024 };
     TraceAlbedo m_traceAlbedo;
+    PathTracer m_pathTracer;    // Shading::Traced
     QString m_traceAlbedoFile;  // LUNE_TRACE_ALBEDO (empty: not asked for)
     bool m_traceAlbedoDone = false;
     TextureCache m_textures; // material images, bindings 11..18 of the mesh SRBs

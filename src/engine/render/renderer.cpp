@@ -226,6 +226,7 @@ void Renderer::initialize(QRhi *rhi, QRhiRenderTarget *target)
         m_shadows.initialize(m_rhi);
         m_rays.initialize(m_rhi);
         m_sceneRays.initialize(m_rhi);
+        m_pathTracer.initialize(m_rhi, &m_sceneRays);
         m_traceAlbedoFile = TraceAlbedo::requestedFile();
         if (!m_traceAlbedoFile.isEmpty())
             m_traceAlbedo.initialize(m_rhi, &m_sceneRays);
@@ -536,6 +537,7 @@ void Renderer::createPipelines(QRhiRenderTarget *target)
     m_displayPipe = pipeline(fullscreen, QStringLiteral("display.frag"), m_displaySrb.get(), m_ldrRp.get(), 1);
     m_post.createPipelines(fullscreen);
     m_particles.createPipelines(m_sceneKeepRp.get(), 1);
+    m_pathTracer.createPipelines(m_sceneRp.get());
     m_fluids.createPipelines(m_sceneKeepRp.get(), 1);
     m_fluids.createShadowPipeline(m_shadows.translucencyRenderPass());
     // The far side of closed blend meshes (refraction): mesh.vert with the entity uniforms
@@ -650,6 +652,7 @@ void Renderer::release()
     m_shadows.release();
     m_caustics.release();
     m_traceAlbedo.release();
+    m_pathTracer.release();
     m_sceneRays.release();
     m_rays.release();
     m_ibl.release();
@@ -1037,6 +1040,11 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
     const bool wireOnly = m_view.shading == Shading::Wireframe && m_wirePipe;
     const bool clay = m_view.shading == Shading::Clay || (m_view.shading == Shading::Wireframe && !m_wirePipe);
     const bool sceneLights = m_view.shading != Shading::Preview; // Preview: the environment only
+    // The traced render (PathTracer) instead of the rasterized scene; what it starts over on (the
+    // lights, the environment, the instances) hashed as the frame is prepared.
+    const bool traced = m_view.shading == Shading::Traced && view == DebugView::None;
+    m_pathTracer.setActive(false); // prepare() turns it on when this frame traces
+    quint64 tracedHash = 0;
     const DebugView debugView = view;
     // Recomputes the maps (before anything samples them) only when the source changed.
     const int iblPasses = m_ibl.update(cb, { environment.image, environment.skyColor, environment.groundColor });
@@ -1132,6 +1140,7 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
         const qint32 header[4] = { count, qint32(debugView), farBits, 0 };
         std::memcpy(data, header, sizeof(header));
         rub->updateDynamicBuffer(m_lightsUbuf.get(), 0, kLightsUbufSize, data);
+        tracedHash ^= qHashBits(data, sizeof(data), 0x9e3779b9u);
     }
 
     // --- Environment uniforms (meshes and background) ---
@@ -1143,6 +1152,7 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
         v[2] = environment.blur;
         v[3] = showBackground ? 1.0f : 0.0f;
         rub->updateDynamicBuffer(m_envUbuf.get(), 0, kEnvUbufSize, data);
+        tracedHash ^= qHashBits(data, sizeof(data), 0x85ebca6bu) ^ qHash(environment.image);
 
         float bg[kBackgroundUbufSize / 4] = {};
         v = putMat4(bg, viewProj.inverted());
@@ -1184,7 +1194,7 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
     std::vector<CausticMaps::Draw> causticReceivers, glassBacks, glassFronts;
     std::vector<RayScene::Instance> glassInstances; // the same glass, as triangles
     // The whole scene as triangles, while something traces it (TraceAlbedo, once).
-    const bool sceneRaysWanted = !m_traceAlbedoFile.isEmpty() && !m_traceAlbedoDone && scene && !dataView;
+    const bool sceneRaysWanted = (traced || (!m_traceAlbedoFile.isEmpty() && !m_traceAlbedoDone)) && scene && !dataView;
     std::vector<RayScene::Instance> sceneInstances;
     QVector3D glassMin(1e30f, 1e30f, 1e30f), glassMax(-1e30f, -1e30f, -1e30f);
     int boundTextures = 0;
@@ -1487,7 +1497,31 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
         m_rays.update(rub, hasGlass ? glassInstances : std::vector<RayScene::Instance>());
         if (sceneRaysWanted) {
             m_sceneRays.update(rub, sceneInstances);
-            m_traceAlbedo.prepare(rub, viewProj, eye, m_pixelSize);
+            if (!m_traceAlbedoFile.isEmpty() && !m_traceAlbedoDone)
+                m_traceAlbedo.prepare(rub, viewProj, eye, m_pixelSize);
+        }
+        if (traced) {
+            // Starts over when the instances (meshes, matrices, materials), the lights or the
+            // environment change.
+            for (const RayScene::Instance &inst : sceneInstances) {
+                tracedHash = qHash(quintptr(inst.mesh.get()), tracedHash) ^ qHash(inst.submesh);
+                tracedHash ^= qHashBits(inst.model.constData(), 16 * sizeof(float), tracedHash);
+                const float m[] = { inst.attenuationColor.x(), inst.attenuationColor.y(), inst.attenuationColor.z(), inst.ior,
+                                    inst.transmission, inst.attenuationDistance, inst.dispersion, inst.roughness,
+                                    inst.baseColor.x(), inst.baseColor.y(), inst.baseColor.z(), inst.metallic,
+                                    inst.emission.x(), inst.emission.y(), inst.emission.z() };
+                tracedHash ^= qHashBits(m, sizeof(m), tracedHash);
+            }
+            PathTracer::Inputs in;
+            in.lights = m_lightsUbuf.get();
+            in.environment = m_envUbuf.get();
+            in.environmentMap = m_ibl.environment();
+            in.cubeSampler = m_ibl.cubeSampler();
+            in.spectralCie = m_spectral.cie();
+            in.spectralTable = m_spectral.table();
+            in.spectralSampler = m_spectral.sampler();
+            m_pathTracer.setInputs(in);
+            m_pathTracer.prepare(rub, viewProj, eye, m_pixelSize, tracedHash, m_view.tracedSamples);
         }
     }
 
@@ -1507,7 +1541,7 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
 
     // --- Post-processing: the scene camera's effects, in Rendered shading ---
     bool post = false;
-    if (scene && m_view.post && m_view.shading == Shading::Rendered && m_view.debug == DebugView::None) {
+    if (scene && m_view.post && (m_view.shading == Shading::Rendered || traced) && m_view.debug == DebugView::None) {
         const Entity *cam = scene->sceneCamera();
         if (cam && cam->postProcess && cam->postProcess->enabled) {
             PostProcessor::Frame frame;
@@ -1723,10 +1757,10 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
     m_stats.fluidSteps = m_fluids.stepsLastFrame();
     m_stats.fluidCache = m_fluids.cacheBytes();
     m_stats.drawCalls += m_stats.fluids;
-    const bool particlePass = m_stats.emitters > 0 || m_stats.fluids > 0 || m_liquids.active();
+    const bool particlePass = !traced && (m_stats.emitters > 0 || m_stats.fluids > 0 || m_liquids.active());
     // Blend surfaces refract the opaque scene: it's copied (and its depth turned into view
     // depth) before they're drawn.
-    const bool refraction = !wireOnly && std::any_of(surfaces.begin(), surfaces.end(),
+    const bool refraction = !traced && !wireOnly && std::any_of(surfaces.begin(), surfaces.end(),
                                                      [](const SurfaceDraw &s) { return s.blend; });
     const bool distancePass = (particlePass || refraction) && m_distancePipe;
     if (distancePass) {
@@ -1759,10 +1793,12 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
     // The light through glass, from the lights with caustics (after the shadows: nothing reads
     // the maps in between).
     m_caustics.render(cb, causticReceivers, glassBacks, glassFronts);
-    if (sceneRaysWanted) {
+    if (sceneRaysWanted && !m_traceAlbedoFile.isEmpty() && !m_traceAlbedoDone) {
         m_traceAlbedo.render(cb, m_traceAlbedoFile);
         m_traceAlbedoDone = true;
     }
+    if (traced)
+        m_pathTracer.render(cb); // this frame's sample
     m_stats.drawCalls += m_caustics.viewCount() * int(causticReceivers.size() + glassBacks.size() + glassFronts.size() + 2);
 
     // 1. Scene (HDR, linear): environment and grid as background (no depth), opaque meshes,
@@ -1773,10 +1809,13 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
         return a.blend && a.distance2 > b.distance2;
     });
     cb->beginPass(m_sceneRt.get(), black, { 1.0f, 0 });
-    if (showBackground)
+    if (traced)
+        m_pathTracer.resolve(cb); // the traced image instead of the rasterized scene
+    if (showBackground && !traced)
         fullscreen(m_backgroundPipe.get(), m_backgroundSrb.get(), m_pixelSize);
-    fullscreen(m_gridPipe.get(), m_gridSrb.get(), m_pixelSize);
-    if (!wireOnly) {
+    if (!traced)
+        fullscreen(m_gridPipe.get(), m_gridSrb.get(), m_pixelSize);
+    if (!wireOnly && !traced) {
         for (const SurfaceDraw &s : surfaces) {
             if (refraction && s.blend)
                 break; // sorted: the blend ones are last

@@ -1,0 +1,89 @@
+#pragma once
+
+#include <QMatrix4x4>
+#include <QSize>
+#include <QVector3D>
+#include <memory>
+
+class QRhi;
+class QRhiBuffer;
+class QRhiCommandBuffer;
+class QRhiComputePipeline;
+class QRhiGraphicsPipeline;
+class QRhiRenderPassDescriptor;
+class QRhiResourceUpdateBatch;
+class QRhiSampler;
+class QRhiShaderResourceBindings;
+class QRhiTexture;
+class RayScene;
+
+// The traced render (the "Traced" shading, ViewSettings::tracedSamples): path_trace.comp traces
+// one path per pixel per frame against the whole scene's ray scene and adds it into an
+// accumulation image (RGBA32F: the sum and the count); trace_resolve.frag shows the average in
+// the scene pass, before exposure and tonemapping. It starts over when the camera, the image's
+// size or the scene (the instances, the lights, the environment: a hash the Renderer computes)
+// change, and stops adding once it has its target of samples (accumulating() turns false, so
+// the viewport stops asking for frames, and an image render can finish).
+class PathTracer
+{
+public:
+    static constexpr int MaxBounces = 8; // frame.w in path_trace.comp
+
+    // What path_trace.comp reads from the Renderer (not owned): mesh.frag's lights and
+    // environment blocks, the sky's cube, the spectral tables.
+    struct Inputs
+    {
+        QRhiBuffer *lights = nullptr;
+        QRhiBuffer *environment = nullptr;
+        QRhiTexture *environmentMap = nullptr;
+        QRhiSampler *cubeSampler = nullptr;
+        QRhiTexture *spectralCie = nullptr;
+        QRhiTexture *spectralTable = nullptr;
+        QRhiSampler *spectralSampler = nullptr;
+
+        bool operator==(const Inputs &) const = default;
+    };
+
+    void initialize(QRhi *rhi, const RayScene *rays);
+    // The resolve's pipeline, for the scene pass.
+    void createPipelines(QRhiRenderPassDescriptor *sceneRp);
+    void release();
+    void setInputs(const Inputs &inputs);
+
+    // This frame: the camera (`viewProj`: OpenGL convention), the image's size, the scene's
+    // hash and the target of samples. Starts over when any of them (but the target) changed.
+    void prepare(QRhiResourceUpdateBatch *rub, const QMatrix4x4 &viewProj, const QVector3D &eye, const QSize &size,
+                 quint64 sceneHash, int targetSamples);
+    // Adds this frame's sample (a compute pass, outside any render pass), unless the target is met.
+    void render(QRhiCommandBuffer *cb);
+    // Inside the scene pass: the average so far.
+    void resolve(QRhiCommandBuffer *cb);
+
+    int samples() const { return m_samples; }
+    bool accumulating() const { return m_active && m_samples < m_target; }
+    // Off at the start of each frame the Renderer doesn't trace (so needsAnotherFrame() is false).
+    void setActive(bool active) { m_active = active; }
+
+private:
+    void rebuildBindings();
+
+    QRhi *m_rhi = nullptr;
+    const RayScene *m_rays = nullptr;
+    Inputs m_inputs;
+    QSize m_size;
+    QMatrix4x4 m_viewProj;
+    quint64 m_sceneHash = 0;
+    int m_samples = 0;    // added so far
+    int m_target = 0;
+    bool m_active = false;
+    bool m_addThisFrame = false;
+    quint64 m_generation = ~quint64(0);
+    bool m_bindingsDirty = true;
+
+    std::unique_ptr<QRhiBuffer> m_ubuf, m_resolveUbuf;
+    std::unique_ptr<QRhiTexture> m_accumulation;
+    std::unique_ptr<QRhiSampler> m_nearest;
+    std::unique_ptr<QRhiShaderResourceBindings> m_traceSrb, m_resolveSrb;
+    std::unique_ptr<QRhiComputePipeline> m_tracePipe;
+    std::unique_ptr<QRhiGraphicsPipeline> m_resolvePipe;
+};

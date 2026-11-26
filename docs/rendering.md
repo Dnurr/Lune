@@ -524,6 +524,36 @@ depth and the Fresnel product don't depend on the order of the hits) +23 ms; at 
 with the upsampling pass +8 ms. The first version (one ray toward the light's center, full
 resolution) cost +1.1 ms.
 
+## Traced render
+
+The second tier next to the rasterized preview: a progressive path tracer against the whole
+scene (`m_sceneRays`, see [Ray tracing](#ray-tracing)), the **Traced** shading
+(`Shading::Traced`: the viewport's shading menu, View > Shading > Traced; saved with the scene as
+`"traced"`). `PathTracer` (`pathtracer.*`):
+
+- **One sample per pixel per frame:** `path_trace.comp` shoots a camera ray through a random
+  point of each pixel (antialiasing), asks `radiance(ray, rng)` (the Author's integrator) and
+  adds the result to the accumulation image (RGBA32F: the sum, and the count in a). Bad samples
+  (NaN, infinity) count as black.
+- **Shown:** `trace_resolve.frag`, fullscreen in the scene pass instead of the background, grid
+  and meshes: the average. Exposure, tonemapping and the camera's post effects follow as for
+  the rasterized scene. The selection outline is still drawn over it.
+- **Starting over:** when the camera, the image size or the scene change: a hash of the
+  instances (meshes, matrices, material values), the lights block and the environment block and
+  image, computed by the Renderer as it prepares the frame.
+- **Stopping:** at `ViewSettings::tracedSamples` (1024 in the viewport). While it accumulates,
+  `Renderer::needsAnotherFrame()` is true, so the viewport keeps asking for frames, and an image
+  render waits for the samples (without the 30-second cap that texture loading has).
+- **The command line:** `Lune --render scene.lune out.pfm --samples N` renders the traced image
+  with N samples per pixel (`.pfm`: linear radiance, for the comparisons with Mitsuba; `.png`:
+  with the scene's exposure and tonemapping).
+
+`path_trace.comp` gets the whole-scene ray scene (bindings 8..11, `raytrace.glsl`), mesh.frag's
+lights and environment blocks (2, 3) and the sky's cube (4), the spectral tables (25..27,
+`spectral.glsl`), and the lookups: `hashU32()` and `random(rng)` (PCG; each pixel and sample its
+own sequence) and `environment(dir)`. The rasterized passes before it (shadow maps, caustic
+maps) still run in this mode; leaving them out is an optimization for later.
+
 ## Viewport shading
 
 `Renderer::setViewSettings()` (the shading bar at the top left of the viewport: a dropdown of modes, then the Sky and Post toggles; View >

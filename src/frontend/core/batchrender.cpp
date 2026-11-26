@@ -91,12 +91,31 @@ bool savePfm(const QImage &image, const QString &path)
 }
 } // namespace
 
-int renderFromCommandLine(const QStringList &args)
+int renderFromCommandLine(const QStringList &arguments)
 {
+    // --samples N: the traced render (Shading::Traced), N samples per pixel.
+    QStringList args = arguments;
+    int tracedSamples = 0;
+    const int samplesAt = args.indexOf(QStringLiteral("--samples"));
+    if (samplesAt >= 0) {
+        tracedSamples = samplesAt + 1 < args.size() ? args.at(samplesAt + 1).toInt() : 0;
+        if (tracedSamples <= 0) {
+            print(stderr, QStringLiteral("--samples needs a number of samples per pixel."));
+            return 2;
+        }
+        args.remove(samplesAt, 2);
+    }
     if (args.isEmpty() || args.size() > 2) {
-        print(stderr, QStringLiteral("Usage: Lune --render scene.lune [image.png | image.pfm]"));
+        print(stderr, QStringLiteral("Usage: Lune --render scene.lune [image.png | image.pfm] [--samples N]"));
         return 2;
     }
+    auto traced = [tracedSamples](ViewSettings v) {
+        if (tracedSamples > 0) {
+            v.shading = Shading::Traced;
+            v.tracedSamples = tracedSamples;
+        }
+        return v;
+    };
     CommandLineScene s;
     if (!loadScene(args.at(0), s))
         return 1;
@@ -123,7 +142,7 @@ int renderFromCommandLine(const QStringList &args)
             print(stderr, error);
             return 1;
         }
-        ViewSettings view = imagePasses().front().view;
+        ViewSettings view = traced(imagePasses().front().view);
         view.skybox = shading["skybox"].toBool(true);
         view.post = false;
         view.tracedShadows = shading["tracedShadows"].toBool(true);
@@ -154,7 +173,7 @@ int renderFromCommandLine(const QStringList &args)
     request.post = shading["post"].toBool(true);
     request.tracedShadows = shading["tracedShadows"].toBool(true);
     request.seconds = seconds;
-    request.views.push_back(imagePasses().front().view); // the final image
+    request.views.push_back(traced(imagePasses().front().view)); // the final image
 
     const std::vector<QImage> images = renderImages(AppSettings::backend(), nullptr, s.scene, s.camera, request, &error);
     if (images.size() != 1) {
