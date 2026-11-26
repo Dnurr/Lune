@@ -62,6 +62,14 @@ public:
     ImageRenderSession();
     ~ImageRenderSession();
 
+    // Before begin(): the image will be traced (Shading::Traced), so a Vulkan device with ray
+    // queries is made if the GPU has them (VkRayTracing), whatever `backend` says, and the
+    // PathTracer traces on the RT cores. Without them (or with LUNE_SOFTWARE_RAYS=1), `backend`
+    // as usual and the compute BVH.
+    void preferHardwareRayTracing(bool on) { m_preferRayTracing = on; }
+    // After begin(): whether the device is such a Vulkan ray tracing device.
+    bool hardwareRayTracing() const;
+
     // Creates the device and an image target of `size`. False (and `error`) if it can't.
     // `linear`: a float target holding the scene's linear radiance (no exposure, tonemapping or
     // sRGB): render() then returns Format_RGBA32FPx4 images.
@@ -80,4 +88,5 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> d;
+    bool m_preferRayTracing = false;
 };

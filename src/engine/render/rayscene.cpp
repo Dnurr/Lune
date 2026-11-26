@@ -35,6 +35,7 @@ void RayScene::initialize(QRhi *rhi)
         (*b)->create();
     }
     m_instanceCount = 0;
+    m_placed.clear();
     m_maxDepth = 0;
     ++m_generation;
 }
@@ -46,6 +47,7 @@ void RayScene::release()
     m_triangles.reset();
     m_instances.reset();
     m_trees.clear();
+    m_placed.clear();
     m_rhi = nullptr;
 }
 
@@ -139,6 +141,7 @@ void RayScene::update(QRhiResourceUpdateBatch *rub, const std::vector<Instance> 
     // The instances.
     std::vector<float> data(size_t(kInstanceFloats) * qMax<size_t>(count, 1), 0.0f);
     int written = 0;
+    m_placed.clear();
     for (size_t i = 0; i < count; ++i) {
         const Instance &inst = instances[i];
         if (!inst.mesh)
@@ -169,6 +172,7 @@ void RayScene::update(QRhiResourceUpdateBatch *rub, const std::vector<Instance> 
         const quint32 info[4] = { tree.nodeOffset, quint32(tree.bvh.depth), tree.triangleOffset,
                                   quint32(tree.bvh.triangles.size()) };
         std::memcpy(v + 56, info, sizeof(info));
+        m_placed.push_back({ it->first, &tree.bvh, inst.model });
         ++written;
     }
     m_instanceCount = written;

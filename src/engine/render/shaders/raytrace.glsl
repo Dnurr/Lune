@@ -140,6 +140,7 @@ bool intersectTriangle(Ray r, vec3 p0, vec3 p1, vec3 p2, float tMin, float tMax,
     return true;
 }
 
+#ifndef LUNE_RAY_QUERY
 // The nearest glass surface the world ray hits at t in (tMin, tMax): every instance whose bounds
 // it crosses, its tree traversed with a stack (nearest child first), its triangles tested.
 bool traceGlass(Ray r, float tMin, float tMax, out Hit hit)
@@ -201,3 +202,39 @@ bool traceGlass(Ray r, float tMin, float tMax, out Hit hit)
     hit.entering = dot(r.dir, hit.normal) < 0.0;
     return bestInstance >= 0;
 }
+#else
+// ---------------------------------------------------------------------------------------------
+// The same on the RT cores (Claude): built only into the ray query variant of path_trace.comp
+// (path_trace_rq.spv, RtPathTracer), where LUNE_RAY_QUERY is defined. The TLAS holds the ray
+// scene's instances (custom index = rayInstances[] index), each a BLAS of its tree's triangles
+// in the tree's order: the primitive index is the triangle's index in the tree, so the normal
+// comes from bvhTriangles / bvhVertices as above.
+// ---------------------------------------------------------------------------------------------
+layout(binding = 12) uniform accelerationStructureEXT rayTlas;
+
+bool traceGlass(Ray r, float tMin, float tMax, out Hit hit)
+{
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q, rayTlas, gl_RayFlagsOpaqueEXT, 0xFF, r.origin, tMin, r.dir, tMax);
+    while (rayQueryProceedEXT(q)) {}
+    if (rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionTriangleEXT) {
+        hit.t = tMax;
+        hit.position = r.origin + r.dir * tMax;
+        hit.normal = vec3(0.0);
+        hit.instance = -1;
+        hit.entering = false;
+        return false;
+    }
+    int i = rayQueryGetIntersectionInstanceCustomIndexEXT(q, true);
+    int t = int(rayInstances[i].info.z) + rayQueryGetIntersectionPrimitiveIndexEXT(q, true);
+    vec2 uv = rayQueryGetIntersectionBarycentricsEXT(q, true); // the weights of the 2nd and 3rd corners
+    vec3 p0, p1, p2, n0, n1, n2;
+    triangleAt(t, p0, p1, p2, n0, n1, n2);
+    hit.t = rayQueryGetIntersectionTEXT(q, true);
+    hit.position = r.origin + r.dir * hit.t;
+    hit.normal = normalToWorld(i, (1.0 - uv.x - uv.y) * n0 + uv.x * n1 + uv.y * n2);
+    hit.instance = i;
+    hit.entering = dot(r.dir, hit.normal) < 0.0;
+    return true;
+}
+#endif

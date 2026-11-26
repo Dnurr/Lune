@@ -1,5 +1,6 @@
 #include "pathtracer.h"
 #include "rayscene.h"
+#include "rtpathtracer.h"
 #include "shadernames.h"
 
 #include <QFile>
@@ -19,6 +20,9 @@ QShader loadShader(const QString &name)
     return withReflectedMemberNames(QShader::fromSerialized(f.readAll()));
 }
 } // namespace
+
+PathTracer::PathTracer() = default;
+PathTracer::~PathTracer() = default;
 
 void PathTracer::initialize(QRhi *rhi, const RayScene *rays)
 {
@@ -46,6 +50,10 @@ void PathTracer::initialize(QRhi *rhi, const RayScene *rays)
     m_resolveSrb->create();
     m_generation = ~quint64(0);
     m_bindingsDirty = true;
+    // On a device with ray queries, the RT cores trace (the same shader, built for them).
+    m_rt = std::make_unique<RtPathTracer>();
+    if (!m_rt->initialize(m_rhi))
+        m_rt.reset();
 }
 
 void PathTracer::createPipelines(QRhiRenderPassDescriptor *sceneRp)
@@ -64,6 +72,7 @@ void PathTracer::createPipelines(QRhiRenderPassDescriptor *sceneRp)
 
 void PathTracer::release()
 {
+    m_rt.reset(); // waits for the device, before the QRhi resources it used go
     m_tracePipe.reset();
     m_resolvePipe.reset();
     m_traceSrb.reset();
@@ -167,6 +176,26 @@ void PathTracer::render(QRhiCommandBuffer *cb)
 {
     if (!m_rhi || !m_addThisFrame)
         return;
+    if (m_rt) {
+        const Inputs &in = m_inputs;
+        if (!in.lights || !in.environment || !in.environmentMap || !in.spectralCie || !in.spectralTable)
+            return; // not traced until the Renderer gives them
+        RtPathTracer::Resources r;
+        r.rays = m_rays;
+        r.trace = m_ubuf.get();
+        r.accumulation = m_accumulation.get();
+        r.lights = in.lights;
+        r.environment = in.environment;
+        r.environmentMap = in.environmentMap;
+        r.spectralCie = in.spectralCie;
+        r.spectralTable = in.spectralTable;
+        if (m_rt->render(cb, r, m_size)) {
+            ++m_samples;
+            return;
+        }
+        qWarning("PathTracer: the RT cores couldn't trace this frame; using the compute BVH from now on.");
+        m_rt.reset();
+    }
     rebuildBindings();
     if (!m_tracePipe || m_bindingsDirty)
         return;

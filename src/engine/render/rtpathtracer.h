@@ -1,0 +1,60 @@
+#pragma once
+
+#include <QSize>
+#include <memory>
+
+class QRhi;
+class QRhiBuffer;
+class QRhiCommandBuffer;
+class QRhiTexture;
+class RayScene;
+
+// path_trace.comp on the RT cores: the same shader built with LUNE_RAY_QUERY (raytrace.glsl's
+// traceGlass() becomes a ray query against a TLAS instead of the compute BVH walk), dispatched
+// natively next to QRhi on a Vulkan device made by VkRayTracing::createDevice() (the image
+// renders of the traced shading; see docs/rendering.md, "Hardware ray tracing").
+//
+// QRhi can't bind an acceleration structure and qsb can't translate ray query shaders, so this
+// is a native Vulkan compute pipeline (SPIR-V from glslangValidator at build time,
+// :/shaders/path_trace_rq.spv) whose descriptor sets are made from the QRhi resources' native
+// handles, recorded between QRhiCommandBuffer::beginExternal() and endExternal().
+//
+// Acceleration structures: a BLAS per RayScene tree (mesh range), from the tree's own vertices
+// and triangles, so a ray query's primitive index is the tree's triangle index (the shader
+// reads the normals from the ray scene's buffers as the compute path does); built once, kept
+// while the ray scene places it. A TLAS of RayScene::placed() every frame (instance custom
+// index = the ray scene's instance index), one per frame in flight.
+class RtPathTracer
+{
+public:
+    // What path_trace.comp reads (PathTracer's and the Renderer's QRhi resources).
+    struct Resources
+    {
+        const RayScene *rays = nullptr;
+        QRhiBuffer *trace = nullptr;        // binding 0 (dynamic uniform)
+        QRhiTexture *accumulation = nullptr; // binding 1 (RGBA32F, load/store)
+        QRhiBuffer *lights = nullptr;       // binding 2 (dynamic uniform)
+        QRhiBuffer *environment = nullptr;  // binding 3 (dynamic uniform)
+        QRhiTexture *environmentMap = nullptr; // binding 4 (cube)
+        QRhiTexture *spectralCie = nullptr;    // binding 25 (2D)
+        QRhiTexture *spectralTable = nullptr;  // binding 26 (3D)
+    };
+
+    RtPathTracer();
+    ~RtPathTracer();
+
+    // Whether `rhi` is a Vulkan device with ray queries (VkRayTracing::isRayTracingDevice) and
+    // the ray query shader is there; then creates the pipeline. False: use the compute path.
+    bool initialize(QRhi *rhi);
+    // Waits for the device and destroys everything native.
+    void release();
+
+    // Records, outside any pass: the acceleration structures for the ray scene's instances,
+    // then one sample over `size` (8x8 groups). False if it couldn't (a texture format it
+    // doesn't know): nothing recorded.
+    bool render(QRhiCommandBuffer *cb, const Resources &r, const QSize &size);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> d;
+};

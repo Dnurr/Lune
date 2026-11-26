@@ -1,6 +1,7 @@
 #include "imagerender.h"
 
 #include "engine/scene/scene.h"
+#include "vkraytracing.h"
 
 #include <QElapsedTimer>
 #include <QOffscreenSurface>
@@ -8,6 +9,7 @@
 #include <QWindow>
 #include <rhi/qrhi_platform.h>
 
+#include <algorithm>
 #include <memory>
 
 namespace
@@ -23,12 +25,76 @@ ViewSettings view(Shading shading, DebugView debug = DebugView::None, bool wireO
     return v;
 }
 
+// A Vulkan device with ray queries an image render made (VkRayTracing), destroyed after its QRhi.
+struct RayTracingDevice
+{
+#ifdef LUNE_VULKAN_RT
+    QVulkanInstance *inst = nullptr;
+    VkRayTracing::Device device;
+#endif
+    bool valid() const
+    {
+#ifdef LUNE_VULKAN_RT
+        return device.dev != VK_NULL_HANDLE;
+#else
+        return false;
+#endif
+    }
+    void destroy()
+    {
+#ifdef LUNE_VULKAN_RT
+        VkRayTracing::destroyDevice(inst, &device);
+#endif
+    }
+};
+
+// A QRhi on a Vulkan device with ray queries, or null (no such GPU, no Vulkan, disabled).
+QRhi *createRayTracingRhi(QRhi::Flags flags, RayTracingDevice &rt)
+{
+#ifdef LUNE_VULKAN_RT
+    if (VkRayTracing::disabled())
+        return nullptr;
+    // Its own instance: ray tracing needs API 1.2+.
+    static QVulkanInstance rtInstance;
+    if (!rtInstance.isValid()) {
+        rtInstance.setApiVersion(QVersionNumber(1, 3));
+        rtInstance.setExtensions(QRhiVulkanInitParams::preferredInstanceExtensions());
+        if (!rtInstance.create())
+            return nullptr;
+    }
+    QString error;
+    if (!VkRayTracing::createDevice(&rtInstance, &rt.device, &error)) {
+        qInfo("Image render: no Vulkan ray tracing device (%s); the traced render uses the compute BVH.",
+              qPrintable(error));
+        return nullptr;
+    }
+    rt.inst = &rtInstance;
+    QRhiVulkanInitParams params;
+    params.inst = &rtInstance;
+    QRhiVulkanNativeHandles import;
+    import.physDev = rt.device.physDev;
+    import.dev = rt.device.dev;
+    import.gfxQueueFamilyIdx = int(rt.device.queueFamily);
+    import.gfxQueueIdx = 0;
+    QRhi *rhi = QRhi::create(QRhi::Vulkan, &params, flags, &import);
+    if (!rhi)
+        rt.destroy();
+    return rhi;
+#else
+    Q_UNUSED(flags);
+    Q_UNUSED(rt);
+    return nullptr;
+#endif
+}
+
 std::unique_ptr<QRhi> createRhi(QRhi::Implementation backend, QWindow *window,
-                                std::unique_ptr<QOffscreenSurface> &surface)
+                                std::unique_ptr<QOffscreenSurface> &surface, bool rayTracing, RayTracingDevice &rt)
 {
     QRhi *rhi = nullptr;
     // GPU timestamps: frameMilliseconds() reports the GPU's time per frame.
     const QRhi::Flags flags = QRhi::EnableTimestamps;
+    if (rayTracing && (rhi = createRayTracingRhi(flags, rt)))
+        return std::unique_ptr<QRhi>(rhi);
     switch (backend) {
 #ifdef Q_OS_WIN
     case QRhi::D3D11: {
@@ -111,6 +177,7 @@ const ImagePass *imagePass(const QString &id)
 struct ImageRenderSession::Impl
 {
     std::unique_ptr<QOffscreenSurface> surface; // OpenGL only; outlives the QRhi
+    RayTracingDevice rtDevice;                  // preferHardwareRayTracing only; outlives the QRhi
     std::unique_ptr<QRhi> rhi;
     std::unique_ptr<QRhiTexture> texture;
     std::unique_ptr<QRhiTextureRenderTarget> target;
@@ -168,7 +235,7 @@ bool ImageRenderSession::begin(QRhi::Implementation backend, QWindow *window, co
     if (size.isEmpty())
         return fail(QStringLiteral("The image size is empty."));
     d = std::make_unique<Impl>();
-    d->rhi = createRhi(backend, window, d->surface);
+    d->rhi = createRhi(backend, window, d->surface, m_preferRayTracing, d->rtDevice);
     if (!d->rhi)
         return fail(QStringLiteral("Couldn't create a %1 device for rendering.").arg(QString::fromLatin1(QRhi::backendName(backend))));
     const int maxSize = d->rhi->resourceLimit(QRhi::TextureSizeMax);
@@ -256,14 +323,22 @@ void ImageRenderSession::end()
     d->rp.reset();
     d->texture.reset();
     d->rhi.reset();
+    d->rtDevice.destroy();
     d->surface.reset();
     d.reset();
+}
+
+bool ImageRenderSession::hardwareRayTracing() const
+{
+    return d && d->rtDevice.valid();
 }
 
 std::vector<QImage> renderImages(QRhi::Implementation backend, QWindow *window, const Scene &scene, OrbitCamera camera,
                                  const ImageRenderRequest &request, QString *error)
 {
     ImageRenderSession session;
+    session.preferHardwareRayTracing(std::any_of(request.views.begin(), request.views.end(),
+                                                 [](const ViewSettings &v) { return v.shading == Shading::Traced; }));
     if (!session.begin(backend, window, request.size, request.exposure, request.tonemapper, error))
         return {};
     std::vector<QImage> images;

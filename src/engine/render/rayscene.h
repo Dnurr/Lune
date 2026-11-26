@@ -87,6 +87,19 @@ public:
     // The deepest tree's depth: a traversal stack needs this many entries (+ 1).
     int maxDepth() const { return m_maxDepth; }
 
+    // What the last update() wrote, in the order of the GPU instances (rayInstances[i]): the
+    // mesh range, its tree (vertices and triangles in the tree's own order, as the shared
+    // buffers have them from triangleOffset on) and the model matrix. For the hardware
+    // acceleration structures (RtPathTracer), which are built from the same triangles so that a
+    // ray query's primitive index is the tree's triangle index.
+    struct Placed
+    {
+        std::pair<const Mesh *, int> key;
+        const Bvh::Tree *bvh = nullptr; // valid until the next update()
+        QMatrix4x4 model;
+    };
+    const std::vector<Placed> &placed() const { return m_placed; }
+
 private:
     struct Tree
     {
@@ -102,6 +115,7 @@ private:
     std::map<std::pair<const Mesh *, int>, Tree> m_trees;
     std::unique_ptr<QRhiBuffer> m_nodes, m_vertices, m_triangles, m_instances;
     int m_instanceCount = 0;
+    std::vector<Placed> m_placed;
     int m_maxDepth = 0;
     quint64 m_generation = 0;
 };

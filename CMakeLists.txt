@@ -64,6 +64,8 @@ add_library(lune_engine STATIC
     src/engine/render/liquids.cpp
     src/engine/render/tracealbedo.cpp
     src/engine/render/pathtracer.cpp
+    src/engine/render/rtpathtracer.cpp
+    src/engine/render/vkraytracing.cpp
     src/engine/render/fluids.cpp
     src/engine/render/shadernames.cpp
     src/engine/render/spectraltables.cpp
@@ -243,6 +245,35 @@ qt6_add_shaders(Lune "compute_shaders"
         src/engine/render/shaders/liquid_thickness.frag
         src/engine/render/shaders/liquid_smooth.frag
 )
+
+# The traced render on the RT cores (RtPathTracer): path_trace.comp built again with
+# GL_EXT_ray_query (raytrace.glsl's LUNE_RAY_QUERY traceGlass), SPIR-V 1.4 from glslangValidator
+# (qsb can't translate ray queries), at :/shaders/path_trace_rq.spv. Only where the Vulkan SDK
+# is installed; without it the traced render keeps the compute BVH everywhere.
+find_package(Vulkan QUIET COMPONENTS glslangValidator)
+if(TARGET Vulkan::glslangValidator)
+    set(LUNE_SHADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/render/shaders")
+    set(LUNE_RQ_DIR "${CMAKE_CURRENT_BINARY_DIR}/rayquery")
+    set(LUNE_RQ_SRC "${LUNE_RQ_DIR}/path_trace_rq.comp")
+    set(LUNE_RQ_SPV "${LUNE_RQ_DIR}/path_trace_rq.spv")
+    add_custom_command(OUTPUT "${LUNE_RQ_SPV}"
+        COMMAND ${CMAKE_COMMAND} -DIN=${LUNE_SHADER_DIR}/path_trace.comp -DOUT=${LUNE_RQ_SRC}
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/rayquery_variant.cmake"
+        COMMAND Vulkan::glslangValidator --quiet --target-env vulkan1.2 -V -I${LUNE_SHADER_DIR}
+                "${LUNE_RQ_SRC}" -o "${LUNE_RQ_SPV}"
+        DEPENDS ${LUNE_SHADER_DIR}/path_trace.comp ${LUNE_SHADER_DIR}/raytrace.glsl ${LUNE_SHADER_DIR}/brdf.glsl
+                ${LUNE_SHADER_DIR}/spectral.glsl ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rayquery_variant.cmake
+        COMMENT "Compiling path_trace.comp for ray queries (path_trace_rq.spv)"
+        VERBATIM)
+    set_source_files_properties("${LUNE_RQ_SPV}" PROPERTIES GENERATED TRUE)
+    qt_add_resources(Lune "rayquery_shaders"
+        PREFIX "/shaders"
+        BASE "${LUNE_RQ_DIR}"
+        OPTIONS --no-compress
+        FILES "${LUNE_RQ_SPV}")
+else()
+    message(STATUS "No Vulkan SDK (glslangValidator): the traced render won't use the RT cores")
+endif()
 
 if(WIN32)
     find_program(WINDEPLOYQT windeployqt

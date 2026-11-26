@@ -107,8 +107,13 @@ int renderFromCommandLine(const QStringList &arguments)
     }
     // --exact: the traced render without its noise options (clamp, glossy filter), for comparisons.
     const bool exact = args.removeAll(QStringLiteral("--exact")) > 0;
+    // --software-rays: the traced render with the compute BVH even where the RT cores could trace
+    // (comparisons, timings).
+    if (args.removeAll(QStringLiteral("--software-rays")) > 0)
+        qputenv("LUNE_SOFTWARE_RAYS", "1");
     if (args.isEmpty() || args.size() > 2) {
-        print(stderr, QStringLiteral("Usage: Lune --render scene.lune [image.png | image.pfm] [--samples N] [--exact]"));
+        print(stderr, QStringLiteral("Usage: Lune --render scene.lune [image.png | image.pfm] [--samples N] [--exact] "
+                                     "[--software-rays]"));
         return 2;
     }
     CommandLineScene s;
@@ -147,12 +152,13 @@ int renderFromCommandLine(const QStringList &arguments)
 
     // Linear radiance for comparisons: no exposure, tonemapping or effects; with the frame time.
     if (out.endsWith(QLatin1String(".pfm"), Qt::CaseInsensitive)) {
+        ViewSettings view = traced(imagePasses().front().view);
         ImageRenderSession session;
+        session.preferHardwareRayTracing(view.shading == Shading::Traced);
         if (!session.begin(AppSettings::backend(), nullptr, size, 0.0f, 0, &error, true)) {
             print(stderr, error);
             return 1;
         }
-        ViewSettings view = traced(imagePasses().front().view);
         view.skybox = shading["skybox"].toBool(true);
         view.post = false;
         view.tracedShadows = shading["tracedShadows"].toBool(true);

@@ -16,6 +16,7 @@ class QRhiSampler;
 class QRhiShaderResourceBindings;
 class QRhiTexture;
 class RayScene;
+class RtPathTracer;
 
 // The traced render (the "Traced" shading, ViewSettings::tracedSamples): path_trace.comp traces
 // one path per pixel per frame against the whole scene's ray scene and adds it into an
@@ -27,6 +28,9 @@ class RayScene;
 class PathTracer
 {
 public:
+    PathTracer();
+    ~PathTracer();
+
     static constexpr int MaxBounces = 8; // frame.w in path_trace.comp
 
     // What path_trace.comp reads from the Renderer (not owned): mesh.frag's lights and
@@ -62,6 +66,9 @@ public:
     void resolve(QRhiCommandBuffer *cb);
 
     int samples() const { return m_samples; }
+    // Whether the samples are traced on the RT cores (RtPathTracer: a Vulkan device with ray
+    // queries, as image renders make) rather than with the compute BVH.
+    bool hardware() const { return m_rt != nullptr; }
     bool accumulating() const { return m_active && m_samples < m_target; }
     // Off at the start of each frame the Renderer doesn't trace (so needsAnotherFrame() is false).
     void setActive(bool active) { m_active = active; }
@@ -89,4 +96,5 @@ private:
     std::unique_ptr<QRhiShaderResourceBindings> m_traceSrb, m_resolveSrb;
     std::unique_ptr<QRhiComputePipeline> m_tracePipe;
     std::unique_ptr<QRhiGraphicsPipeline> m_resolvePipe;
+    std::unique_ptr<RtPathTracer> m_rt; // null: the compute path
 };

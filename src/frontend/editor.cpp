@@ -836,6 +836,8 @@ void Editor::renderVideo()
 
     QString error;
     ImageRenderSession session;
+    // The traced render (what the viewport shows) on the RT cores where the GPU has them.
+    session.preferHardwareRayTracing(m_viewport->viewSettings().shading == Shading::Traced);
     if (!session.begin(m_viewport->rhiBackend(), window()->windowHandle(), size, float(m_display->exposure()),
                        m_display->tonemapper(), &error)) {
         QMessageBox::warning(this, "Render Video", error);

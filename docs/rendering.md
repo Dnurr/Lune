@@ -566,6 +566,37 @@ lights and environment blocks (2, 3) and the sky's cube (4), the spectral tables
 own sequence) and `environment(dir)`. The rasterized passes before it (shadow maps, caustic
 maps) still run in this mode; leaving them out is an optimization for later.
 
+### Hardware ray tracing (RT cores)
+
+Image renders of the traced shading (F4, F5, `--render`) trace on the GPU's RT cores when it has
+Vulkan ray queries, whatever backend the viewport uses; elsewhere (no such GPU, no Vulkan SDK at
+build time, the viewport) the compute BVH traces as before. The feasibility study is
+[rt-spike.md](rt-spike.md).
+
+- **The device:** `ImageRenderSession::preferHardwareRayTracing()` (set when a view is traced)
+  makes `begin()` create a Vulkan device with the acceleration structure and ray query features
+  (`VkRayTracing::createDevice`, `vkraytracing.*`) and import it into the QRhi, which QRhi
+  can't do for its own devices. `VkRayTracing::isRayTracingDevice()` tells the PathTracer.
+- **The shader:** `path_trace.comp` itself, built a second time by glslangValidator with
+  `#version 460`, `GL_EXT_ray_query` and `LUNE_RAY_QUERY` (`cmake/rayquery_variant.cmake`, into
+  `:/shaders/path_trace_rq.spv`). With `LUNE_RAY_QUERY`, `raytrace.glsl`'s `traceGlass()` is a
+  ray query against a TLAS (binding 12) with the same `Hit` out: the integrator doesn't change.
+- **Acceleration structures** (`RtPathTracer`, `rtpathtracer.*`): a BLAS per ray scene tree from
+  the tree's own vertices and triangles (so a ray query's primitive index is the tree's triangle
+  index and the normals come from the ray scene's buffers, as on the compute path), built once
+  and kept while the ray scene places it (`RayScene::placed()`); a TLAS of the placed instances
+  every frame, one per frame in flight (custom index = `rayInstances[]` index, both faces).
+- **The dispatch:** a native Vulkan compute pipeline (QRhi can't bind an acceleration
+  structure), recorded between `beginExternal()` and `endExternal()` in place of the QRhi
+  dispatch. Its descriptor sets come from the QRhi resources' native handles (`nativeBuffer()`,
+  which also applies a dynamic buffer's pending writes; image views of `nativeTexture()`, whose
+  layouts are moved and handed back with `setNativeLayout()`).
+- **Checking it:** `--software-rays` (or `LUNE_SOFTWARE_RAYS=1`) renders with the compute BVH:
+  the same random numbers, so the two images agree to the noise (`demos/materials.lune`, 256
+  samples: the same mean, half the pixels bit-identical, 0.06% mean difference). RTX 4070
+  SUPER, 1080p: 8 ms a sample instead of 32 (`materials.lune`), 10 instead of 44
+  (`glass_caustics.lune`).
+
 ## Viewport shading
 
 `Renderer::setViewSettings()` (the shading bar at the top left of the viewport: a dropdown of modes, then the Sky and Post toggles; View >
