@@ -613,7 +613,7 @@ without the Vulkan SDK) the compute BVH traces as before. The feasibility study 
 Image renders of the traced shading are denoised once they have their samples (Render Settings
 > Denoise traced images, `RenderSettings::tracedDenoise` / `ViewSettings::tracedDenoise`, on by
 default; `--no-denoise`, and `--exact`, turn it off for one command-line render). The viewport
-isn't denoised.
+is denoised progressively with the same setting.
 
 - **The guides:** `path_trace.comp`'s `main()` also follows each camera ray to its first surface
   (`firstSurface()`, no random numbers: the paths don't change) and sums its albedo (the base
@@ -630,6 +630,15 @@ isn't denoised.
   CPU device with TBB, the CUDA device). `denoiser.cpp` loads `OpenImageDenoise.dll` at run time,
   so Lune builds and runs without it (no denoising then). Its device is the fastest OIDN finds
   (CUDA on NVIDIA), made once per process.
+- **The viewport** (`PathTracer::setProgressiveDenoise`, on where the Renderer is interactive:
+  `Renderer::setInteractive(false)` for image renders): while it accumulates, at 16, 64, 256, ...
+  samples and once more at the target, the three images are read back (QRhi fills them a frame
+  or two later) and denoised on a thread of their own (`std::async`); the result is uploaded to
+  a texture of its own (averages, alpha 1) and the resolve shows it until the image starts over
+  (camera, scene, size). Accumulating goes on meanwhile; `PathTracer::busy()` keeps the viewport
+  asking for frames until the last denoise is picked up. The first one waits for CUDA to start
+  (about a hundred samples on the RT cores), the next ones arrive some 25 samples after their
+  readback.
 - `demos/materials.lune`, 32 samples: the RMS difference from a 1024-sample render falls from
   0.017 to 0.005; about 0.7 s for the denoise at 1080p, starting CUDA included.
 

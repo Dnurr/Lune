@@ -315,6 +315,7 @@ bool ImageRenderSession::begin(QRhi::Implementation backend, QWindow *window, co
     d->target->setRenderPassDescriptor(d->rp.get());
     d->target->create();
     d->renderer.setLinearOutput(linear); // before initialize(): the display textures' format
+    d->renderer.setInteractive(false); // the traced image is denoised once, at the end
     d->renderer.initialize(d->rhi.get(), d->target.get());
     d->rendererReady = true;
     d->renderer.setGridLinesVisible(false);

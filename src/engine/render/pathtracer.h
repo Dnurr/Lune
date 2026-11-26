@@ -60,10 +60,19 @@ public:
     // target) changed.
     void prepare(QRhiResourceUpdateBatch *rub, const QMatrix4x4 &viewProj, const QVector3D &eye, const QSize &size,
                  quint64 sceneHash, int targetSamples, float clamp, float filterGlossy);
-    // Adds this frame's sample (a compute pass, outside any render pass), unless the target is met.
+    // Adds this frame's sample (a compute pass, outside any render pass), unless the target is met;
+    // with the progressive denoise, also its step (readbacks, the result's upload).
     void render(QRhiCommandBuffer *cb);
-    // Inside the scene pass: the average so far.
+    // Inside the scene pass: the average so far, or its latest denoised version.
     void resolve(QRhiCommandBuffer *cb);
+
+    // The viewport's denoise (Denoiser, OIDN): while it accumulates, at 16, 64, 256, ... samples
+    // and once more when it has them all, the accumulation and the guides are read back and
+    // denoised on a thread of their own; the resolve shows the latest result until the image
+    // starts over. Image renders denoise once, themselves (ImageRenderSession), so it's off there.
+    void setProgressiveDenoise(bool on) { m_progressiveDenoise = on; }
+    // Whether a denoised image is shown (the stats, tests).
+    bool showingDenoised() const { return m_showDenoised; }
 
     int samples() const { return m_samples; }
     // The accumulation (rgb: the sum of the samples, a: their count) and the denoiser's guides,
@@ -75,11 +84,18 @@ public:
     // queries, as image renders make) rather than with the compute BVH.
     bool hardware() const { return m_rt != nullptr; }
     bool accumulating() const { return m_active && m_samples < m_target; }
+    // More frames are wanted: samples to add, or a denoise to start or to pick up.
+    bool busy() const;
     // Off at the start of each frame the Renderer doesn't trace (so needsAnotherFrame() is false).
     void setActive(bool active) { m_active = active; }
 
 private:
     void rebuildBindings();
+    void startOver();
+    void traceSample(QRhiCommandBuffer *cb);
+    void denoiseStep(QRhiCommandBuffer *cb);
+    int nextDenoiseAt() const;
+    struct DenoiseJob;
 
     QRhi *m_rhi = nullptr;
     const RayScene *m_rays = nullptr;
@@ -102,4 +118,14 @@ private:
     std::unique_ptr<QRhiComputePipeline> m_tracePipe;
     std::unique_ptr<QRhiGraphicsPipeline> m_resolvePipe;
     std::unique_ptr<RtPathTracer> m_rt; // null: the compute path
+
+    // The progressive denoise.
+    bool m_progressiveDenoise = false;
+    bool m_denoiseFailed = false;  // OIDN missing or failing: not tried again
+    bool m_showDenoised = false;
+    int m_denoisedAt = 0;          // the samples of the denoise shown or under way (0: none)
+    quint64 m_startCount = 0;      // how many times the accumulation started over
+    std::shared_ptr<DenoiseJob> m_job;
+    std::unique_ptr<QRhiTexture> m_denoised; // averages, alpha 1 (the resolve divides by it)
+    std::unique_ptr<QRhiShaderResourceBindings> m_denoisedSrb;
 };

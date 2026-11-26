@@ -190,6 +190,9 @@ public:
 
     // Shading mode, background and debug outputs (default: everything, as rendered).
     void setViewSettings(const ViewSettings &settings) { m_view = settings; }
+    // Off for image renders (ImageRenderSession), which denoise the traced image once at the end:
+    // the viewport denoises it progressively (PathTracer::setProgressiveDenoise).
+    void setInteractive(bool interactive) { m_interactive = interactive; }
     const ViewSettings &viewSettings() const { return m_view; }
     // False where the backend can't draw lines from triangles (OpenGL ES): Wireframe then
     // draws like Clay and wireOverlay is ignored.
@@ -216,7 +219,7 @@ public:
     QList<QPair<int, int>> fluidCachedFrames() const { return m_fluids.cachedFrames(); }
     bool needsAnotherFrame() const
     {
-        return m_textures.loading() || m_particles.pending() || m_fluids.pending() || m_pathTracer.accumulating();
+        return m_textures.loading() || m_particles.pending() || m_fluids.pending() || m_pathTracer.busy();
     }
     // Shading::Traced: samples accumulated so far (0 in the other modes).
     int tracedSamples() const { return m_pathTracer.samples(); }
@@ -377,6 +380,7 @@ private:
     RayScene m_sceneRays { 1024 };
     TraceAlbedo m_traceAlbedo;
     PathTracer m_pathTracer;    // Shading::Traced
+    bool m_interactive = true;  // setInteractive
     QString m_traceAlbedoFile;  // LUNE_TRACE_ALBEDO (empty: not asked for)
     bool m_traceAlbedoDone = false;
     TextureCache m_textures; // material images, bindings 11..18 of the mesh SRBs

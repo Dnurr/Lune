@@ -1521,6 +1521,7 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
             in.spectralTable = m_spectral.table();
             in.spectralSampler = m_spectral.sampler();
             m_pathTracer.setInputs(in);
+            m_pathTracer.setProgressiveDenoise(m_interactive && m_view.tracedDenoise);
             m_pathTracer.prepare(rub, viewProj, eye, m_pixelSize, tracedHash, m_view.tracedSamples, m_view.tracedClamp,
                                  m_view.tracedFilterGlossy);
         }
