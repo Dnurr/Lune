@@ -641,6 +641,8 @@ the samples converges to the caustic (the bias and the noise both vanish).
 - **Backends:** QRhi compute everywhere; the photons trace with the compute BVH even on a device
   with RT cores (a few hundred thousand rays a sample, against the paths' millions). The RT path
   binds the two photon buffers too.
+- **Command line:** `--no-photons` renders without the photon map (caustics from the paths alone:
+  the reference to compare the photons against, with `--exact`).
 - **Starting over:** changing the photon settings or the glass restarts the accumulation (and the
   radius). With no transmissive instance, or Caustic photons at 0, the passes don't run and
   `photonsOn()` is false.

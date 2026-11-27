@@ -862,8 +862,8 @@ L_caustic = throughput * (1 - metallic) * baseColor / PI * sum(power) / (PI r^2)
 #### To check it
 - `demos/glass_caustics.lune`, 64 samples, `--no-denoise`: a bright, focused spot inside the
   sphere's shadow, blurry at first (the first radius) and sharpening as the samples grow.
-- Against the paths alone: Caustic photons Off, clamp Off (`--exact` keeps the photons: set
-  Caustic photons to 0 in Render Settings), many samples: the same caustic, much noisier. The
+- Against the paths alone: `--exact --no-photons` (clamp off, no photon map; in the editor,
+  Caustic photons 0 and Traced clamp Off), many samples: the same caustic, much noisier. The
   average brightness of the caustic spot should match.
 - Photon radius: larger is smoother but blurrier at the start; with enough samples both converge
   to the same image.

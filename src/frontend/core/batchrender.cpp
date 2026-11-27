@@ -109,13 +109,15 @@ int renderFromCommandLine(const QStringList &arguments)
     const bool exact = args.removeAll(QStringLiteral("--exact")) > 0;
     // --no-denoise: the traced image as accumulated (--exact implies it).
     const bool noDenoise = args.removeAll(QStringLiteral("--no-denoise")) > 0 || exact;
+    // --no-photons: caustics from the paths alone (no photon map), the reference for the photons.
+    const bool noPhotons = args.removeAll(QStringLiteral("--no-photons")) > 0;
     // --software-rays: the traced render with the compute BVH even where the RT cores could trace
     // (comparisons, timings).
     if (args.removeAll(QStringLiteral("--software-rays")) > 0)
         qputenv("LUNE_SOFTWARE_RAYS", "1");
     if (args.isEmpty() || args.size() > 2) {
         print(stderr, QStringLiteral("Usage: Lune --render scene.lune [image.png | image.pfm] [--samples N] [--exact] "
-                                     "[--no-denoise] [--software-rays]"));
+                                     "[--no-denoise] [--no-photons] [--software-rays]"));
         return 2;
     }
     CommandLineScene s;
@@ -135,6 +137,8 @@ int renderFromCommandLine(const QStringList &arguments)
                 v.tracedClamp = v.tracedFilterGlossy = 0.0f;
             if (noDenoise)
                 v.tracedDenoise = false;
+            if (noPhotons)
+                v.tracedPhotons = 0;
         }
         return v;
     };
