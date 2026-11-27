@@ -40,6 +40,8 @@ public:
         QRhiTexture *environmentMap = nullptr; // binding 4 (cube)
         QRhiTexture *spectralCie = nullptr;    // binding 25 (2D)
         QRhiTexture *spectralTable = nullptr;  // binding 26 (3D)
+        QRhiBuffer *photonUniforms = nullptr;  // binding 13 (dynamic uniform)
+        QRhiBuffer *photonData = nullptr;      // binding 14 (storage)
     };
 
     RtPathTracer();

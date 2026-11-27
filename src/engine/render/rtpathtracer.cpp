@@ -25,7 +25,8 @@ constexpr int kSlots = 2; // QRhi's frames in flight (QVK_FRAMES_IN_FLIGHT)
 // path_trace.comp's bindings (the ray query build adds the TLAS at 12).
 constexpr uint32_t kTraceBuf = 0, kAccumulation = 1, kLights = 2, kEnvironment = 3, kEnvironmentMap = 4,
                    kAlbedoGuide = 5, kNormalGuide = 6, kNodes = 8,
-                   kVertices = 9, kTriangles = 10, kInstances = 11, kTlas = 12, kSpectralCie = 25, kSpectralTable = 26,
+                   kVertices = 9, kTriangles = 10, kInstances = 11, kTlas = 12, kPhotonBuf = 13, kPhotonData = 14,
+                   kSpectralCie = 25, kSpectralTable = 26,
                    kSpectralSampler = 27;
 
 struct NBuffer
@@ -224,6 +225,8 @@ bool RtPathTracer::Impl::createPipeline()
         { kTriangles, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, cs, nullptr },
         { kInstances, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, cs, nullptr },
         { kTlas, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, cs, nullptr },
+        { kPhotonBuf, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, cs, nullptr },
+        { kPhotonData, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, cs, nullptr },
         { kSpectralCie, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, cs, nullptr },
         { kSpectralTable, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, cs, nullptr },
         { kSpectralSampler, VK_DESCRIPTOR_TYPE_SAMPLER, 1, cs, nullptr },
@@ -250,10 +253,10 @@ bool RtPathTracer::Impl::createPipeline()
     }
 
     const VkDescriptorPoolSize sizes[] = {
-        { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 3 * kSlots },
+        { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4 * kSlots },
         { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 3 * kSlots },
         { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1 * kSlots },
-        { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 * kSlots },
+        { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 5 * kSlots },
         { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1 * kSlots },
         { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2 * kSlots },
         { VK_DESCRIPTOR_TYPE_SAMPLER, 1 * kSlots },
@@ -606,7 +609,7 @@ bool RtPathTracer::render(QRhiCommandBuffer *cb, const Resources &r, const QSize
 {
 #ifdef LUNE_VULKAN_RT
     if (!d || !r.rays || !r.trace || !r.accumulation || !r.albedoGuide || !r.normalGuide || !r.lights || !r.environment || !r.environmentMap || !r.spectralCie
-        || !r.spectralTable || !r.rays->nodes())
+        || !r.spectralTable || !r.rays->nodes() || !r.photonUniforms || !r.photonData)
         return false;
     Impl &D = *d;
     const int slotIndex = D.rhi->currentFrameSlot() % kSlots;
@@ -663,6 +666,8 @@ bool RtPathTracer::render(QRhiCommandBuffer *cb, const Resources &r, const QSize
         const VkDescriptorBufferInfo verticesInfo { vkBuffer(r.rays->vertices()), 0, VK_WHOLE_SIZE };
         const VkDescriptorBufferInfo trianglesInfo { vkBuffer(r.rays->triangles()), 0, VK_WHOLE_SIZE };
         const VkDescriptorBufferInfo instancesInfo { vkBuffer(r.rays->instances()), 0, VK_WHOLE_SIZE };
+        const VkDescriptorBufferInfo photonBufInfo { vkBuffer(r.photonUniforms), 0, VK_WHOLE_SIZE };
+        const VkDescriptorBufferInfo photonDataInfo { vkBuffer(r.photonData), 0, VK_WHOLE_SIZE };
         const VkDescriptorImageInfo accumulationInfo { VK_NULL_HANDLE, accumulationView, VK_IMAGE_LAYOUT_GENERAL };
         const VkDescriptorImageInfo albedoInfo { VK_NULL_HANDLE, albedoView, VK_IMAGE_LAYOUT_GENERAL };
         const VkDescriptorImageInfo normalInfo { VK_NULL_HANDLE, normalView, VK_IMAGE_LAYOUT_GENERAL };
@@ -697,6 +702,8 @@ bool RtPathTracer::render(QRhiCommandBuffer *cb, const Resources &r, const QSize
         write(kTriangles, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).pBufferInfo = &trianglesInfo;
         write(kInstances, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).pBufferInfo = &instancesInfo;
         write(kTlas, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR).pNext = &tlasInfo;
+        write(kPhotonBuf, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).pBufferInfo = &photonBufInfo;
+        write(kPhotonData, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).pBufferInfo = &photonDataInfo;
         write(kSpectralCie, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE).pImageInfo = &cieInfo;
         write(kSpectralTable, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE).pImageInfo = &tableInfo;
         write(kSpectralSampler, VK_DESCRIPTOR_TYPE_SAMPLER).pImageInfo = &samplerInfo;

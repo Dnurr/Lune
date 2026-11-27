@@ -34,6 +34,10 @@ struct RenderSettings
     float tracedFilterGlossy = 0.3f;
     // The traced images denoised (ViewSettings::tracedDenoise).
     bool tracedDenoise = true;
+    // The traced render's photon caustics (ViewSettings::tracedPhotons, tracedPhotonRadius).
+    int tracedPhotons = 262144;
+    float tracedPhotonRadius = 0.0f;
+    static constexpr int MaxTracedPhotons = 1 << 22; // PhotonMap::MaxPhotons
 
     static constexpr int MinSize = 16;
     static constexpr int MaxSize = 16384;

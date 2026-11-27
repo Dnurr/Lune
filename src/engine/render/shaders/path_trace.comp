@@ -45,6 +45,8 @@ layout(binding = 4) uniform samplerCube environmentMap; // the sky (its full-res
 
 #include "raytrace.glsl"
 #include "spectral.glsl" // spectralCoefficients(), spectralEval(), spectralCieAt() (bindings 25..27)
+#define PHOTONS_READ_ONLY
+#include "photons.glsl"  // this sample's caustic photon map: photonsOn(), photonFirst(), photonAt(), ... (bindings 13, 14)
 
 // ---------------------------------------------------------------------------------------------
 // Lookups (Claude)

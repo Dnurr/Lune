@@ -1522,8 +1522,28 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
             in.spectralSampler = m_spectral.sampler();
             m_pathTracer.setInputs(in);
             m_pathTracer.setProgressiveDenoise(m_interactive && m_view.tracedDenoise);
+            // The photons aim at a sphere around every transmissive instance (their world bounds).
+            PhotonMap::Settings photons;
+            photons.photons = m_view.tracedPhotons;
+            photons.radius = m_view.tracedPhotonRadius;
+            QVector3D lo(1e30f, 1e30f, 1e30f), hi(-1e30f, -1e30f, -1e30f);
+            for (const RayScene::Instance &inst : sceneInstances) {
+                if (inst.transmission <= 0.0f || !inst.mesh)
+                    continue;
+                const QVector3D &a = inst.mesh->boundsMin, &b = inst.mesh->boundsMax;
+                for (int c = 0; c < 8; ++c) {
+                    const QVector3D p = inst.model.map(QVector3D(c & 1 ? b.x() : a.x(), c & 2 ? b.y() : a.y(),
+                                                                 c & 4 ? b.z() : a.z()));
+                    lo = QVector3D(qMin(lo.x(), p.x()), qMin(lo.y(), p.y()), qMin(lo.z(), p.z()));
+                    hi = QVector3D(qMax(hi.x(), p.x()), qMax(hi.y(), p.y()), qMax(hi.z(), p.z()));
+                }
+            }
+            if (lo.x() <= hi.x()) {
+                photons.target = 0.5f * (lo + hi);
+                photons.targetRadius = 0.5f * (hi - lo).length();
+            }
             m_pathTracer.prepare(rub, viewProj, eye, m_pixelSize, tracedHash, m_view.tracedSamples, m_view.tracedClamp,
-                                 m_view.tracedFilterGlossy);
+                                 m_view.tracedFilterGlossy, photons);
         }
     }
 

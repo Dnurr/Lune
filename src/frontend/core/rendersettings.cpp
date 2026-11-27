@@ -26,6 +26,8 @@ QJsonObject RenderSettings::toJson() const
     json["tracedClamp"] = tracedClamp;
     json["tracedFilterGlossy"] = tracedFilterGlossy;
     json["tracedDenoise"] = tracedDenoise;
+    json["tracedPhotons"] = tracedPhotons;
+    json["tracedPhotonRadius"] = tracedPhotonRadius;
     return json;
 }
 
@@ -40,6 +42,8 @@ RenderSettings RenderSettings::fromJson(const QJsonObject &json)
     s.tracedClamp = qBound(0.0f, float(json["tracedClamp"].toDouble(s.tracedClamp)), 1e6f);
     s.tracedFilterGlossy = qBound(0.0f, float(json["tracedFilterGlossy"].toDouble(s.tracedFilterGlossy)), 1.0f);
     s.tracedDenoise = json["tracedDenoise"].toBool(s.tracedDenoise);
+    s.tracedPhotons = qBound(0, json["tracedPhotons"].toInt(s.tracedPhotons), MaxTracedPhotons);
+    s.tracedPhotonRadius = qBound(0.0f, float(json["tracedPhotonRadius"].toDouble(s.tracedPhotonRadius)), 1e4f);
     if (json.contains("passes")) {
         s.passes.clear();
         for (const QJsonValue &v : json["passes"].toArray()) {
@@ -56,6 +60,8 @@ void RenderSettings::applyTraced(ViewSettings &view) const
     view.tracedClamp = tracedClamp;
     view.tracedFilterGlossy = tracedFilterGlossy;
     view.tracedDenoise = tracedDenoise;
+    view.tracedPhotons = tracedPhotons;
+    view.tracedPhotonRadius = tracedPhotonRadius;
 }
 
 QString RenderSettings::outputFolder(const QString &scenePath) const

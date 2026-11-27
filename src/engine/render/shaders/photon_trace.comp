@@ -1,0 +1,71 @@
+#version 440
+#extension GL_GOOGLE_include_directive : enable
+#include "brdf.glsl"
+
+// The caustic photons of one sample of the traced render (PhotonMap): one invocation per photon
+// (photonCounts.w of them), from the lights toward the glass (photonTarget), through it, stored
+// where they reach a diffuse surface (storePhoton()). photon_grid.comp then files them, and
+// path_trace.comp gathers them. Traced with the compute BVH on every backend (a few hundred
+// thousand rays: cheap next to the path tracer's millions).
+layout(local_size_x = 64) in;
+
+// mesh.frag's lights (the same block as path_trace.comp's, from the Renderer).
+#define MAX_LIGHTS 8 // Renderer::MaxLights
+struct Light
+{
+    vec4 position;  // xyz: world position (point lights), w: type (0 directional, 1 point)
+    vec4 direction; // xyz: the direction a directional light travels, w: size (point: the sphere's
+                    // radius; directional: its angular diameter in degrees)
+    vec4 color;     // rgb: linear color, w: intensity -> radiance = color.rgb * color.w
+};
+layout(std140, binding = 2) uniform lightsBuf {
+    ivec4 lightCount; // x: number of lights in use
+    Light lights[MAX_LIGHTS];
+    mat4 sceneViewProj;
+    vec4 sceneInfo;
+};
+
+#include "raytrace.glsl" // traceGlass() against the whole scene (bindings 8..11)
+#include "photons.glsl"  // storePhoton(), photonTarget (bindings 13, 14)
+#include "spectral.glsl" // for dispersion, later (bindings 25..27)
+
+// ---------------------------------------------------------------------------------------------
+// Lookups (Claude): the path tracer's random numbers.
+// ---------------------------------------------------------------------------------------------
+
+uint hashU32(uint v)
+{
+    uint state = v * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+float random(inout uint state)
+{
+    state = state * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    word = (word >> 22u) ^ word;
+    return float(word) * (1.0 / 4294967296.0);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The photon (Author). See "Photon caustics (Author)" in docs/materials.md.
+// ---------------------------------------------------------------------------------------------
+
+// Photon `index` of this sample: pick a light, a starting point and direction aimed at the glass
+// (photonTarget) and the power it carries, follow it through the transmissive surfaces, and
+// storePhoton() it where it first reaches a diffuse surface after at least one of them.
+// Stand-in: none (the gather then finds nothing, and the traced render is as without photons).
+void tracePhoton(uint index, inout uint rng)
+{
+}
+
+void main()
+{
+    uint index = gl_GlobalInvocationID.x;
+    if (index >= photonCounts.w || !photonsOn())
+        return;
+    // Each photon and sample its own sequence (apart from the camera paths').
+    uint rng = hashU32(index * 2654435761u + 7u) ^ hashU32(photonCounts.z * 40503u + 12345u);
+    tracePhoton(index, rng);
+}

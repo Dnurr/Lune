@@ -797,6 +797,77 @@ the glossy filter, both 0 when off (Render Settings, `--exact`).
   exists).
 - Then `compare_mitsuba.py` against the `.pfm` (phase 4).
 
+### Photon caustics (Author)
+
+The renderer side is in [rendering.md](rendering.md#photon-caustics). Two functions: the photon's
+path in `photon_trace.comp` (`tracePhoton()`), and the gather in `path_trace.comp`'s
+`radiance()`. Until they're written the photon map is empty and nothing changes.
+
+#### 1. Shooting a photon (`tracePhoton(index, rng)`)
+A photon carries **flux** (power): the light's power divided among the photons. The rule is the
+same as for the paths: `power = what the light emits in the chosen direction / (pdf of choosing it
+* photons shot)`.
+
+- **Which light:** with several, pick one (`int i = min(int(random(rng) * lightCount.x),
+  lightCount.x - 1)`) and multiply the power by `lightCount.x` (the pdf of the choice is `1 /
+  lightCount.x`).
+- **Aim at the glass:** only photons that go through glass matter (the rest is the direct light
+  the paths already do well). `photonTarget` is a sphere (center `xyz`, radius `w`) around every
+  transmissive instance.
+  - **Point light** (`I = color.rgb * color.w`, intensity: power per steradian): the cone from the
+    light around the sphere, `cosMax = sqrt(1 - R^2 / d^2)` with `d` the distance to the center;
+    a direction uniform in it (as in the MIS's light sampling: `cosT = 1 - u1 (1 - cosMax)`, `phi
+    = 2 PI u2`, in a basis around the axis). Its pdf is `1 / Omega` with `Omega = 2 PI (1 -
+    cosMax)`, so `power = I * Omega / photonGrid.z`. The photon starts at the light's position (or
+    at a point of its sphere, for soft caustics: later).
+  - **Directional light** (`I` = irradiance on a surface facing it): a disk of radius `R` facing
+    the light, centered on the sphere's center, moved back along `-direction` (by `2 R` or more,
+    to start outside everything); a point uniform on the disk (`r = R sqrt(u1)`, `phi = 2 PI u2`).
+    The power through the disk is `I * PI R^2`, so `power = I * PI R^2 / photonGrid.z`. The
+    direction is the light's (or a direction in its cone, for soft caustics).
+- **Through the glass:** the same loop as `radiance()`'s transmissive branch: `traceGlass()`, at a
+  transmissive surface Fresnel decides reflect or refract (with the same probability: the power
+  stays), Beer-Lambert on leaving (`power *= exp(-sigma * h.t)`), and remember that the photon has
+  been through glass (`bool specular`).
+- **Where it stops:** at the first opaque surface. If it went through glass on the way,
+  `storePhoton(h.position, power, ray.dir)`; either way the photon ends there (one diffuse hit:
+  caustics are light *focused* by glass onto a surface; light bounced further is the paths'
+  indirect light). A photon that escapes, or that reaches the opaque surface without glass, is
+  simply dropped. Russian roulette after a few bounces inside the glass, as in the paths.
+
+#### 2. The gather (in `radiance()`, at an opaque surface)
+The photons within radius `r = photonRadius()` of `P` are the flux arriving on a disk of area `PI
+r^2` around it: the irradiance is `sum(power) / (PI r^2)`, and the light reflected toward the
+camera is that times the diffuse BRDF:
+
+```
+L_caustic = throughput * (1 - metallic) * baseColor / PI * sum(power) / (PI r^2)
+```
+
+- **Finding them:** the grid's cells are `r` wide, so every photon within `r` is in one of the 27
+  cells around `photonCell(P)`. For each: `for (uint i = photonFirst(cell); i != PHOTON_NONE; i =
+  photonAfter(i))`, `Photon ph = photonAt(i)`, and count it if `|ph.position.xyz - P| < r` and it
+  arrived on this side of the surface (`dot(ph.direction.xyz, N) < 0`).
+- **Where:** only where the paths would miss it: the first diffuse surface the camera sees, or the
+  first one after glass (the caustic seen through a glass or in a mirror). Deeper in the path (after
+  a diffuse bounce) the caustic's light is part of the indirect light and is small: skip it there
+  (`!diffused`), which also keeps the gather cheap.
+- **Not twice:** the paths find caustics too (a diffuse bounce that reaches a light through glass:
+  the BRDF strategy of the MIS, with `prevPdf < 0` after the glass). With the photon map on, that
+  light belongs to the photons: when a ray that went diffuse -> glass ... -> light hits the light
+  (in the block at the top of the loop: `diffused` and the last bounce was glass), add nothing if
+  `photonsOn()`. The clamp shouldn't touch the gather either (it's not a firefly: it's an average
+  over many photons).
+
+#### To check it
+- `demos/glass_caustics.lune`, 64 samples, `--no-denoise`: a bright, focused spot inside the
+  sphere's shadow, blurry at first (the first radius) and sharpening as the samples grow.
+- Against the paths alone: Caustic photons Off, clamp Off (`--exact` keeps the photons: set
+  Caustic photons to 0 in Render Settings), many samples: the same caustic, much noisier. The
+  average brightness of the caustic spot should match.
+- Photon radius: larger is smoother but blurrier at the start; with enough samples both converge
+  to the same image.
+
 ### Normal maps
 
 Meshes carry a tangent per vertex (from the glTF file, or computed from the UVs), and

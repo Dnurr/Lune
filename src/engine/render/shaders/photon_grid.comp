@@ -1,0 +1,18 @@
+#version 440
+#extension GL_GOOGLE_include_directive : enable
+
+// The stored photons filed in the hash grid (PhotonMap): each one pushed on the front of its
+// cell's chain (photonFirst(), photonAfter()). The order within a chain is whatever the atomics
+// make it; the gather doesn't care.
+layout(local_size_x = 256) in;
+
+#include "photons.glsl"
+
+void main()
+{
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= photonCount())
+        return;
+    uint slot = photonSlot(photonCell(photonAt(i).position.xyz));
+    photonWords[photonNextWord(i)] = atomicExchange(photonWords[slot], i);
+}

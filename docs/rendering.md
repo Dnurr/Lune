@@ -608,6 +608,45 @@ without the Vulkan SDK) the compute BVH traces as before. The feasibility study 
   SUPER, 1080p image renders: 1.6 ms a sample instead of 15.5 (`materials.lune`), 3.4 instead
   of 15.7 (`glass_caustics.lune`).
 
+### Photon caustics
+
+Paths find the light glass focuses only by chance (a diffuse bounce that happens to reach a light
+through the glass), so caustics are the traced render's noisiest part, and the clamp removes them
+altogether. A caustic photon map does them instead: progressive photon mapping in the form of
+Knaus and Zwicker (2011), which fits the accumulation as it is. `PhotonMap` (`photonmap.*`, owned
+by the PathTracer), before each sample:
+
+1. `photon_clear.comp` empties the hash grid and the count of stored photons;
+2. `photon_trace.comp` shoots Render Settings > Caustic photons (`tracedPhotons`, 262144) photons
+   from the lights toward a sphere around every transmissive instance (`photonTarget`, worked out
+   by the Renderer from their world bounds), through the glass, and stores the ones that reach a
+   diffuse surface after it (`tracePhoton()`, the Author's);
+3. `photon_grid.comp` files the stored photons in a hash grid (2^20 cells as wide as the radius;
+   each cell a chain of photons, made with `atomicExchange`).
+
+`path_trace.comp` then gathers, at its diffuse hits, the photons within this sample's radius (the
+Author's). The radius shrinks from sample to sample, `r_{i+1}^2 = r_i^2 (i + alpha) / (i + 1)`
+with alpha 0.7, starting from Render Settings > Photon radius (`tracedPhotonRadius`; Auto: 2% of
+the glass sphere's radius): each sample's estimate is biased by its radius, and the average over
+the samples converges to the caustic (the bias and the noise both vanish).
+
+- **Buffers** (`photons.glsl`, bindings 13 and 14): the uniforms (`photonGrid`, `photonCounts`,
+  `photonTarget`) and one storage buffer with a header (the count), then 32-bit words: each grid
+  cell's first photon, each photon's next in its cell, and 12 words per photon (position, power,
+  direction). One buffer because D3D11 gives a compute shader 8 buffer and image slots, and
+  `path_trace.comp` already uses 7 (the ray scene's 4, the accumulation and the two guides): the
+  gather side declares it readonly (`PHOTONS_READ_ONLY`). Lookups: `photonsOn()`,
+  `photonRadius()`, `photonCell()`, `photonFirst()`, `photonAfter()`, `photonAt()`,
+  `storePhoton()`.
+- **Backends:** QRhi compute everywhere; the photons trace with the compute BVH even on a device
+  with RT cores (a few hundred thousand rays a sample, against the paths' millions). The RT path
+  binds the two photon buffers too.
+- **Starting over:** changing the photon settings or the glass restarts the accumulation (and the
+  radius). With no transmissive instance, or Caustic photons at 0, the passes don't run and
+  `photonsOn()` is false.
+- An image render that stops getting samples (a pipeline that couldn't be made) gives up after 30
+  seconds instead of waiting forever ("The traced render stopped adding samples.").
+
 ### Denoising
 
 Image renders of the traced shading are denoised once they have their samples (Render Settings

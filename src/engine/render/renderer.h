@@ -112,6 +112,10 @@ struct ViewSettings
     // Image renders of the traced shading: denoised once the samples are in (Denoiser, Open
     // Image Denoise, guided by the first surface's albedo and normal). The viewport ignores it.
     bool tracedDenoise = true;
+    // Shading::Traced: caustics from a photon map made before each sample (PhotonMap): the photons
+    // shot per sample (0: off) and the first sample's gather radius (<= 0: from the glass's size).
+    int tracedPhotons = 262144;
+    float tracedPhotonRadius = 0.0f;
     DebugView debug = DebugView::None; // Shading::Unlit always uses DebugView::Unlit
 
     bool operator==(const ViewSettings &) const = default;

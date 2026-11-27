@@ -70,6 +70,23 @@ RenderSettingsDialog::RenderSettingsDialog(const RenderSettings &settings, const
     m_tracedDenoise->setToolTip("With the viewport's shading on Traced: the final image is denoised (Intel Open Image "
                                 "Denoise) once it has its samples");
     form->addRow(m_tracedDenoise);
+    m_tracedPhotons = new QSpinBox(image);
+    m_tracedPhotons->setRange(0, RenderSettings::MaxTracedPhotons);
+    m_tracedPhotons->setSingleStep(65536);
+    m_tracedPhotons->setSpecialValueText("Off");
+    m_tracedPhotons->setValue(settings.tracedPhotons);
+    m_tracedPhotons->setToolTip("The traced render: photons shot through the glass per sample, for its caustics (Off: "
+                                "caustics only from the paths)");
+    form->addRow("Caustic photons", m_tracedPhotons);
+    m_tracedPhotonRadius = new QDoubleSpinBox(image);
+    m_tracedPhotonRadius->setRange(0.0, 1e4);
+    m_tracedPhotonRadius->setDecimals(3);
+    m_tracedPhotonRadius->setSingleStep(0.005);
+    m_tracedPhotonRadius->setSpecialValueText("Auto");
+    m_tracedPhotonRadius->setValue(settings.tracedPhotonRadius);
+    m_tracedPhotonRadius->setToolTip("The traced render: how far from a point its caustic photons are gathered at the "
+                                     "first sample (it shrinks with the samples; Auto: from the glass's size)");
+    form->addRow("Photon radius", m_tracedPhotonRadius);
     auto *sky = new QLabel("Background: as the viewport's Sky toggle shows it", image);
     sky->setEnabled(false);
     form->addRow(sky);
@@ -135,6 +152,8 @@ RenderSettings RenderSettingsDialog::settings() const
     s.tracedClamp = float(m_tracedClamp->value());
     s.tracedFilterGlossy = float(m_tracedFilterGlossy->value());
     s.tracedDenoise = m_tracedDenoise->isChecked();
+    s.tracedPhotons = m_tracedPhotons->value();
+    s.tracedPhotonRadius = float(m_tracedPhotonRadius->value());
     s.folder = m_folder->text().trimmed();
     s.passes.clear();
     for (const ImagePass &p : imagePasses()) // in the passes' order

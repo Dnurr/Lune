@@ -1,5 +1,7 @@
 #pragma once
 
+#include "photonmap.h"
+
 #include <QMatrix4x4>
 #include <QSize>
 #include <QVector3D>
@@ -59,7 +61,8 @@ public:
     // tracedFilterGlossy: path_trace.comp's options.xy). Starts over when any of them (but the
     // target) changed.
     void prepare(QRhiResourceUpdateBatch *rub, const QMatrix4x4 &viewProj, const QVector3D &eye, const QSize &size,
-                 quint64 sceneHash, int targetSamples, float clamp, float filterGlossy);
+                 quint64 sceneHash, int targetSamples, float clamp, float filterGlossy,
+                 const PhotonMap::Settings &photons = {});
     // Adds this frame's sample (a compute pass, outside any render pass), unless the target is met;
     // with the progressive denoise, also its step (readbacks, the result's upload).
     void render(QRhiCommandBuffer *cb);
@@ -73,6 +76,8 @@ public:
     void setProgressiveDenoise(bool on) { m_progressiveDenoise = on; }
     // Whether a denoised image is shown (the stats, tests).
     bool showingDenoised() const { return m_showDenoised; }
+    // The caustic photon map made before each sample (photons.glsl).
+    const PhotonMap &photonMap() const { return m_photonMap; }
 
     int samples() const { return m_samples; }
     // The accumulation (rgb: the sum of the samples, a: their count) and the denoiser's guides,
@@ -104,6 +109,9 @@ private:
     QMatrix4x4 m_viewProj;
     quint64 m_sceneHash = 0;
     float m_clamp = -1.0f, m_filterGlossy = -1.0f;
+    PhotonMap::Settings m_photonSettings;
+    PhotonMap m_photonMap;
+    quint64 m_photonGeneration = ~quint64(0);
     int m_samples = 0;    // added so far
     int m_target = 0;
     bool m_active = false;

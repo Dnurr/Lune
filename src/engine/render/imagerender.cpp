@@ -339,10 +339,27 @@ QImage ImageRenderSession::render(const Scene &scene, OrbitCamera camera, const 
     bool ok = d->frame(scene, camera, nullptr);
     // Textures still loading: up to kTextureWaitMs. The traced render: until it has its samples.
     const bool traced = view.shading == Shading::Traced;
+    // The traced render gives up if no sample comes in for that long (a pipeline that couldn't be
+    // made, say), rather than waiting forever.
+    int lastSamples = -1;
+    QElapsedTimer stalled;
+    stalled.start();
     while (ok && d->renderer.needsAnotherFrame() && (waiting.elapsed() < kTextureWaitMs || traced)) {
         if (!traced) // the traced render's frames each wait for the GPU: no need to pause
             QThread::msleep(5);
         ok = d->frame(scene, camera, nullptr);
+        if (traced) {
+            if (d->renderer.tracedSamples() != lastSamples) {
+                lastSamples = d->renderer.tracedSamples();
+                stalled.restart();
+            } else if (stalled.elapsed() > kTextureWaitMs && !d->renderer.pathTracer().busy()) {
+                break;
+            } else if (stalled.elapsed() > kTextureWaitMs) {
+                if (error)
+                    *error = QStringLiteral("The traced render stopped adding samples.");
+                return {};
+            }
+        }
     }
     if (ok && traced && view.tracedDenoise)
         d->denoiseTraced(scene, camera);

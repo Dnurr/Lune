@@ -89,6 +89,8 @@ void PathTracer::initialize(QRhi *rhi, const RayScene *rays)
     m_rt = std::make_unique<RtPathTracer>();
     if (!m_rt->initialize(m_rhi))
         m_rt.reset();
+    m_photonMap.initialize(m_rhi, m_rays);
+    m_photonGeneration = ~quint64(0);
 }
 
 void PathTracer::createPipelines(QRhiRenderPassDescriptor *sceneRp)
@@ -108,6 +110,7 @@ void PathTracer::createPipelines(QRhiRenderPassDescriptor *sceneRp)
 void PathTracer::release()
 {
     m_rt.reset(); // waits for the device, before the QRhi resources it used go
+    m_photonMap.release();
     m_job.reset();
     m_denoisedSrb.reset();
     m_denoised.reset();
@@ -129,6 +132,7 @@ void PathTracer::release()
 
 void PathTracer::setInputs(const Inputs &inputs)
 {
+    m_photonMap.setInputs(inputs.lights, inputs.spectralCie, inputs.spectralTable, inputs.spectralSampler);
     if (inputs == m_inputs)
         return;
     m_inputs = inputs;
@@ -139,13 +143,14 @@ void PathTracer::rebuildBindings()
 {
     // The ray scene's buffers are made again when it uploads new trees (generation()).
     const quint64 generation = m_rays->generation();
-    if (!m_bindingsDirty && generation == m_generation)
+    if (!m_bindingsDirty && generation == m_generation && m_photonMap.generation() == m_photonGeneration)
         return;
     const Inputs &in = m_inputs;
     if (!in.lights || !in.environment || !in.environmentMap || !in.cubeSampler || !in.spectralCie || !in.spectralTable
         || !in.spectralSampler)
         return; // not traced until the Renderer gives them
     m_generation = generation;
+    m_photonGeneration = m_photonMap.generation();
     m_bindingsDirty = false;
     using B = QRhiShaderResourceBinding;
     const auto cs = B::ComputeStage;
@@ -160,6 +165,8 @@ void PathTracer::rebuildBindings()
                               B::bufferLoad(9, cs, m_rays->vertices()),
                               B::bufferLoad(10, cs, m_rays->triangles()),
                               B::bufferLoad(11, cs, m_rays->instances()),
+                              B::uniformBuffer(13, cs, m_photonMap.uniforms()),
+                              B::bufferLoad(14, cs, m_photonMap.data()),
                               B::texture(25, cs, in.spectralCie),
                               B::texture(26, cs, in.spectralTable),
                               B::sampler(27, cs, in.spectralSampler) });
@@ -176,7 +183,8 @@ void PathTracer::rebuildBindings()
 }
 
 void PathTracer::prepare(QRhiResourceUpdateBatch *rub, const QMatrix4x4 &viewProj, const QVector3D &eye, const QSize &size,
-                         quint64 sceneHash, int targetSamples, float clamp, float filterGlossy)
+                         quint64 sceneHash, int targetSamples, float clamp, float filterGlossy,
+                         const PhotonMap::Settings &photons)
 {
     m_active = true;
     m_addThisFrame = false;
@@ -191,11 +199,13 @@ void PathTracer::prepare(QRhiResourceUpdateBatch *rub, const QMatrix4x4 &viewPro
         m_bindingsDirty = true;
         startOver();
     }
-    if (viewProj != m_viewProj || sceneHash != m_sceneHash || clamp != m_clamp || filterGlossy != m_filterGlossy) {
+    if (viewProj != m_viewProj || sceneHash != m_sceneHash || clamp != m_clamp || filterGlossy != m_filterGlossy
+        || !(photons == m_photonSettings)) {
         m_viewProj = viewProj;
         m_sceneHash = sceneHash;
         m_clamp = clamp;
         m_filterGlossy = filterGlossy;
+        m_photonSettings = photons;
         startOver();
     }
     m_target = qMax(1, targetSamples);
@@ -215,6 +225,8 @@ void PathTracer::prepare(QRhiResourceUpdateBatch *rub, const QMatrix4x4 &viewPro
     d[24] = qMax(0.0f, clamp);        // options.x
     d[25] = qMax(0.0f, filterGlossy); // options.y
     rub->updateDynamicBuffer(m_ubuf.get(), 0, sizeof(d), d);
+    // This sample's photon map (its uniforms now, its passes in render()).
+    m_photonMap.prepare(rub, photons, m_samples);
 }
 
 void PathTracer::startOver()
@@ -323,6 +335,7 @@ void PathTracer::render(QRhiCommandBuffer *cb)
 
 void PathTracer::traceSample(QRhiCommandBuffer *cb)
 {
+    m_photonMap.build(cb); // when on: this sample's photons, before the paths gather them
     if (m_rt) {
         const Inputs &in = m_inputs;
         if (!in.lights || !in.environment || !in.environmentMap || !in.spectralCie || !in.spectralTable)
@@ -338,6 +351,8 @@ void PathTracer::traceSample(QRhiCommandBuffer *cb)
         r.environmentMap = in.environmentMap;
         r.spectralCie = in.spectralCie;
         r.spectralTable = in.spectralTable;
+        r.photonUniforms = m_photonMap.uniforms();
+        r.photonData = m_photonMap.data();
         if (m_rt->render(cb, r, m_size)) {
             ++m_samples;
             return;
