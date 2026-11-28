@@ -767,6 +767,19 @@ void FluidSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float seco
             continue;
         Volume &v = m_volumes[entity.id];
         v.seen = true;
+        // Any pass recorded for this volume changes its fields (but see Particles mode).
+        struct RevisionGuard
+        {
+            Volume &v;
+            const std::vector<Dispatch> &d;
+            size_t before;
+            bool manual = false;
+            ~RevisionGuard()
+            {
+                if (!manual && d.size() > before)
+                    ++v.revision;
+            }
+        } revisionGuard { v, dispatches, dispatches.size() };
         const FluidVolume &f = *entity.fluid;
         v.settings = f;
         v.model = boxFrame(entity.transform);
@@ -814,6 +827,7 @@ void FluidSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float seco
                 v.clearSrbs[size_t(i)]->create();
             }
             v.stepsDone = -1;
+            v.particleSeconds = -1.0f; // new textures: Particles mode splats into them as new
             v.snapshotBytes = quint64(nx) * quint64(ny) * quint64(nz) * (8 + 8 + 4 + 2); // + rest fields at 1/8
         }
         v.voxelSize = voxel;
@@ -884,6 +898,24 @@ void FluidSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float seco
 
         // Particles mode: no simulation; the particles as they are now are the smoke.
         if (f.mode == FluidVolume::Particles) {
+            // The same particles splat into the same fields: a new revision only when they changed.
+            {
+                revisionGuard.manual = true;
+                std::vector<Entity> emitters;
+                std::vector<int> steps;
+                for (const ParticleSystem::SmokeEmitter &s : feeding) {
+                    if (const Entity *e = scene->entity(s.id))
+                        emitters.push_back(*e);
+                    steps.push_back(s.stepsDone);
+                }
+                if (seconds != v.particleSeconds || steps != v.particleSteps || !sameEntities(emitters, v.particleEmitters)
+                    || v.stepsDone != 0) {
+                    v.particleSeconds = seconds;
+                    v.particleSteps = std::move(steps);
+                    v.particleEmitters = std::move(emitters);
+                    ++v.revision;
+                }
+            }
             v.settings.detail = 0.0f; // no rest coordinates without a simulation
             v.shown = false;
             if (!v.snapshots.empty() || !v.frames.empty())
@@ -1321,6 +1353,41 @@ void FluidSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float seco
     }
     if (readbacks)
         cb->resourceUpdate(readbacks);
+}
+
+std::vector<FluidSystem::TracedVolume> FluidSystem::tracedVolumes(int limit) const
+{
+    std::vector<TracedVolume> out;
+    if (!m_supported)
+        return out;
+    for (const auto &[id, v] : m_volumes) {
+        if (v.stepsDone < 0 || !v.density[0])
+            continue;
+        TracedVolume t;
+        t.id = id;
+        t.density = v.shown ? v.unpacked.get() : v.density[size_t(v.d)].get();
+        t.model = v.model;
+        t.nx = v.nx;
+        t.ny = v.ny;
+        t.nz = v.nz;
+        t.voxelSize = v.voxelSize;
+        t.settings = v.settings;
+        float c[4];
+        putColor(c, v.settings.color);
+        t.color = QVector3D(c[0], c[1], c[2]);
+        putColor(c, v.settings.extinction);
+        t.extinction = QVector3D(c[0], c[1], c[2]);
+        putColor(c, v.settings.emissionColor);
+        t.emissionColor = QVector3D(c[0], c[1], c[2]);
+        t.revision = v.revision;
+        t.step = v.shown ? v.unpackedStep : v.stepsDone;
+        if (t.density)
+            out.push_back(t);
+    }
+    std::sort(out.begin(), out.end(), [](const TracedVolume &a, const TracedVolume &b) { return a.id < b.id; });
+    if (int(out.size()) > limit)
+        out.resize(size_t(qMax(0, limit)));
+    return out;
 }
 
 void FluidSystem::prepareDraw(QRhiResourceUpdateBatch *rub, const QMatrix4x4 &clipViewProj, const QVector3D &eye,

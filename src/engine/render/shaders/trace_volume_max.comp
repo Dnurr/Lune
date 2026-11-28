@@ -1,0 +1,32 @@
+#version 440
+
+// The largest smoke density of one Fluid Volume, second pass (after trace_volume_columns.comp):
+// one group reduces the columns' maxima and writes the result into the volume's texel of the
+// maxima (x = slot), which path_trace.comp reads (trace_volumes.glsl's volumeMaxSmoke()).
+layout(local_size_x = 256) in;
+
+layout(std140, binding = 0) uniform MaxBuf {
+    ivec4 grid; // xyz = voxels, w = the volume's slot
+};
+layout(binding = 1) uniform sampler2D columns; // x = a column's largest smoke
+layout(binding = 2, r32f) uniform image2D maxima;
+
+shared float partial[256];
+
+void main()
+{
+    uint i = gl_LocalInvocationIndex;
+    float m = 0.0;
+    int count = grid.x * grid.y;
+    for (int k = int(i); k < count; k += 256)
+        m = max(m, texelFetch(columns, ivec2(k % grid.x, k / grid.x), 0).x);
+    partial[i] = m;
+    barrier();
+    for (uint s = 128u; s > 0u; s >>= 1u) {
+        if (i < s)
+            partial[i] = max(partial[i], partial[i + s]);
+        barrier();
+    }
+    if (i == 0u)
+        imageStore(maxima, ivec2(grid.w, 0), vec4(partial[0]));
+}

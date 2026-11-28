@@ -6,6 +6,7 @@
 #include <QSize>
 #include <QVector3D>
 #include <memory>
+#include <vector>
 
 class QRhi;
 class QRhiBuffer;
@@ -36,6 +37,22 @@ public:
     static constexpr int MaxBounces = 8; // frame.w in path_trace.comp
     // The most samples one frame adds (setSamplesPerFrame()); each has its uniforms' block.
     static constexpr int MaxSamplesPerFrame = PhotonMap::MaxBlocks;
+    // The most Fluid Volumes traced (trace_volumes.glsl's MAX_TRACE_VOLUMES).
+    static constexpr int MaxVolumes = 4;
+
+    // A Fluid Volume as traced (from FluidSystem::tracedVolumes()): its fields and its look.
+    struct Volume
+    {
+        QRhiTexture *fields = nullptr; // x = smoke, y = temperature (3D, RGBA16F); not owned
+        QMatrix4x4 model;              // box space (the cube -0.5..0.5) -> world
+        int nx = 1, ny = 1, nz = 1;
+        float voxelSize = 1.0f;
+        float density = 1.0f;          // extinction per unit of smoke per world unit
+        float emission = 0.0f;         // brightness per unit of temperature
+        QVector3D color, extinction, emissionColor; // linear
+        quint64 revision = 0;          // changes whenever the fields do (FluidSystem)
+        int step = 0;
+    };
 
     // What path_trace.comp reads from the Renderer (not owned): mesh.frag's lights and
     // environment blocks, the sky's cube, the spectral tables.
@@ -65,6 +82,10 @@ public:
     void prepare(QRhiResourceUpdateBatch *rub, const QMatrix4x4 &viewProj, const QVector3D &eye, const QSize &size,
                  quint64 sceneHash, int targetSamples, float clamp, float filterGlossy,
                  const PhotonMap::Settings &photons = {});
+    // This frame's Fluid Volumes (at most MaxVolumes), after the fluids simulated and before
+    // render(): starts over when they changed. `pending`: the simulation is still catching up,
+    // so this frame adds no sample (like setHold()).
+    void setVolumes(QRhiResourceUpdateBatch *rub, const std::vector<Volume> &volumes, bool pending);
     // Adds this frame's sample (a compute pass, outside any render pass), unless the target is met;
     // with the progressive denoise, also its step (readbacks, the result's upload).
     void render(QRhiCommandBuffer *cb);
@@ -109,6 +130,8 @@ public:
 private:
     void rebuildBindings();
     void startOver();
+    void writeSampleBlocks(QRhiResourceUpdateBatch *rub);
+    void volumeMaxima(QRhiCommandBuffer *cb);
     void traceSamples(QRhiCommandBuffer *cb);
     void denoiseStep(QRhiCommandBuffer *cb);
     int nextDenoiseAt() const;
@@ -119,6 +142,7 @@ private:
     Inputs m_inputs;
     QSize m_size;
     QMatrix4x4 m_viewProj;
+    QVector3D m_eye;
     quint64 m_sceneHash = 0;
     float m_clamp = -1.0f, m_filterGlossy = -1.0f;
     PhotonMap::Settings m_photonSettings;
@@ -141,6 +165,23 @@ private:
     std::unique_ptr<QRhiComputePipeline> m_tracePipe;
     std::unique_ptr<QRhiGraphicsPipeline> m_resolvePipe;
     std::unique_ptr<RtPathTracer> m_rt; // null: the compute path
+
+    // The Fluid Volumes (trace_volumes.glsl): their block (binding 15), fields (16..19: a 1x1x1
+    // stand-in for the unused ones) and largest smoke (20: a texel each, R32F, made when they
+    // change by trace_volume_columns.comp into a column image per volume, then
+    // trace_volume_max.comp).
+    std::vector<Volume> m_volumes;
+    quint64 m_volumeKey = 0;
+    bool m_maximaDirty = false;
+    std::unique_ptr<QRhiBuffer> m_volumeUbuf, m_maxUbuf;
+    std::unique_ptr<QRhiTexture> m_volumeStandIn, m_volumeMaxima;
+    std::unique_ptr<QRhiTexture> m_columns[MaxVolumes];
+    std::unique_ptr<QRhiSampler> m_linear;
+    std::unique_ptr<QRhiShaderResourceBindings> m_columnSrbs[MaxVolumes], m_maxSrbs[MaxVolumes];
+    QRhiTexture *m_columnSrbFields[MaxVolumes] = {}; // the fields each column binding set reads
+    std::unique_ptr<QRhiComputePipeline> m_columnPipe, m_maxPipe;
+    quint32 m_maxStride = 256;
+    bool m_volumeUploads = false; // the stand-in's and the maxima's zeros
 
     // The progressive denoise.
     bool m_progressiveDenoise = false;

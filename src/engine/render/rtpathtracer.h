@@ -49,6 +49,9 @@ public:
         QRhiBuffer *photonUniforms = nullptr;  // binding 13 (dynamic uniform, a block per sample)
         quint32 photonBlock = 0;               // one block's size
         QRhiBuffer *photonData = nullptr;      // binding 14 (storage)
+        QRhiBuffer *volumeUniforms = nullptr;  // binding 15 (uniform: the Fluid Volumes)
+        QRhiTexture *volumeFields[4] = {};     // bindings 16..19 (3D, linear: PathTracer::MaxVolumes)
+        QRhiTexture *volumeMaxima = nullptr;   // binding 20 (2D R32F, nearest)
     };
 
     RtPathTracer();

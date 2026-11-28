@@ -48,6 +48,7 @@ layout(binding = 4) uniform samplerCube environmentMap; // the sky (its full-res
 #define PHOTONS_READ_ONLY
 #include "photons.glsl"  // this sample's caustic photon map: photonsOn(), photonFirst(), photonAt(), ... (bindings 13, 14)
 #include "dispersion.glsl"
+#include "trace_volumes.glsl" // the Fluid Volumes: volumeCount(), volumeRange(), volumeFields(), volumeMaxSmoke(), ... (bindings 15..20)
 
 // ---------------------------------------------------------------------------------------------
 // Lookups (Claude)
@@ -91,6 +92,33 @@ void firstSurface(Ray ray, out vec3 albedo, out vec3 normal)
     RayInstance inst = rayInstances[h.instance];
     albedo = inst.material1.x > 0.0 ? vec3(1.0) : clamp(inst.material2.rgb, 0.0, 1.0);
     normal = h.normal;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Volumes (Author). See "Smoke in the traced render (Author)" in docs/materials.md.
+// ---------------------------------------------------------------------------------------------
+
+// How much light gets through the volumes along `ray` from its origin to tMax, per channel: for
+// the shadow rays (next event estimation) and anything else that crosses smoke without stopping
+// in it. Stand-in: all of it (the smoke casts no shadows).
+vec3 volumeTransmittance(Ray ray, float tMax, inout uint rng)
+{
+    return vec3(1.0);
+}
+
+// Free flight through the volumes along `ray`, up to tMax (the nearest surface, or 1e30): true
+// when the path scatters in a volume before it, at distance `t` in volume `volume`; false when it
+// gets through to tMax. Either way `weight` multiplies the path's throughput (what the
+// distance sampling leaves over: the scattering albedo at a scattering event, 1 past the volumes
+// with delta tracking) and `emitted` is the volumes' emission (fire) found on the way, to add to
+// L times the throughput before `weight`. Stand-in: the volumes aren't there.
+bool volumeScatter(Ray ray, float tMax, inout uint rng, out float t, out int volume, out vec3 weight, out vec3 emitted)
+{
+    t = tMax;
+    volume = -1;
+    weight = vec3(1.0);
+    emitted = vec3(0.0);
+    return false;
 }
 
 // ---------------------------------------------------------------------------------------------

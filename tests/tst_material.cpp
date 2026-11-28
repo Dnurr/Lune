@@ -257,6 +257,24 @@ private slots:
         QVERIFY2(baker.bake().isValid(), qPrintable(baker.errorMessage()));
     }
 
+    void pathTraceFitsDirect3D11()
+    {
+        // path_trace.comp with its includes (the Fluid Volumes' too): it bakes, and its storage
+        // images and buffers (all UAVs in its HLSL) stay within Direct3D 11's 8 for a compute
+        // shader, past which the device refuses the shader at run time.
+        const QString source = readSource("path_trace.comp");
+        QVERIFY(source.contains("volumeMaxSmoke"));
+        QShaderBaker baker;
+        baker.setGeneratedShaders({ { QShader::SpirvShader, QShaderVersion(100) }, { QShader::HlslShader, QShaderVersion(50) } });
+        baker.setGeneratedShaderVariants({ QShader::StandardShader });
+        baker.setSourceString(source.toUtf8(), QShader::ComputeStage);
+        const QShader shader = baker.bake();
+        QVERIFY2(shader.isValid(), qPrintable(baker.errorMessage()));
+        const QShaderDescription d = shader.description();
+        QVERIFY2(d.storageImages().size() + d.storageBlocks().size() <= 8,
+                 qPrintable(QStringLiteral("%1 storage resources").arg(d.storageImages().size() + d.storageBlocks().size())));
+    }
+
     void sceneFileRoundTrip()
     {
         QTemporaryDir dir;

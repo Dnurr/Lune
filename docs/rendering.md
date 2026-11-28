@@ -1010,7 +1010,8 @@ frame and read back).
 
 Entities with a **Fluid Volume** component (`FluidVolume` in `entity.h`) hold a box of gas
 simulated on a grid, fed by entities with a **Fluid Source** (`FluidSource`); `FluidSystem`
-(`engine/render/fluids.h`) runs them in Rendered, Preview, Clay and Unlit shading.
+(`engine/render/fluids.h`) runs them in every shading but Wireframe; Traced reads them
+themselves (see [Traced smoke](#traced-smoke)).
 
 - **Grid.** Cubic voxels, `resolution` of them along the box's longest side. The fields are 3D
   textures: velocity (voxels / s, along the box's axes) and density (x = smoke, y =
@@ -1057,6 +1058,39 @@ simulated on a grid, fed by entities with a **Fluid Source** (`FluidSource`); `F
   particles first feed the volume.
 - **Shaders.** The solver passes and the march are the author's; they start as copies (the
   fields don't change) and a transparent march.
+
+### Traced smoke
+
+The Fluid Volumes simulate in the Traced shading too (`FluidSystem::simulate()` runs in every
+shading but Wireframe); the path tracer reads their fields directly, without a mesh:
+
+- **What it gets:** after the simulation, `FluidSystem::tracedVolumes(PathTracer::MaxVolumes)`
+  (the volumes with fields this frame, by entity id, at most 4) goes to
+  `PathTracer::setVolumes()`: each one's density texture (the simulation's current one, or the
+  cached frame unpacked), its box, grid and look (density, colors linear, emission).
+- **In `path_trace.comp`** (`trace_volumes.glsl`, bindings 15..20): a block with the volumes'
+  matrices and look (15), their fields (16..19, one `sampler3D` each, linear: separate bindings
+  because a path picks its volume per pixel; a 1x1x1 texture of zeros for the unused ones) and
+  their largest smoke (20). Lookups: `volumeCount()`, `volumeRange(i, ray, tMin, tMax, t0, t1)`
+  (the box's slab test, in world t), `volumeFields(i, world)` (smoke, temperature),
+  `volumeMaxSmoke(i)`, `volumeSigmaT(i, smoke)`. The integration, `volumeScatter()` and
+  `volumeTransmittance()`, is the Author's (materials.md, "Smoke in the traced render").
+- **The majorant:** delta tracking needs the largest extinction along a ray; the largest smoke
+  of each grid is found on the GPU when the fields change, before the samples:
+  `trace_volume_columns.comp` (the largest along each column of voxels into an R32F image the
+  grid's x by y) and `trace_volume_max.comp` (one group reduces it into the volume's texel of a
+  4 x 1 R32F texture). A texture rather than an atomic buffer: `path_trace.comp` already has 8
+  storage images and buffers, Direct3D 11's limit for a compute shader (`tst_material`'s
+  `pathTraceFitsDirect3D11` checks it).
+- **Starting over:** on a hash of the block and each volume's texture, step and
+  `revision` (FluidSystem bumps it whenever a pass writes the fields; in Particles mode, which
+  splats every frame, only when the time, the emitters or their steps changed). `setVolumes()`
+  comes after `prepare()` in the frame, so it starts over and writes the sample blocks again
+  itself. While the simulation catches up (`FluidSystem::pending()`) the frame adds no samples,
+  as with the liquid's mesh.
+- **RT cores:** RtPathTracer binds the same resources natively (the volume textures as
+  combined image samplers with its linear sampler, the maxima with its nearest one).
+- Detail (the rest coordinates' noise) isn't traced yet: the fields as simulated.
 
 ## Scene cameras
 
@@ -1268,3 +1302,4 @@ several shaders must be declared identically in each (see `mesh.vert`, `mesh.fra
 - The selection outline is drawn in the HDR scene, so it will follow exposure.
 - GPU timings aren't available: `QRhiWidget` doesn't expose the flag that enables GPU
   timestamps on its `QRhi`.
+- The traced render takes at most 4 Fluid Volumes (`PathTracer::MaxVolumes`), without detail.

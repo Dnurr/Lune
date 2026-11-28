@@ -913,6 +913,75 @@ To check it: `demos/liquid_traced.lune` with the stats overlay on (the liquid me
 against the rasterized liquid (Rendered shading) at the same frame: the same shapes, now with
 refraction and caustics from the path tracer.
 
+### Smoke in the traced render (Author)
+
+The renderer side is in rendering.md, "Traced smoke": `path_trace.comp` sees the Fluid Volumes
+through `trace_volumes.glsl`. Two stubs in its "Volumes (Author)" section, then two places in
+`radiance()` to use them.
+
+The medium: at a point with smoke `s`, the extinction is `sigmaT = volumeSigmaT(i, s)` (per
+channel: `s * density * extinction`), of which the fraction `volumes[i].color.rgb` scatters
+(the albedo) and the rest is absorbed; temperature `y` emits `volumes[i].emissionColor.rgb *
+volumes[i].look.y * y` per unit length, as in `fluid_volume.frag`.
+
+#### 1. `volumeScatter(ray, tMax, rng, t, volume, weight, emitted)`: delta tracking
+For each volume `i` the ray crosses before `t` (`volumeRange(i, ray, 1e-4, t, t0, t1)`), with
+a majorant `maj = volumeMaxSmoke(i) * look.x * max(extinction)` (no point of the volume has more):
+
+```glsl
+float tt = t0;
+for (;;) {
+    tt -= log(1.0 - random(rng)) / maj;            // the next tentative collision
+    if (tt >= t1) break;                            // through this volume
+    vec2 f = volumeFields(i, ray.origin + ray.dir * tt);
+    vec3 sigma = volumeSigmaT(i, f.x);
+    // emission: f.y * look.y * emissionColor / maj is what this collision collects
+    if (random(rng) < avg(sigma) / maj) {           // a real collision: scatter here
+        t = tt; volume = i; weight = albedo-ish term; return true (after the other volumes)
+    }                                               // else a null collision: keep going
+}
+```
+
+With several volumes, keep the nearest real collision (pass the current `t` as the next one's
+`tMax`). With a grey extinction (`extinction` white) the weight at a scattering event is just
+the albedo `color.rgb`; for a colored one either track one channel and weight the others
+(spectral tracking), or use the average as the probability and `sigma / avg(sigma)` in the
+weight. A cap on the iterations (a few hundred) keeps a dense volume from stalling the GPU.
+
+#### 2. `volumeTransmittance(ray, tMax, rng)`: ratio tracking
+The same collisions, but never stopping: `T *= 1.0 - sigma / maj` at each one (per channel),
+until past `t1`; the product over the volumes. Unbiased, and smooth where delta tracking would
+give 0 or 1. Russian roulette when `T` gets small saves time.
+
+#### 3. In `radiance()`
+- **Right after `traceGlass()`** (with `tHit = hit ? h.t : 1e30`): `volumeScatter(ray, tHit,
+  ...)`. Add `throughput * emitted` to `L` first. When it scatters, the surface hit doesn't
+  matter this bounce: at `P = ray.origin + ray.dir * t`, `throughput *= weight`, then
+  - next event estimation: for each light, a direction toward it (as for surfaces), blocked by
+    meshes (`traceGlass`) or not, `L += throughput * phase(cosTheta) * Le * volumeTransmittance(
+    Ray(P, dir), dist, rng)` (with the light's pdf, and MIS against the phase sampling if you
+    like, as for the BRDF);
+  - the next direction from the phase function: isotropic (`1 / 4PI`, a uniform direction on the
+    sphere) to start; Henyey-Greenstein with an anisotropy `g` (forward scattering, `g` around
+    0.6, is what makes smoke glow against the sun) later. Sampling exactly the phase function
+    leaves `throughput` unchanged;
+  - `prevPdf` = the phase pdf (for the lights' MIS when the next ray hits one), and `continue`
+    to the next bounce.
+- **Every shadow ray** of the surfaces' next event estimation crosses the smoke too:
+  multiply the light by `volumeTransmittance(Ray(P, lDir), dist, rng)` (the smoke's shadows on
+  the ground; without it the ground under the smoke stays lit).
+
+`firstSurface()` (the denoiser's guides) can stay as it is: smoke is what the denoiser smooths.
+
+#### To check it
+- The scene of rendering.md's Fluids, in Traced, with a directional light: with only point lights
+  the rasterized smoke is black (it takes the first directional light), the traced one isn't.
+- Grey smoke of albedo 1 and a white sky: it should almost disappear into the sky (energy
+  conserved); albedo 0: black smoke, its silhouette exactly the rasterized one's.
+- A thin volume against the Rendered shading: the same shape and about the same darkness (the
+  raster marches single scattering only, so the traced one is brighter inside dense smoke:
+  multiple scattering).
+
 ### Normal maps
 
 Meshes carry a tangent per vertex (from the glTF file, or computed from the UVs), and

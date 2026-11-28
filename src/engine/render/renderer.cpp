@@ -1796,6 +1796,28 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
         m_fluids.prepareDraw(rub, m_rhi->clipSpaceCorrMatrix() * viewProj, eye, lightDir.normalized(), lightColor, hasLight,
                              shadowLight, m_pixelSize, m_seconds);
     }
+    // The traced render reads them too (trace_volumes.glsl): the fields simulated just now.
+    if (traced) {
+        std::vector<PathTracer::Volume> volumes;
+        for (const FluidSystem::TracedVolume &t : m_fluids.tracedVolumes(PathTracer::MaxVolumes)) {
+            PathTracer::Volume v;
+            v.fields = t.density;
+            v.model = t.model;
+            v.nx = t.nx;
+            v.ny = t.ny;
+            v.nz = t.nz;
+            v.voxelSize = t.voxelSize;
+            v.density = t.settings.density;
+            v.emission = t.settings.emission;
+            v.color = t.color;
+            v.extinction = t.extinction;
+            v.emissionColor = t.emissionColor;
+            v.revision = t.revision;
+            v.step = t.step;
+            volumes.push_back(v);
+        }
+        m_pathTracer.setVolumes(rub, volumes, m_fluids.pending());
+    }
     // Their shadows, in every tile of the translucency map (drawn by m_shadows.render() below).
     m_fluids.prepareShadows(rub, m_shadows.translucentViews());
     m_stats.drawCalls += m_fluids.shadowDrawCount();

@@ -249,6 +249,8 @@ qt6_add_shaders(Lune "compute_shaders"
         src/engine/render/shaders/glass_shadow_upsample.comp
         src/engine/render/shaders/trace_albedo.comp
         src/engine/render/shaders/path_trace.comp
+        src/engine/render/shaders/trace_volume_columns.comp
+        src/engine/render/shaders/trace_volume_max.comp
         src/engine/render/shaders/photon_clear.comp
         src/engine/render/shaders/photon_trace.comp
         src/engine/render/shaders/photon_grid.comp
@@ -278,7 +280,7 @@ if(TARGET Vulkan::glslangValidator)
             COMMAND Vulkan::glslangValidator --quiet --target-env vulkan1.2 -V -I${LUNE_SHADER_DIR}
                     "${LUNE_RQ_SRC}" -o "${LUNE_RQ_SPV}"
             DEPENDS ${LUNE_SHADER_DIR}/${LUNE_RQ_NAME}.comp ${LUNE_SHADER_DIR}/raytrace.glsl ${LUNE_SHADER_DIR}/brdf.glsl
-                    ${LUNE_SHADER_DIR}/spectral.glsl ${LUNE_SHADER_DIR}/photons.glsl ${LUNE_SHADER_DIR}/dispersion.glsl
+                    ${LUNE_SHADER_DIR}/spectral.glsl ${LUNE_SHADER_DIR}/photons.glsl ${LUNE_SHADER_DIR}/dispersion.glsl ${LUNE_SHADER_DIR}/trace_volumes.glsl
                     ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rayquery_variant.cmake
             COMMENT "Compiling ${LUNE_RQ_NAME}.comp for ray queries (${LUNE_RQ_NAME}_rq.spv)"
             VERBATIM)

@@ -149,6 +149,22 @@ public:
     void drawShadows(QRhiCommandBuffer *cb);
     int shadowDrawCount() const;
 
+    // The volumes for the traced render (PathTracer::setVolumes()), after simulate(): the ones
+    // with fields this frame, by entity id, at most `limit`.
+    struct TracedVolume
+    {
+        EntityId id = InvalidEntity;
+        QRhiTexture *density = nullptr; // x = smoke, y = temperature (RGBA16F, 3D)
+        QMatrix4x4 model;               // box space (the cube -0.5..0.5) -> world
+        int nx = 0, ny = 0, nz = 0;
+        float voxelSize = 1.0f;
+        FluidVolume settings;           // this frame's (the look)
+        QVector3D color, extinction, emissionColor; // its colors, linear
+        quint64 revision = 0;           // changes whenever the fields do
+        int step = 0;                   // the simulation step shown
+    };
+    std::vector<TracedVolume> tracedVolumes(int limit) const;
+
     bool pending() const { return m_pending; }
     int volumeCount() const { return m_drawn; }
     quint64 voxelCount() const { return m_voxels; }
@@ -241,6 +257,13 @@ private:
         int unpackedStep = -1;            // which (-1: none)
         bool shown = false;               // drawn from `unpacked` this frame (else the simulation's)
         bool seen = false;
+        // Bumped whenever this frame's passes change the fields drawn (the traced render starts
+        // over on it). Particles mode splats every frame: bumped only when what it splats
+        // changed (the time, the emitters, their steps).
+        quint64 revision = 0;
+        float particleSeconds = -1.0f;
+        std::vector<Entity> particleEmitters;
+        std::vector<int> particleSteps;
         QMatrix4x4 model;                 // box space -> world, this frame
         FluidVolume settings;             // this frame's, for drawing
     };

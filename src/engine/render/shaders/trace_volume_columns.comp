@@ -1,0 +1,24 @@
+#version 440
+
+// The largest smoke density of one Fluid Volume, first of two passes (PathTracer, for
+// trace_volumes.glsl's volumeMaxSmoke()): the largest along each column of voxels (x, y) into a
+// 2D image the grid's size; trace_volume_max.comp then reduces that to one value. Images, not an
+// atomic buffer: path_trace.comp is at Direct3D 11's limit of storage resources.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(std140, binding = 0) uniform MaxBuf {
+    ivec4 grid; // xyz = voxels, w = the volume's slot
+};
+layout(binding = 1) uniform sampler3D density; // x = smoke
+layout(binding = 2, r32f) uniform writeonly image2D columns;
+
+void main()
+{
+    ivec2 c = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(c, grid.xy)))
+        return;
+    float m = 0.0;
+    for (int z = 0; z < grid.z; ++z)
+        m = max(m, texelFetch(density, ivec3(c, z), 0).x);
+    imageStore(columns, c, vec4(m));
+}

@@ -16,6 +16,9 @@
 namespace
 {
 constexpr quint32 kTraceUbufSize = 112; // path_trace.comp's binding 0: one sample's
+// trace_volumes.glsl's TraceVolumesBuf: volumeInfo, then per volume 2 mat4 and 5 vec4.
+constexpr quint32 kVolumeRecordSize = 2 * 64 + 5 * 16;
+constexpr quint32 kVolumeUbufSize = 16 + PathTracer::MaxVolumes * kVolumeRecordSize;
 
 QShader loadShader(const QString &name)
 {
@@ -96,6 +99,34 @@ void PathTracer::initialize(QRhi *rhi, const RayScene *rays)
         m_rt.reset();
     m_photonMap.initialize(m_rhi, m_rays);
     m_photonGeneration = ~quint64(0);
+
+    // The Fluid Volumes: none until setVolumes().
+    m_volumes.clear();
+    m_volumeKey = 0;
+    m_maximaDirty = false;
+    m_volumeUbuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, kVolumeUbufSize));
+    m_volumeUbuf->create();
+    m_maxStride = quint32(m_rhi->ubufAligned(16));
+    m_maxUbuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, m_maxStride * MaxVolumes));
+    m_maxUbuf->create();
+    m_volumeStandIn.reset(m_rhi->newTexture(QRhiTexture::RGBA16F, 1, 1, 1, 1, QRhiTexture::ThreeDimensional));
+    m_volumeStandIn->setName("Traced render volume stand-in");
+    m_volumeStandIn->create();
+    m_volumeMaxima.reset(m_rhi->newTexture(QRhiTexture::R32F, QSize(MaxVolumes, 1), 1, QRhiTexture::UsedWithLoadStore));
+    m_volumeMaxima->setName("Traced render volume maxima");
+    m_volumeMaxima->create();
+    m_volumeUploads = false;
+    m_linear.reset(m_rhi->newSampler(QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::None,
+                                     QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
+    m_linear->create();
+    for (int i = 0; i < MaxVolumes; ++i) {
+        m_columns[i].reset();
+        m_columnSrbs[i].reset();
+        m_maxSrbs[i].reset();
+        m_columnSrbFields[i] = nullptr;
+    }
+    m_columnPipe.reset();
+    m_maxPipe.reset();
 }
 
 void PathTracer::createPipelines(QRhiRenderPassDescriptor *sceneRp)
@@ -117,6 +148,20 @@ void PathTracer::release()
     m_rt.reset(); // waits for the device, before the QRhi resources it used go
     m_photonMap.release();
     m_job.reset();
+    m_columnPipe.reset();
+    m_maxPipe.reset();
+    for (int i = 0; i < MaxVolumes; ++i) {
+        m_columnSrbs[i].reset();
+        m_maxSrbs[i].reset();
+        m_columns[i].reset();
+        m_columnSrbFields[i] = nullptr;
+    }
+    m_volumes.clear();
+    m_volumeUbuf.reset();
+    m_maxUbuf.reset();
+    m_volumeStandIn.reset();
+    m_volumeMaxima.reset();
+    m_linear.reset();
     m_denoisedSrb.reset();
     m_denoised.reset();
     m_showDenoised = false;
@@ -154,6 +199,9 @@ void PathTracer::rebuildBindings()
     if (!in.lights || !in.environment || !in.environmentMap || !in.cubeSampler || !in.spectralCie || !in.spectralTable
         || !in.spectralSampler)
         return; // not traced until the Renderer gives them
+    auto volumeFields = [this](int i) {
+        return i < int(m_volumes.size()) && m_volumes[size_t(i)].fields ? m_volumes[size_t(i)].fields : m_volumeStandIn.get();
+    };
     m_generation = generation;
     m_photonGeneration = m_photonMap.generation();
     m_bindingsDirty = false;
@@ -172,6 +220,12 @@ void PathTracer::rebuildBindings()
                               B::bufferLoad(11, cs, m_rays->instances()),
                               B::uniformBufferWithDynamicOffset(13, cs, m_photonMap.uniforms(), PhotonMap::blockSize()),
                               B::bufferLoad(14, cs, m_photonMap.data()),
+                              B::uniformBuffer(15, cs, m_volumeUbuf.get()),
+                              B::sampledTexture(16, cs, volumeFields(0), m_linear.get()),
+                              B::sampledTexture(17, cs, volumeFields(1), m_linear.get()),
+                              B::sampledTexture(18, cs, volumeFields(2), m_linear.get()),
+                              B::sampledTexture(19, cs, volumeFields(3), m_linear.get()),
+                              B::sampledTexture(20, cs, m_volumeMaxima.get(), m_nearest.get()),
                               B::texture(25, cs, in.spectralCie),
                               B::texture(26, cs, in.spectralTable),
                               B::sampler(27, cs, in.spectralSampler) });
@@ -207,6 +261,7 @@ void PathTracer::prepare(QRhiResourceUpdateBatch *rub, const QMatrix4x4 &viewPro
     if (viewProj != m_viewProj || sceneHash != m_sceneHash || clamp != m_clamp || filterGlossy != m_filterGlossy
         || !(photons == m_photonSettings)) {
         m_viewProj = viewProj;
+        m_eye = eye;
         m_sceneHash = sceneHash;
         m_clamp = clamp;
         m_filterGlossy = filterGlossy;
@@ -216,26 +271,172 @@ void PathTracer::prepare(QRhiResourceUpdateBatch *rub, const QMatrix4x4 &viewPro
     m_target = qMax(1, targetSamples);
     const qint32 r[4] = { m_rhi->isYUpInFramebuffer() ? 1 : 0, 0, 0, 0 };
     rub->updateDynamicBuffer(m_resolveUbuf.get(), 0, sizeof(r), r);
+    writeSampleBlocks(rub);
+}
+
+void PathTracer::writeSampleBlocks(QRhiResourceUpdateBatch *rub)
+{
+    m_samplesThisFrame = 0;
     if (m_samples >= m_target || m_hold)
         return;
     // This frame's samples, each in its block: its index, and its photon map (the uniforms now,
     // the passes in render()).
     m_samplesThisFrame = qMin(m_samplesPerFrame, m_target - m_samples);
     float d[28] = {};
-    const QMatrix4x4 inv = viewProj.inverted();
+    const QMatrix4x4 inv = m_viewProj.inverted();
     std::memcpy(d, inv.constData(), 16 * sizeof(float));
-    d[16] = eye.x();
-    d[17] = eye.y();
-    d[18] = eye.z();
-    d[24] = qMax(0.0f, clamp);        // options.x
-    d[25] = qMax(0.0f, filterGlossy); // options.y
+    d[16] = m_eye.x();
+    d[17] = m_eye.y();
+    d[18] = m_eye.z();
+    d[24] = qMax(0.0f, m_clamp);        // options.x
+    d[25] = qMax(0.0f, m_filterGlossy); // options.y
     static_assert(sizeof(d) <= kTraceUbufSize, "path_trace.comp's block");
     for (int i = 0; i < m_samplesThisFrame; ++i) {
-        const qint32 f[4] = { m_samples + i, size.width(), size.height(), MaxBounces };
+        const qint32 f[4] = { m_samples + i, m_size.width(), m_size.height(), MaxBounces };
         std::memcpy(d + 20, f, sizeof(f));
         rub->updateDynamicBuffer(m_ubuf.get(), quint32(i) * m_ubufStride, sizeof(d), d);
-        m_photonMap.prepare(rub, photons, m_samples + i, i);
+        m_photonMap.prepare(rub, m_photonSettings, m_samples + i, i);
     }
+}
+
+void PathTracer::setVolumes(QRhiResourceUpdateBatch *rub, const std::vector<Volume> &volumes, bool pending)
+{
+    if (!m_rhi)
+        return;
+    if (!m_volumeUploads) {
+        rub->uploadTexture(m_volumeStandIn.get(), QRhiTextureUploadDescription(QRhiTextureUploadEntry(
+                                                      0, 0, QRhiTextureSubresourceUploadDescription(QByteArray(8, '\0')))));
+        rub->uploadTexture(m_volumeMaxima.get(), QRhiTextureUploadDescription(QRhiTextureUploadEntry(
+                                                     0, 0, QRhiTextureSubresourceUploadDescription(QByteArray(MaxVolumes * 4, '\0')))));
+        m_volumeUploads = true;
+    }
+    const std::vector<Volume> used(volumes.begin(), volumes.begin() + qMin<qsizetype>(qsizetype(volumes.size()), MaxVolumes));
+    // The block: everything the shader reads of them.
+    float data[kVolumeUbufSize / 4] = {};
+    reinterpret_cast<qint32 *>(data)[0] = qint32(used.size());
+    for (size_t i = 0; i < used.size(); ++i) {
+        const Volume &v = used[i];
+        float *x = data + 4 + i * (kVolumeRecordSize / 4);
+        std::memcpy(x, v.model.inverted().constData(), 64);
+        std::memcpy(x + 16, v.model.constData(), 64);
+        x[32] = float(v.nx); x[33] = float(v.ny); x[34] = float(v.nz); x[35] = v.voxelSize;
+        x[36] = v.density; x[37] = v.emission;
+        x[40] = v.color.x(); x[41] = v.color.y(); x[42] = v.color.z();
+        x[44] = v.extinction.x(); x[45] = v.extinction.y(); x[46] = v.extinction.z();
+        x[48] = v.emissionColor.x(); x[49] = v.emissionColor.y(); x[50] = v.emissionColor.z();
+    }
+    rub->updateDynamicBuffer(m_volumeUbuf.get(), 0, kVolumeUbufSize, data);
+    // What starts the image over: the block, and each volume's fields.
+    quint64 key = qHashBits(data, sizeof(data));
+    for (const Volume &v : used)
+        key = qHashMulti(key, quintptr(v.fields), v.revision, v.step);
+    bool texturesChanged = used.size() != m_volumes.size();
+    for (size_t i = 0; !texturesChanged && i < used.size(); ++i)
+        texturesChanged = used[i].fields != m_volumes[i].fields;
+    m_volumes = used;
+    if (texturesChanged)
+        m_bindingsDirty = true;
+    if (key != m_volumeKey) {
+        m_volumeKey = key;
+        m_maximaDirty = !m_volumes.empty();
+        startOver();
+        writeSampleBlocks(rub); // the blocks prepare() wrote counted from the old samples
+    }
+    if (pending)
+        m_samplesThisFrame = 0; // the volumes aren't at this time yet: no samples of them
+}
+
+void PathTracer::volumeMaxima(QRhiCommandBuffer *cb)
+{
+    if (!m_maximaDirty)
+        return;
+    m_maximaDirty = false;
+    using B = QRhiShaderResourceBinding;
+    const auto cs = B::ComputeStage;
+    auto makePipe = [this](std::unique_ptr<QRhiComputePipeline> &pipe, const char *name,
+                           std::initializer_list<QRhiShaderResourceBinding> layoutBindings) {
+        if (pipe)
+            return;
+        std::unique_ptr<QRhiShaderResourceBindings> layout(m_rhi->newShaderResourceBindings());
+        layout->setBindings(layoutBindings);
+        layout->create();
+        pipe.reset(m_rhi->newComputePipeline());
+        pipe->setShaderStage({ QRhiShaderStage::Compute, loadShader(QLatin1String(name)) });
+        pipe->setShaderResourceBindings(layout.get());
+        if (!pipe->create()) {
+            qWarning("PathTracer: the volume maxima pipeline (%s) couldn't be created.", name);
+            pipe.reset();
+        }
+    };
+    // Layouts: any textures of the right kinds.
+    makePipe(m_columnPipe, "trace_volume_columns.comp",
+             { B::uniformBufferWithDynamicOffset(0, cs, m_maxUbuf.get(), 16),
+               B::sampledTexture(1, cs, m_volumeStandIn.get(), m_nearest.get()), B::imageStore(2, cs, m_volumeMaxima.get(), 0) });
+    makePipe(m_maxPipe, "trace_volume_max.comp",
+             { B::uniformBufferWithDynamicOffset(0, cs, m_maxUbuf.get(), 16),
+               B::sampledTexture(1, cs, m_volumeMaxima.get(), m_nearest.get()), B::imageLoadStore(2, cs, m_volumeMaxima.get(), 0) });
+    QRhiResourceUpdateBatch *rub = m_rhi->nextResourceUpdateBatch();
+    for (size_t i = 0; i < m_volumes.size(); ++i) {
+        const Volume &v = m_volumes[i];
+        const qint32 grid[4] = { v.nx, v.ny, v.nz, qint32(i) };
+        rub->updateDynamicBuffer(m_maxUbuf.get(), quint32(i) * m_maxStride, sizeof(grid), grid);
+    }
+    if (!m_columnPipe || !m_maxPipe) {
+        cb->resourceUpdate(rub); // the maxima stay 0: no smoke for delta tracking
+        return;
+    }
+    for (size_t i = 0; i < m_volumes.size(); ++i) {
+        const Volume &v = m_volumes[i];
+        if (!v.fields)
+            continue;
+        // The volume's column image (its grid's x by y), and the binding sets that use it.
+        std::unique_ptr<QRhiTexture> &columns = m_columns[i];
+        if (!columns || columns->pixelSize() != QSize(v.nx, v.ny)) {
+            if (!columns) {
+                columns.reset(m_rhi->newTexture(QRhiTexture::R32F, QSize(v.nx, v.ny), 1, QRhiTexture::UsedWithLoadStore));
+                columns->setName("Traced render volume columns");
+            } else {
+                columns->setPixelSize(QSize(v.nx, v.ny));
+            }
+            if (!columns->create()) {
+                columns.reset();
+                continue;
+            }
+            m_columnSrbFields[i] = nullptr; // made again below
+            m_maxSrbs[i].reset();
+        }
+        if (!m_columnSrbs[i] || m_columnSrbFields[i] != v.fields) {
+            if (!m_columnSrbs[i])
+                m_columnSrbs[i].reset(m_rhi->newShaderResourceBindings());
+            m_columnSrbs[i]->setBindings({ B::uniformBufferWithDynamicOffset(0, cs, m_maxUbuf.get(), 16),
+                                           B::sampledTexture(1, cs, v.fields, m_nearest.get()),
+                                           B::imageStore(2, cs, columns.get(), 0) });
+            m_columnSrbs[i]->create();
+            m_columnSrbFields[i] = v.fields;
+        }
+        if (!m_maxSrbs[i]) {
+            m_maxSrbs[i].reset(m_rhi->newShaderResourceBindings());
+            m_maxSrbs[i]->setBindings({ B::uniformBufferWithDynamicOffset(0, cs, m_maxUbuf.get(), 16),
+                                        B::sampledTexture(1, cs, columns.get(), m_nearest.get()),
+                                        B::imageLoadStore(2, cs, m_volumeMaxima.get(), 0) });
+            m_maxSrbs[i]->create();
+        }
+        // A pass each: each reads what the one before wrote (Direct3D 11 unbinds only between passes).
+        const QRhiCommandBuffer::DynamicOffset offset(0, quint32(i) * m_maxStride);
+        cb->beginComputePass(rub);
+        rub = nullptr;
+        cb->setComputePipeline(m_columnPipe.get());
+        cb->setShaderResources(m_columnSrbs[i].get(), 1, &offset);
+        cb->dispatch((v.nx + 7) / 8, (v.ny + 7) / 8, 1);
+        cb->endComputePass();
+        cb->beginComputePass();
+        cb->setComputePipeline(m_maxPipe.get());
+        cb->setShaderResources(m_maxSrbs[i].get(), 1, &offset);
+        cb->dispatch(1, 1, 1);
+        cb->endComputePass();
+    }
+    if (rub)
+        cb->resourceUpdate(rub);
 }
 
 void PathTracer::startOver()
@@ -338,8 +539,10 @@ void PathTracer::render(QRhiCommandBuffer *cb)
 {
     if (!m_rhi)
         return;
-    if (m_samplesThisFrame > 0)
+    if (m_samplesThisFrame > 0) {
+        volumeMaxima(cb); // when the volumes changed: their largest smoke, before the paths read it
         traceSamples(cb);
+    }
     if (m_progressiveDenoise)
         denoiseStep(cb);
 }
@@ -365,6 +568,11 @@ void PathTracer::traceSamples(QRhiCommandBuffer *cb)
         r.photonUniforms = m_photonMap.uniforms();
         r.photonBlock = PhotonMap::blockSize();
         r.photonData = m_photonMap.data();
+        r.volumeUniforms = m_volumeUbuf.get();
+        for (int i = 0; i < MaxVolumes; ++i)
+            r.volumeFields[i] = i < int(m_volumes.size()) && m_volumes[size_t(i)].fields ? m_volumes[size_t(i)].fields
+                                                                                         : m_volumeStandIn.get();
+        r.volumeMaxima = m_volumeMaxima.get();
         if (m_rt->begin(cb, r)) {
             // Each sample's photons before its paths gather them: on the RT cores too where the
             // ray query photon shader is there (between the map's clear and grid passes).
