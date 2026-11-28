@@ -41,15 +41,16 @@ layout(std430, binding = 2) buffer Accum { int accum[]; };
 // gives nothing (no smoke).
 float splatWeight(vec3 offset, float radius)
 {
-    // TODO (Author): a smooth kernel, 1 at the center falling to 0 at `radius`.
-    return 0.0;
+    float q = length(offset) / radius;
+    return q >= 1.0 ? 0.0 : (1.0 - q * q) * (1.0 - q * q);
 }
 
 // How much of its smoke and heat particle `p` gives now (0..1), e.g. fading in after birth and
 // out before death. The stub: all of it, all its life.
 float particleStrength(Particle p)
 {
-    return 1.0;
+    float t = p.position.w / p.velocity.w;
+    return smoothstep(0.0, 0.1, t) * (1.0 - smoothstep(0.7, 1.0, t));
 }
 
 // --- Driver (Claude) ------------------------------------------------------------------

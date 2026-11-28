@@ -4,13 +4,13 @@
             "distance": 8,
             "flySpeed": 1.5407060384750366,
             "mode": "free",
-            "pitch": 6.200018882751465,
+            "pitch": 89,
             "target": [
-                -1.2589406967163086,
-                1.8736274242401123,
-                -0.07582265138626099
+                0.11419062316417694,
+                0.7146505117416382,
+                -0.10084518045186996
             ],
-            "yaw": 96.20001983642578
+            "yaw": 184.00015258789062
         },
         "display": {
             "exposure": 0,
@@ -35,7 +35,7 @@
             "width": 1920
         },
         "shading": {
-            "mode": "traced",
+            "mode": "rendered",
             "post": true,
             "skybox": true,
             "tracedShadows": true
@@ -463,7 +463,7 @@
                 },
                 "Transform": {
                     "position": [
-                        0.3755159,
+                        -3.50629,
                         1.682273,
                         0.07108235
                     ],
@@ -485,14 +485,37 @@
         },
         {
             "components": {
-                "Curve": {
-                    "closed": false,
-                    "type": "smooth"
+                "Fluid Volume": {
+                    "detail.amount": 0,
+                    "detail.period": 48,
+                    "detail.scale": 0.1,
+                    "enabled": true,
+                    "grid.resolution": 128,
+                    "grid.size": [
+                        4,
+                        4,
+                        4
+                    ],
+                    "look.color": "#d0d0d8",
+                    "look.density": 4,
+                    "look.emission": 0,
+                    "look.emission color": "#ff7828",
+                    "look.extinction": "#ffffff",
+                    "look.samples": 96,
+                    "mode": "simulate",
+                    "solver.advection": "semi-Lagrangian",
+                    "solver.ambient lapse": 0,
+                    "solver.buoyancy": 2,
+                    "solver.cooling": 0.5,
+                    "solver.dissipation": 0.05,
+                    "solver.pressure iterations": 20,
+                    "solver.vorticity": 0.3,
+                    "solver.weight": 0.2
                 },
                 "Transform": {
                     "position": [
                         0,
-                        1,
+                        2,
                         0
                     ],
                     "rotation": [
@@ -507,70 +530,43 @@
                     ]
                 }
             },
-            "curvePoints": [
-                [
-                    0.8348033428192139,
-                    1.2915644645690918,
-                    -0.9222167730331421
-                ],
-                [
-                    0.4738410711288452,
-                    0.43420636653900146,
-                    -1.2073895931243896
-                ],
-                [
-                    -0.5,
-                    0.5,
-                    0
-                ],
-                [
-                    0.5,
-                    -0.5,
-                    1.2232009172439575
-                ],
-                [
-                    1.5,
-                    -1.1607661247253418,
-                    0
-                ]
-            ],
-            "id": 22,
+            "id": 24,
             "mesh": null,
-            "name": "Curve"
+            "name": "Fluid"
         },
         {
             "components": {
                 "Particle Emitter": {
-                    "emission.lifetime": 5,
+                    "emission.lifetime": 1,
                     "emission.lifetime variation": 0.25,
                     "emission.max particles": 10000,
-                    "emission.rate": 200,
-                    "emission.seed": 1,
+                    "emission.rate": 7860,
+                    "emission.seed": 0,
                     "enabled": true,
                     "look.blend": "additive",
-                    "look.end color": "#ff5020",
+                    "look.end color": "#000000",
                     "look.end opacity": 0,
                     "look.end size": 0.02,
                     "look.intensity": 2,
                     "look.softness": 0.2,
-                    "look.start color": "#ffc878",
+                    "look.start color": "#373d46",
                     "look.start opacity": 1,
                     "look.start size": 0.08,
-                    "shape.shape": "point",
+                    "shape.shape": "sphere",
                     "shape.size": [
-                        0.5,
-                        0.5,
-                        0.5
+                        0.309,
+                        0.309,
+                        0.309
                     ],
-                    "velocity.speed": 2,
-                    "velocity.speed variation": 0.2,
-                    "velocity.spread": 15
+                    "velocity.speed": 4,
+                    "velocity.speed variation": 0,
+                    "velocity.spread": 0
                 },
                 "Transform": {
                     "position": [
-                        0.9897707,
-                        2.353785,
-                        -0.9585462
+                        0,
+                        0,
+                        0
                     ],
                     "rotation": [
                         0,
@@ -584,58 +580,38 @@
                     ]
                 }
             },
-            "id": 23,
+            "id": 25,
             "mesh": null,
             "name": "Emitter 2",
             "particleGraph": {
                 "links": [
                     {
                         "from": [
-                            4,
-                            "tangent"
-                        ],
-                        "to": [
-                            3,
-                            "tangent"
-                        ]
-                    },
-                    {
-                        "from": [
-                            5,
+                            6,
                             "result"
                         ],
                         "to": [
-                            2,
+                            8,
                             "acceleration"
                         ]
                     },
                     {
                         "from": [
-                            4,
-                            "distance"
-                        ],
-                        "to": [
-                            3,
-                            "distance"
-                        ]
-                    },
-                    {
-                        "from": [
-                            4,
-                            "nearest"
-                        ],
-                        "to": [
-                            3,
-                            "nearest"
-                        ]
-                    },
-                    {
-                        "from": [
-                            3,
+                            8,
                             "result"
                         ],
                         "to": [
-                            5,
+                            9,
+                            "acceleration"
+                        ]
+                    },
+                    {
+                        "from": [
+                            9,
+                            "result"
+                        ],
+                        "to": [
+                            2,
                             "acceleration"
                         ]
                     }
@@ -644,45 +620,51 @@
                     {
                         "id": 2,
                         "position": [
-                            397,
-                            -21
+                            564,
+                            -1
                         ],
                         "type": "output"
                     },
                     {
-                        "id": 3,
+                        "id": 6,
                         "position": [
-                            -319,
-                            11
+                            -250,
+                            6
                         ],
-                        "type": "follow_curve",
+                        "type": "vortex",
                         "values": {
-                            "drag": 5,
-                            "pull": 25,
-                            "radius": 0.05000000074505806,
-                            "speed": 5
+                            "lift": 0,
+                            "noise": 5,
+                            "pull": 1,
+                            "speed": 1.5,
+                            "strength": 15
                         }
                     },
                     {
-                        "id": 4,
+                        "id": 8,
                         "position": [
-                            -573,
-                            69
+                            28,
+                            -5
                         ],
-                        "type": "curve",
+                        "type": "turbulence",
                         "values": {
-                            "curve": 22
+                            "frequency": 2.5,
+                            "speed": 0.30000001192092896
                         }
                     },
                     {
-                        "id": 5,
+                        "id": 9,
                         "position": [
-                            105,
-                            -14
+                            284,
+                            -17
                         ],
-                        "type": "to_liquid",
+                        "type": "to_smoke",
                         "values": {
-                            "radius": 0.07999999821186066
+                            "density": 1,
+                            "radius": 0.07000000029802322,
+                            "temperature": 0,
+                            "velocity": 0.009999999776482582,
+                            "volume": 24
                         }
                     }
                 ]
