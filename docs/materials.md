@@ -890,6 +890,29 @@ To check it: `demos/glass_dispersion.lune` (the caustics scene, dispersion 2: ab
 dense flint) shows a caustic with colored fringes and color at the sphere's edges; with
 dispersion 0 the image is the same as before.
 
+### Traced liquids (Author)
+
+The traced render meshes the liquids itself (rendering.md, "Traced liquids"); what decides the
+surface's shape is the field, in `liquidsurface.cpp`: the 3D counterpart of
+`liquid_smooth.frag`.
+
+- `LiquidSurface::reach(radius, smoothing)`: how far from its center a drop changes the field.
+  The mesher hands `field()` exactly the drops within their reach of the point, and treats a
+  point no drop reaches as outside, so the reach must cover everywhere the field is not yet
+  clearly negative.
+- `LiquidSurface::field(x, near, count, smoothing)`: > 0 inside, < 0 outside, 0 on the surface;
+  `count` may be 0 (then < 0). Only its sign and its zero crossings matter (the mesher
+  interpolates between grid points), and its gradient gives the normals: smooth fields, smooth
+  surfaces.
+- Stand-in: a union of spheres (the distance inside the nearest drop). The usual liquid
+  surface is a sum of smooth kernels (metaballs; Zhu and Bridson 2005 for a version that keeps
+  a lone drop's radius): the drops melt into each other where they're close, and `smoothing`
+  (the To Liquid node's, in drop radii) sets how far.
+
+To check it: `demos/liquid_traced.lune` with the stats overlay on (the liquid mesh's line), and
+against the rasterized liquid (Rendered shading) at the same frame: the same shapes, now with
+refraction and caustics from the path tracer.
+
 ### Normal maps
 
 Meshes carry a tangent per vertex (from the glTF file, or computed from the UVs), and

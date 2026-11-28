@@ -1,0 +1,551 @@
+{
+    "editor": {
+        "camera": {
+            "distance": 8,
+            "flySpeed": 1.5407060384750366,
+            "mode": "free",
+            "pitch": 6.200018882751465,
+            "target": [
+                -1.2589406967163086,
+                1.8736274242401123,
+                -0.07582265138626099
+            ],
+            "yaw": 96.20001983642578
+        },
+        "display": {
+            "exposure": 0,
+            "tonemapper": "agx"
+        },
+        "render": {
+            "height": 1080,
+            "passes": [
+                "rendered",
+                "wireframe",
+                "clay",
+                "unlit",
+                "preview"
+            ],
+            "tracedSamples": 256,
+            "viewportSize": true,
+            "width": 1920
+        },
+        "shading": {
+            "mode": "traced",
+            "post": true,
+            "skybox": true,
+            "tracedShadows": true
+        },
+        "timeline": {
+            "frame": 90
+        }
+    },
+    "entities": [
+        {
+            "components": {
+                "Material": {
+                    "metallic": 0,
+                    "roughness": 0.5
+                },
+                "Mesh": {
+                    "color": "#c8c2b4",
+                    "visible": true
+                },
+                "Transform": {
+                    "position": [
+                        0,
+                        0,
+                        0
+                    ],
+                    "rotation": [
+                        0,
+                        0,
+                        0
+                    ],
+                    "scale": [
+                        219.9014,
+                        219.9014,
+                        219.9014
+                    ]
+                }
+            },
+            "id": 1,
+            "mesh": "primitive:plane",
+            "name": "Plane"
+        },
+        {
+            "components": {
+                "Environment": {
+                    "background": true,
+                    "blur": 0,
+                    "enabled": true,
+                    "ground": "#595550",
+                    "image": "",
+                    "intensity": 1,
+                    "sky": "#95a2b3"
+                },
+                "Transform": {
+                    "position": [
+                        0,
+                        0,
+                        0
+                    ],
+                    "rotation": [
+                        0,
+                        0,
+                        0
+                    ],
+                    "scale": [
+                        1,
+                        1,
+                        1
+                    ]
+                }
+            },
+            "id": 20,
+            "mesh": null,
+            "name": "Environment"
+        },
+        {
+            "components": {
+                "Light": {
+                    "color": "#ffffff",
+                    "enabled": true,
+                    "intensity": 283,
+                    "shadows": true,
+                    "size": 0.1,
+                    "softness": 1,
+                    "type": "point"
+                },
+                "Transform": {
+                    "position": [
+                        2.5,
+                        3.5,
+                        2.5
+                    ],
+                    "rotation": [
+                        0,
+                        0,
+                        0
+                    ],
+                    "scale": [
+                        1,
+                        1,
+                        1
+                    ]
+                }
+            },
+            "id": 2,
+            "mesh": null,
+            "name": "Point Light"
+        },
+        {
+            "components": {
+                "Camera": {
+                    "enabled": true,
+                    "far": 1000,
+                    "field of view": 50,
+                    "near": 0.1
+                },
+                "Post Process": {
+                    "bloom.enabled": false,
+                    "bloom.intensity": 0.05,
+                    "bloom.radius": 0.6,
+                    "bloom.threshold": 1,
+                    "chromatic aberration.enabled": false,
+                    "chromatic aberration.intensity": 0.5,
+                    "depth of field.enabled": false,
+                    "depth of field.f-stop": 2.8,
+                    "depth of field.focus distance": 5,
+                    "depth of field.max blur": 8,
+                    "enabled": true,
+                    "film grain.enabled": false,
+                    "film grain.intensity": 0.1,
+                    "film grain.response": 0.25,
+                    "film grain.size": 1,
+                    "fxaa.enabled": true,
+                    "vignette.enabled": false,
+                    "vignette.intensity": 0.3,
+                    "vignette.smoothness": 0.5
+                },
+                "Transform": {
+                    "position": [
+                        6.647748,
+                        2.737625,
+                        -0.9347664
+                    ],
+                    "rotation": [
+                        -6.200012,
+                        96.20002,
+                        0
+                    ],
+                    "scale": [
+                        1,
+                        1,
+                        1
+                    ]
+                }
+            },
+            "id": 3,
+            "mesh": null,
+            "name": "Camera"
+        },
+        {
+            "components": {
+                "Material": {
+                    "metallic": 0,
+                    "roughness": 0.5
+                },
+                "Mesh": {
+                    "color": "#b9bbc4",
+                    "visible": true
+                },
+                "Transform": {
+                    "position": [
+                        -2,
+                        0.5,
+                        -1.4
+                    ],
+                    "rotation": [
+                        0,
+                        20,
+                        0
+                    ],
+                    "scale": [
+                        1,
+                        1,
+                        1
+                    ]
+                }
+            },
+            "id": 10,
+            "material": 2,
+            "mesh": "primitive:cube",
+            "name": "Green Cube"
+        },
+        {
+            "components": {
+                "Material": {
+                    "metallic": 0,
+                    "roughness": 0.5
+                },
+                "Mesh": {
+                    "color": "#b9bbc4",
+                    "visible": true
+                },
+                "Transform": {
+                    "position": [
+                        -2.4,
+                        0.5,
+                        0
+                    ],
+                    "rotation": [
+                        0,
+                        20,
+                        0
+                    ],
+                    "scale": [
+                        1,
+                        1,
+                        1
+                    ]
+                }
+            },
+            "id": 11,
+            "material": 3,
+            "mesh": "primitive:cube",
+            "name": "Red Cube"
+        },
+        {
+            "components": {
+                "Material": {
+                    "metallic": 0,
+                    "roughness": 0.5
+                },
+                "Mesh": {
+                    "color": "#b9bbc4",
+                    "visible": true
+                },
+                "Transform": {
+                    "position": [
+                        -2,
+                        0.5,
+                        1.4
+                    ],
+                    "rotation": [
+                        0,
+                        20,
+                        0
+                    ],
+                    "scale": [
+                        1,
+                        1,
+                        1
+                    ]
+                }
+            },
+            "id": 12,
+            "material": 4,
+            "mesh": "primitive:cube",
+            "name": "Blue Cube"
+        },
+        {
+            "components": {
+                "Particle Emitter": {
+                    "emission.lifetime": 1,
+                    "emission.lifetime variation": 0.25,
+                    "emission.max particles": 10000,
+                    "emission.rate": 7860,
+                    "emission.seed": 0,
+                    "enabled": true,
+                    "look.blend": "additive",
+                    "look.end color": "#000000",
+                    "look.end opacity": 0,
+                    "look.end size": 0.02,
+                    "look.intensity": 2,
+                    "look.softness": 0.2,
+                    "look.start color": "#373d46",
+                    "look.start opacity": 1,
+                    "look.start size": 0.08,
+                    "shape.shape": "sphere",
+                    "shape.size": [
+                        0.309,
+                        0.309,
+                        0.309
+                    ],
+                    "velocity.speed": 4,
+                    "velocity.speed variation": 0,
+                    "velocity.spread": 0
+                },
+                "Transform": {
+                    "position": [
+                        0,
+                        0,
+                        0
+                    ],
+                    "rotation": [
+                        0,
+                        0,
+                        0
+                    ],
+                    "scale": [
+                        1,
+                        1,
+                        1
+                    ]
+                }
+            },
+            "id": 13,
+            "mesh": null,
+            "name": "Emitter",
+            "particleGraph": {
+                "links": [
+                    {
+                        "from": [
+                            7,
+                            "result"
+                        ],
+                        "to": [
+                            2,
+                            "acceleration"
+                        ]
+                    },
+                    {
+                        "from": [
+                            6,
+                            "result"
+                        ],
+                        "to": [
+                            8,
+                            "acceleration"
+                        ]
+                    },
+                    {
+                        "from": [
+                            8,
+                            "result"
+                        ],
+                        "to": [
+                            7,
+                            "acceleration"
+                        ]
+                    }
+                ],
+                "nodes": [
+                    {
+                        "id": 2,
+                        "position": [
+                            564,
+                            -1
+                        ],
+                        "type": "output"
+                    },
+                    {
+                        "id": 6,
+                        "position": [
+                            -250,
+                            6
+                        ],
+                        "type": "vortex",
+                        "values": {
+                            "lift": 0,
+                            "noise": 5,
+                            "pull": 1,
+                            "speed": 1.5,
+                            "strength": 15
+                        }
+                    },
+                    {
+                        "id": 7,
+                        "position": [
+                            342,
+                            -9
+                        ],
+                        "type": "to_liquid",
+                        "values": {
+                            "material": 5,
+                            "radius": 0.07999999821186066,
+                            "smoothing": 2
+                        }
+                    },
+                    {
+                        "id": 8,
+                        "position": [
+                            28,
+                            -5
+                        ],
+                        "type": "turbulence",
+                        "values": {
+                            "frequency": 2.5,
+                            "speed": 0.30000001192092896
+                        }
+                    }
+                ]
+            }
+        }
+    ],
+    "format": "lune-scene",
+    "materials": [
+        {
+            "graph": {
+                "links": [],
+                "nodes": [
+                    {
+                        "id": 1,
+                        "position": [
+                            0,
+                            0
+                        ],
+                        "type": "output",
+                        "values": {
+                            "baseColor": [
+                                0.20000000298023224,
+                                0.699999988079071,
+                                0.25
+                            ],
+                            "metallic": 0,
+                            "roughness": 0.5
+                        }
+                    }
+                ]
+            },
+            "id": 2,
+            "name": "Green"
+        },
+        {
+            "graph": {
+                "links": [],
+                "nodes": [
+                    {
+                        "id": 1,
+                        "position": [
+                            0,
+                            0
+                        ],
+                        "type": "output",
+                        "values": {
+                            "baseColor": [
+                                0.800000011920929,
+                                0.15000000596046448,
+                                0.10000000149011612
+                            ],
+                            "metallic": 0,
+                            "roughness": 0.5
+                        }
+                    }
+                ]
+            },
+            "id": 3,
+            "name": "Red"
+        },
+        {
+            "graph": {
+                "links": [],
+                "nodes": [
+                    {
+                        "id": 1,
+                        "position": [
+                            0,
+                            0
+                        ],
+                        "type": "output",
+                        "values": {
+                            "baseColor": [
+                                0.15000000596046448,
+                                0.30000001192092896,
+                                0.8500000238418579
+                            ],
+                            "metallic": 0,
+                            "roughness": 0.5
+                        }
+                    }
+                ]
+            },
+            "id": 4,
+            "name": "Blue"
+        },
+        {
+            "alphaCutoff": 0.5,
+            "alphaMode": "blend",
+            "graph": {
+                "links": [],
+                "nodes": [
+                    {
+                        "id": 1,
+                        "position": [
+                            0,
+                            0
+                        ],
+                        "type": "output",
+                        "values": {
+                            "alpha": 1,
+                            "attenuationColor": [
+                                0.550000011920929,
+                                0.8500000238418579,
+                                0.949999988079071
+                            ],
+                            "attenuationDistance": 2,
+                            "baseColor": [
+                                1,
+                                1,
+                                1
+                            ],
+                            "dispersion": 0,
+                            "ior": 1.3300000429153442,
+                            "metallic": 0,
+                            "roughness": 0.019999999552965164,
+                            "transmission": 1
+                        }
+                    }
+                ]
+            },
+            "id": 5,
+            "name": "Water"
+        }
+    ],
+    "timeline": {
+        "end": 240,
+        "fps": 60,
+        "start": 1
+    },
+    "version": 1
+}

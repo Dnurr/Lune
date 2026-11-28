@@ -45,6 +45,8 @@ struct Blas
     VkDeviceAddress address = 0;
     uint32_t triangles = 0, vertexCount = 0;
     bool built = false;
+    const Bvh::Tree *tree = nullptr; // what it was built from: a new tree at the same key (a mesh
+                                     // made again at a freed one's address), built again
 };
 
 struct Slot
@@ -294,11 +296,10 @@ bool RtPathTracer::Impl::buildBlases(VkCommandBuffer cb, const RayScene &rays)
 {
     // The ray scene's trees not built yet (and the ones it no longer places retire).
     std::vector<Blas *> todo;
-    std::vector<std::pair<const Mesh *, int>> keep;
-    for (const RayScene::Placed &p : rays.placed())
-        keep.push_back(p.key);
     for (auto it = blases.begin(); it != blases.end();) {
-        if (std::find(keep.begin(), keep.end(), it->first) == keep.end()) {
+        const auto placed = std::find_if(rays.placed().begin(), rays.placed().end(),
+                                         [&](const RayScene::Placed &p) { return p.key == it->first; });
+        if (placed == rays.placed().end() || (it->second.built && placed->bvh != it->second.tree)) {
             retired.push_back({ frame, it->second });
             it = blases.erase(it);
         } else {
@@ -314,6 +315,7 @@ bool RtPathTracer::Impl::buildBlases(VkCommandBuffer cb, const RayScene &rays)
         // The tree's own vertices (positions at offset 0 of each 32-byte Bvh::Vertex) and its
         // triangles in its order, as three tight indices each.
         const Bvh::Tree &t = *p.bvh;
+        b.tree = p.bvh;
         b.vertexCount = uint32_t(t.vertices.size());
         b.triangles = uint32_t(t.triangles.size());
         const VkBufferUsageFlags input = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;

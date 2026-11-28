@@ -68,7 +68,15 @@ void StatsOverlay::frameRendered(double cpuMs, const FrameStats &stats, const ch
                                                 .arg(c.toString(qulonglong(stats.voxels)))
                                                 .arg(stats.fluids)
                                                 .arg(stats.fluidSteps)
-                                                .arg(double(stats.fluidCache) / (1024.0 * 1024.0), 0, 'f', 0))));
+                                                .arg(double(stats.fluidCache) / (1024.0 * 1024.0), 0, 'f', 0))
+                     + (stats.liquidDrops == 0 ? QString()
+                                               : QStringLiteral("\nliquid mesh: %1 drops  %2 x %3 x %4  %5 tris  %6 ms")
+                                                     .arg(c.toString(stats.liquidDrops))
+                                                     .arg(stats.liquidGrid[0])
+                                                     .arg(stats.liquidGrid[1])
+                                                     .arg(stats.liquidGrid[2])
+                                                     .arg(c.toString(stats.liquidTriangles))
+                                                     .arg(stats.liquidMs, 0, 'f', 0))));
     reposition();
 
     m_window.restart();

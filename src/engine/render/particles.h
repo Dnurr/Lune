@@ -92,6 +92,9 @@ public:
 
     // Some emitter still has steps to simulate (a long jump): render another frame.
     bool pending() const { return m_pending; }
+    // Counts the changes to the particle buffers (steps simulated, buffers cleared): the same
+    // value means the same particles (LiquidMesher reads them back only when it changes).
+    quint64 changeCount() const { return m_changes; }
     // For the stats: emitters drawn, particles alive (estimated from the emission: born
     // within a lifetime, at most the buffer), steps simulated in the last frame.
     int emitterCount() const { return m_drawn; }
@@ -182,6 +185,7 @@ private:
     std::unordered_map<EntityId, Emitter> m_emitters;
     std::vector<std::unique_ptr<QRhiResource>> m_retired, m_retiredBefore; // this frame's, the last one's
     bool m_pending = false;
+    quint64 m_changes = 0; // changeCount()
     int m_drawn = 0;
     quint64 m_alive = 0;
     int m_stepsLastFrame = 0;

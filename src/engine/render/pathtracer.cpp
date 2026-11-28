@@ -212,7 +212,7 @@ void PathTracer::prepare(QRhiResourceUpdateBatch *rub, const QMatrix4x4 &viewPro
     m_target = qMax(1, targetSamples);
     const qint32 r[4] = { m_rhi->isYUpInFramebuffer() ? 1 : 0, 0, 0, 0 };
     rub->updateDynamicBuffer(m_resolveUbuf.get(), 0, sizeof(r), r);
-    if (m_samples >= m_target)
+    if (m_samples >= m_target || m_hold)
         return;
     m_addThisFrame = true;
     float d[28] = {};

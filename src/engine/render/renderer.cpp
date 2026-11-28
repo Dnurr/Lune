@@ -222,6 +222,7 @@ void Renderer::initialize(QRhi *rhi, QRhiRenderTarget *target)
         m_post.initialize(m_rhi);
         m_particles.initialize(m_rhi);
         m_liquids.initialize(m_rhi);
+        m_liquidMesher.initialize(m_rhi);
         m_fluids.initialize(m_rhi);
         m_shadows.initialize(m_rhi);
         m_rays.initialize(m_rhi);
@@ -583,6 +584,7 @@ void Renderer::release()
     m_mipSampler.reset();
     m_particles.release();
     m_liquids.release();
+    m_liquidMesher.release();
     m_liquidPipe = nullptr;
     m_liquidSrb.reset();
     m_liquidUniforms.reset();
@@ -1495,6 +1497,17 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
         m_caustics.prepare(rub, causticLights, hasGlass, glassMin, glassMax, boundsMin, boundsMax,
                            m_rhi->clipSpaceCorrMatrix() * viewProj, eye, (camera.target - eye).normalized());
         m_rays.update(rub, hasGlass ? glassInstances : std::vector<RayScene::Instance>());
+        // The liquids as a mesh (LiquidMesher, from a readback of an earlier frame), with their
+        // material: refracting, absorbing and dispersing like glass. Until the mesh is the
+        // liquid at this time, the path tracer holds (no samples of a stale surface).
+        m_liquidHold = false;
+        if (traced && scene) {
+            if (const MeshPtr liquid = m_liquidMesher.mesh()) {
+                const Material *mat = scene->material(MaterialId(m_liquidMesher.material()));
+                sceneInstances.push_back(rayInstance(liquid, 0, QMatrix4x4(), mat ? &mat->graph : &waterGraph(), Entity()));
+            }
+            m_liquidHold = !m_liquidMesher.upToDate(m_seconds);
+        }
         if (sceneRaysWanted) {
             m_sceneRays.update(rub, sceneInstances);
             if (!m_traceAlbedoFile.isEmpty() && !m_traceAlbedoDone)
@@ -1542,6 +1555,7 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
                 photons.target = 0.5f * (lo + hi);
                 photons.targetRadius = 0.5f * (hi - lo).length();
             }
+            m_pathTracer.setHold(m_liquidHold);
             m_pathTracer.prepare(rub, viewProj, eye, m_pixelSize, tracedHash, m_view.tracedSamples, m_view.tracedClamp,
                                  m_view.tracedFilterGlossy, photons);
         }
@@ -1660,6 +1674,14 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
     //    atlases (every mesh's depth from each shadowed light), translucency map
     const bool particles = !wireOnly && !dataView;
     m_particles.simulate(cb, particles ? scene : nullptr, m_seconds);
+    if (traced) {
+        // The liquid particles read back for the traced render's liquid mesh (after the step
+        // that made them).
+        QRhiResourceUpdateBatch *readback = m_rhi->nextResourceUpdateBatch();
+        m_liquidMesher.request(readback, particles ? m_particles.liquids() : std::vector<ParticleSystem::LiquidEmitter>(),
+                               m_seconds, !m_particles.pending(), m_particles.changeCount());
+        cb->resourceUpdate(readback);
+    }
     {
         const QVector4D back = camera.view().row(2); // the view's +Z: from the scene toward the eye
         m_particles.sort(cb, eye, -back.toVector3D().normalized());
@@ -1778,6 +1800,15 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
     m_stats.voxels = m_fluids.voxelCount();
     m_stats.fluidSteps = m_fluids.stepsLastFrame();
     m_stats.fluidCache = m_fluids.cacheBytes();
+    if (traced && m_liquidMesher.mesh()) {
+        const LiquidMesher::Stats ls = m_liquidMesher.stats();
+        m_stats.liquidDrops = ls.drops;
+        m_stats.liquidGrid[0] = ls.gridX;
+        m_stats.liquidGrid[1] = ls.gridY;
+        m_stats.liquidGrid[2] = ls.gridZ;
+        m_stats.liquidTriangles = ls.triangles;
+        m_stats.liquidMs = ls.milliseconds;
+    }
     m_stats.drawCalls += m_stats.fluids;
     const bool particlePass = !traced && (m_stats.emitters > 0 || m_stats.fluids > 0 || m_liquids.active());
     // Blend surfaces refract the opaque scene: it's copied (and its depth turned into view

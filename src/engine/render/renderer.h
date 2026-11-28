@@ -21,6 +21,7 @@
 #include "iblmaps.h"
 #include "particles.h"
 #include "liquids.h"
+#include "liquidmesher.h"
 #include "postprocess.h"
 #include "shadowmaps.h"
 #include "spectraltables.h"
@@ -65,6 +66,11 @@ struct FrameStats
     quint64 voxels = 0;     // their voxels
     int fluidSteps = 0;     // fluid steps run this frame
     quint64 fluidCache = 0; // bytes of the fluid cache's snapshots
+    // The traced render's liquid mesh (LiquidMesher), the last one made; drops 0: none.
+    int liquidDrops = 0;
+    int liquidGrid[3] = { 0, 0, 0 };
+    int liquidTriangles = 0;
+    double liquidMs = 0.0;
 };
 
 // How meshes are shaded (the viewport's shading menu, and each pass of an image render).
@@ -223,7 +229,8 @@ public:
     QList<QPair<int, int>> fluidCachedFrames() const { return m_fluids.cachedFrames(); }
     bool needsAnotherFrame() const
     {
-        return m_textures.loading() || m_particles.pending() || m_fluids.pending() || m_pathTracer.busy();
+        return m_textures.loading() || m_particles.pending() || m_fluids.pending() || m_pathTracer.busy()
+               || m_liquidHold || m_liquidMesher.busy();
     }
     // Shading::Traced: samples accumulated so far (0 in the other modes).
     int tracedSamples() const { return m_pathTracer.samples(); }
@@ -395,6 +402,8 @@ private:
     PostProcessor m_post; // post-processing targets and passes
     ParticleSystem m_particles; // emitters' buffers, simulation and draws
     LiquidRenderer m_liquids;   // the liquid emitters (To Liquid), as one refracting surface
+    LiquidMesher m_liquidMesher; // the same liquids as a mesh, for the traced render
+    bool m_liquidHold = false;  // the traced render waits for the liquid's mesh at this time
     FluidSystem m_fluids;       // fluid volumes' grids, solver passes and draws
 
     // Offscreen targets:

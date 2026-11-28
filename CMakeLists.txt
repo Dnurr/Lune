@@ -62,6 +62,8 @@ add_library(lune_engine STATIC
     src/engine/render/postprocess.cpp
     src/engine/render/particles.cpp
     src/engine/render/liquids.cpp
+    src/engine/render/liquidmesher.cpp
+    src/engine/render/liquidsurface.cpp
     src/engine/render/tracealbedo.cpp
     src/engine/render/pathtracer.cpp
     src/engine/render/rtpathtracer.cpp

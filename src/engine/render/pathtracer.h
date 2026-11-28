@@ -96,6 +96,9 @@ public:
     bool busy() const;
     // Off at the start of each frame the Renderer doesn't trace (so needsAnotherFrame() is false).
     void setActive(bool active) { m_active = active; }
+    // Before prepare(): add no sample this frame though the target isn't met (the scene isn't
+    // ready: the liquid's mesh is being made). Starting over still happens; busy() stays true.
+    void setHold(bool hold) { m_hold = hold; }
 
 private:
     void rebuildBindings();
@@ -119,6 +122,7 @@ private:
     int m_target = 0;
     bool m_active = false;
     bool m_addThisFrame = false;
+    bool m_hold = false;
     quint64 m_generation = ~quint64(0);
     bool m_bindingsDirty = true;
 

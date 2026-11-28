@@ -899,6 +899,46 @@ emitters share one surface with the first one's settings.
 Cost on the RTX 4070 Super at 1080p: the whole `liquid_vortex.lune` frame, 7860 particles a
 second living 1 s, about 5 to 7 ms of GPU with the stand-ins.
 
+### Traced liquids
+
+The traced render can't use the screen-space surface (it's a picture from the camera, not
+geometry), so the liquids become a mesh (`LiquidMesher`, `liquidmesher.*`) that goes into the
+scene's RayScene as one more instance, with the liquid's material (the To Liquid node's, or
+plain water) at an identity model: the path tracer refracts, absorbs, disperses and casts
+caustics through it with the glass's code, and the photons aim at it too.
+
+1. **Readback:** in the Traced shading, after `ParticleSystem::simulate()`, the liquid emitters'
+   particle buffers are read back (`readBackBuffer`, a batch of their own right after the
+   compute pass), when the particles (`ParticleSystem::changeCount()`), the scene time or the
+   liquid settings changed since the last one, and only one at a time.
+2. **Drops:** the living particles, each with the screen-space liquid's radius
+   (`liquid_sphere.vert`: the node's radius or half the particle's size, grown in over the
+   first 10% of its life and shrunk away over the last 15%). The first emitter's settings and
+   material go for all of them, as on screen. The same drops as the current mesh's: nothing to
+   do.
+3. **Meshing**, on a thread of its own (`std::async`): a grid whose cell is half the largest
+   drop radius (`CellPerRadius`; wider when the liquid would need more than `MaxGridPoints`, 256,
+   along an axis), over the drops' reach plus two cells. Only the points some drop reaches
+   ask `LiquidSurface::field()` (the Author's, `liquidsurface.*`; the drops within reach of the
+   point found through buckets as wide as the largest reach; the slices spread over every core);
+   the rest are outside. Then **surface nets**: a vertex in each cell the field changes sign in,
+   at the average of its edges' zero crossings, its normal the trilinear field's gradient
+   (pointing out); a quad (split along its shorter diagonal) across each grid edge with a sign
+   change, wound to face out (and every triangle turned if the enclosed volume came out
+   negative). Surface nets can leave non-manifold edges where two blobs touch at a corner, so
+   the mesh isn't always `closed`; the path tracer doesn't need it (it reads which side it hits
+   from the normals).
+4. **Holding:** every readback is tagged with its scene time; `LiquidMesher::upToDate(seconds)`
+   is true when the mesh is the liquid at that time. Until then the Renderer holds the path
+   tracer (`PathTracer::setHold()`: no samples, `busy()` stays true, so an image render waits
+   for the mesh); a new mesh is a new instance, so the accumulation starts over.
+5. **RT cores:** RtPathTracer remembers which tree each BLAS was built from and builds it again
+   when the tree at its key changes (a new mesh at a freed one's address).
+
+The stats overlay shows the last mesh (drops, grid, triangles, milliseconds). With the stand-in
+field (a union of spheres), `demos/liquid_traced.lune` (the vortex at frame 90, Traced):
+6858 drops, a 79 x 114 x 76 grid, 64696 triangles in about 50 ms.
+
 ## Fluids
 
 Entities with a **Fluid Volume** component (`FluidVolume` in `entity.h`) hold a box of gas

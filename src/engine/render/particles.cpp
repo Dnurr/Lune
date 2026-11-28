@@ -490,6 +490,7 @@ void ParticleSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float s
         if (e.stepsDone < 0) { // from the start: every particle dead (lifetime 0)
             const QByteArray zeros(qsizetype(capacity) * ParticleSize, '\0');
             rub->uploadStaticBuffer(e.particles.get(), zeros.constData());
+            ++m_changes;
             e.stepsDone = 0;
             e.born = 0.0;
         }
@@ -600,6 +601,7 @@ void ParticleSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float s
             dispatches.push_back({ &e, (capacity + kWorkgroupSize - 1) / kWorkgroupSize });
             e.stepsDone += count;
             m_stepsLastFrame += count;
+            ++m_changes;
         }
         ++m_drawn;
         const double inLifetime = double(entity.emitter->rate) * entity.emitter->lifetime;
