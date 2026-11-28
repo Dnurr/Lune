@@ -144,7 +144,11 @@ void node_scale(vec3 value, float factor, out vec3 result)
 void node_follow_curve(vec3 acceleration, vec3 position, vec3 velocity, vec3 nearest, vec3 tangent, float distance, float speed,
                        float pull, float radius, float drag, out vec3 result)
 {
-    // TODO (Author): steer the velocity toward tangent * speed (like the Wind node's drag), and
-    // pull toward `nearest` when `distance` > `radius`, harder the farther out.
-    result = acceleration;
+    vec3 acc = drag * (tangent * speed - velocity);
+    if (distance > radius)
+    {
+        float outD = distance - radius;
+        acc += (nearest - position) / max(distance, 1e-4) * pull * min(outD / max(radius, 1e-3), 1.0);
+    }
+    result = acceleration + acc;
 }

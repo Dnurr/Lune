@@ -10,7 +10,7 @@
                 1.8736274242401123,
                 -0.07582265138626099
             ],
-            "yaw": -263.79998779296875
+            "yaw": 96.20001983642578
         },
         "display": {
             "exposure": 0,
@@ -41,12 +41,20 @@
             "tracedShadows": true
         },
         "timeline": {
-            "frame": 221
+            "frame": 1
         }
     },
     "entities": [
         {
             "components": {
+                "Collider": {
+                    "bounce": 1,
+                    "enabled": true,
+                    "friction": 0,
+                    "on hit": "bounce",
+                    "resolution": 32,
+                    "thickness": 0.08
+                },
                 "Material": {
                     "metallic": 0,
                     "roughness": 0.5
@@ -309,7 +317,7 @@
                     "emission.max particles": 10000,
                     "emission.rate": 7860,
                     "emission.seed": 0,
-                    "enabled": true,
+                    "enabled": false,
                     "look.blend": "additive",
                     "look.end color": "#000000",
                     "look.end opacity": 0,
@@ -474,6 +482,211 @@
             "id": 21,
             "mesh": "primitive:sphere",
             "name": "Sphere"
+        },
+        {
+            "components": {
+                "Curve": {
+                    "closed": false,
+                    "type": "smooth"
+                },
+                "Transform": {
+                    "position": [
+                        0,
+                        1,
+                        0
+                    ],
+                    "rotation": [
+                        0,
+                        0,
+                        0
+                    ],
+                    "scale": [
+                        1,
+                        1,
+                        1
+                    ]
+                }
+            },
+            "curvePoints": [
+                [
+                    0.8348033428192139,
+                    1.2915644645690918,
+                    -0.9222167730331421
+                ],
+                [
+                    0.4738410711288452,
+                    0.43420636653900146,
+                    -1.2073895931243896
+                ],
+                [
+                    -0.5,
+                    0.5,
+                    0
+                ],
+                [
+                    0.5,
+                    -0.5,
+                    1.2232009172439575
+                ],
+                [
+                    1.5,
+                    -1.1607661247253418,
+                    0
+                ]
+            ],
+            "id": 22,
+            "mesh": null,
+            "name": "Curve"
+        },
+        {
+            "components": {
+                "Particle Emitter": {
+                    "emission.lifetime": 5,
+                    "emission.lifetime variation": 0.25,
+                    "emission.max particles": 10000,
+                    "emission.rate": 200,
+                    "emission.seed": 1,
+                    "enabled": true,
+                    "look.blend": "additive",
+                    "look.end color": "#ff5020",
+                    "look.end opacity": 0,
+                    "look.end size": 0.02,
+                    "look.intensity": 2,
+                    "look.softness": 0.2,
+                    "look.start color": "#ffc878",
+                    "look.start opacity": 1,
+                    "look.start size": 0.08,
+                    "shape.shape": "point",
+                    "shape.size": [
+                        0.5,
+                        0.5,
+                        0.5
+                    ],
+                    "velocity.speed": 2,
+                    "velocity.speed variation": 0.2,
+                    "velocity.spread": 15
+                },
+                "Transform": {
+                    "position": [
+                        0.9897707,
+                        2.353785,
+                        -0.9585462
+                    ],
+                    "rotation": [
+                        0,
+                        0,
+                        0
+                    ],
+                    "scale": [
+                        1,
+                        1,
+                        1
+                    ]
+                }
+            },
+            "id": 23,
+            "mesh": null,
+            "name": "Emitter 2",
+            "particleGraph": {
+                "links": [
+                    {
+                        "from": [
+                            4,
+                            "tangent"
+                        ],
+                        "to": [
+                            3,
+                            "tangent"
+                        ]
+                    },
+                    {
+                        "from": [
+                            5,
+                            "result"
+                        ],
+                        "to": [
+                            2,
+                            "acceleration"
+                        ]
+                    },
+                    {
+                        "from": [
+                            4,
+                            "distance"
+                        ],
+                        "to": [
+                            3,
+                            "distance"
+                        ]
+                    },
+                    {
+                        "from": [
+                            4,
+                            "nearest"
+                        ],
+                        "to": [
+                            3,
+                            "nearest"
+                        ]
+                    },
+                    {
+                        "from": [
+                            3,
+                            "result"
+                        ],
+                        "to": [
+                            5,
+                            "acceleration"
+                        ]
+                    }
+                ],
+                "nodes": [
+                    {
+                        "id": 2,
+                        "position": [
+                            397,
+                            -21
+                        ],
+                        "type": "output"
+                    },
+                    {
+                        "id": 3,
+                        "position": [
+                            -319,
+                            11
+                        ],
+                        "type": "follow_curve",
+                        "values": {
+                            "drag": 5,
+                            "pull": 25,
+                            "radius": 0.05000000074505806,
+                            "speed": 5
+                        }
+                    },
+                    {
+                        "id": 4,
+                        "position": [
+                            -573,
+                            69
+                        ],
+                        "type": "curve",
+                        "values": {
+                            "curve": 22
+                        }
+                    },
+                    {
+                        "id": 5,
+                        "position": [
+                            105,
+                            -14
+                        ],
+                        "type": "to_liquid",
+                        "values": {
+                            "radius": 0.07999999821186066
+                        }
+                    }
+                ]
+            }
         }
     ],
     "format": "lune-scene",
