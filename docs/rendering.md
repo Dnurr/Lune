@@ -649,6 +649,18 @@ the samples converges to the caustic (the bias and the noise both vanish).
 - An image render that stops getting samples (a pipeline that couldn't be made) gives up after 30
   seconds instead of waiting forever ("The traced render stopped adding samples.").
 
+### Dispersion
+
+The traced render splits light by wavelength only where it has to: a path (or a photon) stays
+RGB until it refracts through a glass with `dispersion` > 0, then picks one wavelength for the
+rest of its way (the Author's, "Spectral glass (Author)" in materials.md). The lookups are in
+`spectral.glsl` (`spectralSampleWavelength()`, `spectralWavelengthWeight()`, next to the CIE and
+RGB-to-spectrum tables, bindings 25..27, which `path_trace.comp`, its ray query variant and
+`photon_trace.comp` all bind) and the ior per wavelength in `dispersion.glsl` (`Cauchy()`, moved
+out of `refraction.glsl`, which includes it, so the compute shaders can have it without
+mesh.frag's declarations). `demos/glass_dispersion.lune` is the caustics scene with a strongly
+dispersive sphere, saved with the Traced shading.
+
 ### Denoising
 
 Image renders of the traced shading are denoised once they have their samples (Render Settings

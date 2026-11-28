@@ -748,10 +748,8 @@ leaves; `h.normal` points out of the mesh, `h.entering` says which side the ray 
   in the glass shadows.
 - **Roughness:** for frosted glass, bend `n` around the microfacet normal (GGX sample) before
   choosing; leave it for later and use the smooth surface first.
-- **Dispersion** (later, spectral): each path picks one wavelength (`random(rng)` over 360..830),
-  uses `Cauchy(ior, dispersion, lambda)` as its ior and carries a single-wavelength throughput;
-  the result is turned into RGB with `spectralCieAt()` as in the glass shadows. Without
-  dispersion RGB paths are fine.
+- **Dispersion:** see "Spectral glass (Author)" below: one wavelength per path, from the first
+  dispersive surface on. Without dispersion RGB paths are fine.
 
 #### 3. Opaque surfaces
 - **Direct light (next event estimation):** for each of `lightCount.x` lights, a point on it
@@ -867,6 +865,30 @@ L_caustic = throughput * (1 - metallic) * baseColor / PI * sum(power) / (PI r^2)
   average brightness of the caustic spot should match.
 - Photon radius: larger is smoother but blurrier at the start; with enough samples both converge
   to the same image.
+
+### Spectral glass (Author)
+
+Dispersion in the traced render: the light a dispersive glass splits (`dispersion` > 0), in the
+glass itself and in its caustics. A path or a photon that meets such a glass picks one
+wavelength and carries only it from then on; everything else stays RGB.
+
+- **The wavelength:** at the first refraction through a dispersive surface, `lambda =
+  spectralSampleWavelength(random(rng))` (uniform over 360..830 nm), and once: the throughput (or
+  the photon's power) times `spectralWavelengthWeight(lambda)`, the RGB of that wavelength
+  divided by its pdf, which averages to white (`spectral.glsl` has the derivation). Later
+  dispersive surfaces keep the same `lambda`.
+- **The ior:** `Cauchy(ior, dispersion, lambda)` (`dispersion.glsl`, included by
+  `refraction.glsl` and to be included by `path_trace.comp` and `photon_trace.comp`) instead of
+  `material0.a`, for the refraction and the Fresnel term.
+- **Absorption:** once a wavelength is chosen, the attenuation color's transmittance at it:
+  `spectralEval(spectralCoefficients(attenuationColor), lambda)`, a number, in place of the RGB
+  `sigma` (all channels the same).
+- **Photons:** the same in `tracePhoton()`; the gather doesn't change (the photons' power is
+  already the wavelength's RGB).
+
+To check it: `demos/glass_dispersion.lune` (the caustics scene, dispersion 2: about five times a
+dense flint) shows a caustic with colored fringes and color at the sphere's edges; with
+dispersion 0 the image is the same as before.
 
 ### Normal maps
 

@@ -267,7 +267,8 @@ if(TARGET Vulkan::glslangValidator)
         COMMAND Vulkan::glslangValidator --quiet --target-env vulkan1.2 -V -I${LUNE_SHADER_DIR}
                 "${LUNE_RQ_SRC}" -o "${LUNE_RQ_SPV}"
         DEPENDS ${LUNE_SHADER_DIR}/path_trace.comp ${LUNE_SHADER_DIR}/raytrace.glsl ${LUNE_SHADER_DIR}/brdf.glsl
-                ${LUNE_SHADER_DIR}/spectral.glsl ${LUNE_SHADER_DIR}/photons.glsl ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rayquery_variant.cmake
+                ${LUNE_SHADER_DIR}/spectral.glsl ${LUNE_SHADER_DIR}/photons.glsl ${LUNE_SHADER_DIR}/dispersion.glsl
+                ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rayquery_variant.cmake
         COMMENT "Compiling path_trace.comp for ray queries (path_trace_rq.spv)"
         VERBATIM)
     set_source_files_properties("${LUNE_RQ_SPV}" PROPERTIES GENERATED TRUE)
@@ -352,6 +353,7 @@ qt6_add_resources(Lune "shadersrc"
         src/engine/render/shaders/mesh.frag
         src/engine/render/shaders/spectral.glsl
         src/engine/render/shaders/refraction.glsl
+        src/engine/render/shaders/dispersion.glsl
         src/engine/render/shaders/brdf.glsl
         src/engine/render/shaders/liquid.glsl
         src/engine/render/shaders/liquid_material.glsl

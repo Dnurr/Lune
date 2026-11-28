@@ -1,0 +1,300 @@
+{
+    "editor": {
+        "camera": {
+            "distance": 8,
+            "flySpeed": 0.7430098056793213,
+            "mode": "free",
+            "pitch": 27.600013732910156,
+            "target": [
+                -4.107051849365234,
+                -1.7108820676803589,
+                -0.03235572576522827
+            ],
+            "yaw": 95.90017700195312
+        },
+        "display": {
+            "exposure": 0,
+            "tonemapper": "agx"
+        },
+        "render": {
+            "height": 1080,
+            "passes": [
+                "rendered",
+                "wireframe",
+                "clay",
+                "unlit",
+                "preview"
+            ],
+            "viewportSize": true,
+            "width": 1920,
+            "tracedSamples": 256
+        },
+        "shading": {
+            "mode": "traced",
+            "post": true,
+            "skybox": true
+        },
+        "timeline": {
+            "frame": 1
+        }
+    },
+    "entities": [
+        {
+            "components": {
+                "Material": {
+                    "metallic": 0,
+                    "roughness": 0.5
+                },
+                "Mesh": {
+                    "color": "#c8c2b4",
+                    "visible": true
+                },
+                "Transform": {
+                    "position": [
+                        0,
+                        0,
+                        0
+                    ],
+                    "rotation": [
+                        0,
+                        0,
+                        0
+                    ],
+                    "scale": [
+                        219.9014,
+                        219.9014,
+                        219.9014
+                    ]
+                }
+            },
+            "id": 1,
+            "mesh": "primitive:plane",
+            "name": "Plane"
+        },
+        {
+            "components": {
+                "Light": {
+                    "color": "#ffffff",
+                    "enabled": true,
+                    "intensity": 283,
+                    "shadows": true,
+                    "size": 0.1,
+                    "softness": 1,
+                    "type": "point"
+                },
+                "Transform": {
+                    "position": [
+                        0.9435042,
+                        1.744918,
+                        6.133461
+                    ],
+                    "rotation": [
+                        0,
+                        0,
+                        0
+                    ],
+                    "scale": [
+                        1,
+                        1,
+                        1
+                    ]
+                }
+            },
+            "id": 2,
+            "mesh": null,
+            "name": "Point Light"
+        },
+        {
+            "components": {
+                "Camera": {
+                    "enabled": true,
+                    "far": 1000,
+                    "field of view": 50,
+                    "near": 0.1
+                },
+                "Post Process": {
+                    "bloom.enabled": false,
+                    "bloom.intensity": 0.05,
+                    "bloom.radius": 0.6,
+                    "bloom.threshold": 1,
+                    "chromatic aberration.enabled": false,
+                    "chromatic aberration.intensity": 0.5,
+                    "depth of field.enabled": false,
+                    "depth of field.f-stop": 2.8,
+                    "depth of field.focus distance": 5,
+                    "depth of field.max blur": 8,
+                    "enabled": true,
+                    "film grain.enabled": false,
+                    "film grain.intensity": 0.1,
+                    "film grain.response": 0.25,
+                    "film grain.size": 1,
+                    "fxaa.enabled": true,
+                    "vignette.enabled": false,
+                    "vignette.intensity": 0.3,
+                    "vignette.smoothness": 0.5
+                },
+                "Transform": {
+                    "position": [
+                        2.945019,
+                        1.995488,
+                        -0.7611386
+                    ],
+                    "rotation": [
+                        -27.60001,
+                        95.90018,
+                        0
+                    ],
+                    "scale": [
+                        1,
+                        1,
+                        1
+                    ]
+                }
+            },
+            "id": 3,
+            "mesh": null,
+            "name": "Camera"
+        },
+        {
+            "components": {
+                "Material": {
+                    "metallic": 0,
+                    "roughness": 0
+                },
+                "Mesh": {
+                    "color": "#b9bbc4",
+                    "visible": true
+                },
+                "Transform": {
+                    "position": [
+                        0.2,
+                        0.6,
+                        -0.45
+                    ],
+                    "rotation": [
+                        0,
+                        0,
+                        0
+                    ],
+                    "scale": [
+                        1.2,
+                        1.2,
+                        1.2
+                    ]
+                }
+            },
+            "id": 4,
+            "material": 1,
+            "mesh": "primitive:sphere",
+            "name": "Dispersive Sphere"
+        },
+        {
+            "components": {
+                "Material": {
+                    "metallic": 0,
+                    "roughness": 0.5
+                },
+                "Mesh": {
+                    "color": "#b9bbc4",
+                    "visible": true
+                },
+                "Transform": {
+                    "position": [
+                        -1.4,
+                        0.35,
+                        -0.2
+                    ],
+                    "rotation": [
+                        0,
+                        25,
+                        0
+                    ],
+                    "scale": [
+                        0.7,
+                        0.7,
+                        0.7
+                    ]
+                }
+            },
+            "id": 5,
+            "material": 2,
+            "mesh": "primitive:cube",
+            "name": "Cube"
+        }
+    ],
+    "format": "lune-scene",
+    "materials": [
+        {
+            "alphaCutoff": 0.5,
+            "alphaMode": "blend",
+            "id": 1,
+            "name": "Dispersive Glass",
+            "graph": {
+                "links": [],
+                "nodes": [
+                    {
+                        "id": 1,
+                        "position": [
+                            0,
+                            0
+                        ],
+                        "type": "output",
+                        "values": {
+                            "baseColor": [
+                                1,
+                                1,
+                                1
+                            ],
+                            "metallic": 0,
+                            "roughness": 0,
+                            "transmission": 1,
+                            "ior": 1.5,
+                            "attenuationColor": [
+                                1,
+                                1,
+                                1
+                            ],
+                            "attenuationDistance": 1,
+                            "dispersion": 2.0,
+                            "alpha": 1
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "alphaCutoff": 0.5,
+            "alphaMode": "opaque",
+            "id": 2,
+            "name": "Green",
+            "graph": {
+                "links": [],
+                "nodes": [
+                    {
+                        "id": 1,
+                        "position": [
+                            0,
+                            0
+                        ],
+                        "type": "output",
+                        "values": {
+                            "baseColor": [
+                                0.2,
+                                0.7,
+                                0.25
+                            ],
+                            "metallic": 0,
+                            "roughness": 0.5
+                        }
+                    }
+                ]
+            }
+        }
+    ],
+    "timeline": {
+        "end": 250,
+        "fps": 24,
+        "start": 1
+    },
+    "version": 1
+}

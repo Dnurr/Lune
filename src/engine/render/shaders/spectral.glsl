@@ -94,3 +94,29 @@ float spectralEval(vec3 c, float lambda)
     float x = (c.x * lambda + c.y) * lambda + c.z;
     return 0.5 + 0.5 * x * inversesqrt(1.0 + x * x);
 }
+
+// ---------------------------------------------------------------------------
+// One wavelength per path (the traced render's dispersion).
+//
+// A path that meets dispersive glass picks one wavelength, uniform over 360..830 nm, and from
+// then on carries only it. Its RGB throughput is multiplied once by the wavelength's weight:
+// the linear sRGB of that wavelength alone (lit by D65), divided by its pdf (1 / 470 nm),
+//     w(lambda) = XYZ_TO_LINEAR_SRGB * (cie.xyz * cie.w) * 470
+// so that the average over the wavelengths is white: E[w] = (1, 1, 1), and a path through
+// glass without dispersion converges to the same color as with RGB. Single wavelengths are
+// more saturated than sRGB: some channels of w are negative; they average out with the others.
+// ---------------------------------------------------------------------------
+
+// A wavelength in nm from a random number u in [0, 1): uniform over 360..830.
+float spectralSampleWavelength(float u)
+{
+    return SPECTRAL_LAMBDA_MIN + u * (SPECTRAL_LAMBDA_MAX - SPECTRAL_LAMBDA_MIN);
+}
+
+// w(lambda) above: the RGB weight of a path that carries only wavelength `lambda` (nm), sampled
+// with spectralSampleWavelength().
+vec3 spectralWavelengthWeight(float lambda)
+{
+    vec4 k = spectralCieAt(lambda);
+    return XYZ_TO_LINEAR_SRGB * (k.xyz * k.w) * (SPECTRAL_LAMBDA_MAX - SPECTRAL_LAMBDA_MIN);
+}

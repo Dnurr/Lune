@@ -10,20 +10,7 @@
 // mesh.frag: what marches the glass's back faces (ExitDistance, RefractedLight): a liquid knows
 // its thickness instead. See "Liquids (Author)" in docs/materials.md.
 
-float Cauchy(float ior, float dispersion, float lambda)
-{
-    float lambdaUm = lambda * 1e-3;
-
-    const float invLambda = 1.0 / (0.5876 * 0.5876);
-    const float invDiff   = 1.0 / (1.0 / (0.4861 * 0.4861) - 1.0 / (0.6563 * 0.6563));
-
-    float invV = dispersion * 0.05;
-
-    float b = (ior - 1.0) * invV * invDiff;
-    float a = ior - b * invLambda;
-
-    return a + b / (lambdaUm * lambdaUm);
-}
+#include "dispersion.glsl" // Cauchy(): the ior per wavelength, shared with the traced render
 
 vec3 SceneAlong(vec3 P, vec3 dir, float roughness, float travelled)
 {
