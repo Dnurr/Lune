@@ -62,6 +62,7 @@ under version control. Reading and writing are in `engine/io/sceneio.cpp`.
 | `material` | integer | Optional: the node material of its (only) material slot, by id. |
 | `materials` | array of integers | Optional, instead of `material` when the mesh has several submeshes: one id per slot, `0` = none. |
 | `animation` | array | Optional: keyframes, one object per animated property (see below). |
+| `curvePoints` | array of `[x, y, z]` | With a `Curve` component: its control points in the entity's own space, 2 to 256 (other counts keep the default curve and are reported as a warning). |
 
 ### Animation
 
@@ -128,6 +129,8 @@ like the triangle count, are derived). Current components:
 | | `vignette.enabled`, `.intensity`, `.smoothness` | boolean; numbers (default 0.3, 0.5) |
 | | `film grain.enabled`, `.intensity`, `.size`, `.response` | boolean; numbers (default 0.1, 1 pixel, 0.25: how far from the midtones the grain reaches) |
 | | `fxaa.enabled` | boolean |
+| `Curve` | `type` | `"smooth"` (centripetal Catmull-Rom through the points, default) or `"polyline"` |
+| | `closed` | boolean (default false): the last point joins the first |
 
 An entity with a `Light` component is a light. Its transform places it: a point light
 shines from its position, a directional light along its local −Y axis (straight down

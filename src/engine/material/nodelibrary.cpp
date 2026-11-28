@@ -119,6 +119,28 @@ NodeType objectNode()
     return t;
 }
 
+// A curve entity of the scene (Curve component), followed through the simulation like an
+// Object: for each particle, the curve's point nearest to `position`, the direction along the
+// curve there, how far along it that is (0 at its first point, 1 at its last) and how far the
+// particle is from it.
+NodeType curveNode()
+{
+    NodeType t;
+    t.id = QStringLiteral("curve");
+    t.title = QStringLiteral("Curve");
+    t.category = QStringLiteral("Input");
+    t.builtin = true;
+    PortDesc entity { QStringLiteral("curve"), PortType::Entity, false, false, 0.0 };
+    PortDesc position { QStringLiteral("position"), PortType::Vec3, false, true, QVector3D() };
+    position.expression = QStringLiteral("p.position.xyz");
+    t.inputs = { entity, position };
+    t.outputs = { { QStringLiteral("nearest"), PortType::Vec3, false, true, QVector3D() },
+                  { QStringLiteral("tangent"), PortType::Vec3, false, true, QVector3D() },
+                  { QStringLiteral("along"), PortType::Float, false, true, 0.0f },
+                  { QStringLiteral("distance"), PortType::Float, false, true, 0.0f } };
+    return t;
+}
+
 // The particles as a liquid (LiquidRenderer): in the chain like a force, the acceleration
 // passes through unchanged; its settings say how the particles are drawn: as one smooth
 // surface of drops instead of sprites, with a material of the scene on it (water and glass are
@@ -336,6 +358,7 @@ NodeLibrary::NodeLibrary(const QString &glslSource, Kind kind)
     if (kind == Kind::Particle) {
         m_types.push_back(sceneForcesNode());
         m_types.push_back(objectNode());
+        m_types.push_back(curveNode());
         m_types.push_back(toLiquidNode());
         m_types.push_back(particleOutputNode());
     } else {

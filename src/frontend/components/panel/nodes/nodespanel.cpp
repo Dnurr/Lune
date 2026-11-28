@@ -488,14 +488,16 @@ void NodesPanel::rebuildProperties()
         l->setSpacing(6);
         const QString port = p.name;
         if (p.type == PortType::Entity) {
-            // An entity of the scene (Object nodes): chosen from a list.
+            // An entity of the scene (Object nodes): chosen from a list. A "curve" port (the
+            // Curve node) lists the curves only.
             auto *label = new QLabel(p.name, row);
             label->setMinimumWidth(70);
             auto *choose = new QComboBox(row);
             choose->addItem(QStringLiteral("None"), 0.0);
             const double current = value.toDouble();
+            const bool curvesOnly = p.name == QLatin1String("curve");
             for (const Entity &e : m_scene->entities()) {
-                if (e.id == m_emitter)
+                if (e.id == m_emitter || (curvesOnly && !e.curve))
                     continue;
                 choose->addItem(e.name, double(e.id));
                 if (double(e.id) == current)

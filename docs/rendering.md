@@ -853,6 +853,19 @@ Entities with a **Particle Emitter** component (`ParticleEmitter` in `entity.h`)
   outside the grid) and `colliderVelocity()` how fast the collider's surface moves there.
   Open meshes (a plane) are solid behind their faces, within the grid. Editing a collider,
   or its mesh, simulates again.
+- **Curves.** Entities with a **Curve** component (`Curve` in `entity.h`: control points in
+  the entity's space, smooth or polyline, open or closed; edited in the viewport, see
+  `CurveOverlay`) are read by a graph's **Curve** nodes. `CurveMath::sample()`
+  (`engine/scene/curve.h`) turns a curve into a polyline (16 samples per segment of a
+  smooth curve: centripetal Catmull-Rom, so no loops or cusps), each sample with the
+  distance along the curve; the samples of the graph's curves go to the emitter's
+  `CurveSamples` buffer (binding 6), and each step puts where each curve is (its transform,
+  and which samples are its) in the forces buffer after the graph's objects, from
+  `Step.objects.z`. `curveNearest()` in `particles.comp` walks a curve's samples in world
+  space and gives the node's outputs: the nearest point, the unit direction along the curve
+  there, how far along (0..1) and how far away. The control points aren't animated, the
+  entity's transform is. A graph's step costs more with long curves (`CurveSampleCost` per
+  sample, in the frame budget). Editing a curve simulates again.
 - **Graphs.** An emitter can have a node graph (`ParticleEmitter::graph`, edited in the node
   editor with the emitter selected) that decides what acts on its particles: force nodes
   chained into a **Particle Output** (the acceleration). `ParticleGraph`

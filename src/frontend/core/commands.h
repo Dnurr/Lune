@@ -251,6 +251,30 @@ private:
     QElapsedTimer m_lastEdit;
 };
 
+// The control points of a curve entity (Curve::points): a point moved, added or removed.
+// Edits with the same merge key close together merge into one undo step.
+class SetCurvePointsCommand : public QUndoCommand
+{
+public:
+    SetCurvePointsCommand(Scene *scene, EntityId entity, std::vector<QVector3D> before, std::vector<QVector3D> after,
+                          const QString &text, const QString &mergeKey = QString());
+
+    void redo() override;
+    void undo() override;
+
+    int id() const override { return 8; }
+    bool mergeWith(const QUndoCommand *other) override;
+
+private:
+    void apply(const std::vector<QVector3D> &points);
+
+    Scene *m_scene;
+    EntityId m_entity;
+    std::vector<QVector3D> m_before, m_after;
+    QString m_mergeKey;
+    QElapsedTimer m_lastEdit;
+};
+
 // A material's alpha mode and cutoff. Cutoff edits close together (dragging the value)
 // merge into one undo step.
 class SetMaterialAlphaCommand : public QUndoCommand

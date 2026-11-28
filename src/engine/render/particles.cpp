@@ -11,6 +11,7 @@
 
 #include "engine/material/materialcompiler.h"
 #include "engine/render/meshsdf.h"
+#include "engine/scene/curve.h"
 #include "engine/scene/animation.h"
 #include "engine/scene/scene.h"
 
@@ -87,7 +88,7 @@ bool sameForces(const std::vector<Entity> &a, const std::vector<Entity> &b)
     if (a.size() != b.size())
         return false;
     for (size_t i = 0; i < a.size(); ++i) {
-        if (a[i].id != b[i].id || a[i].force != b[i].force || a[i].collider != b[i].collider
+        if (a[i].id != b[i].id || a[i].force != b[i].force || a[i].collider != b[i].collider || a[i].curve != b[i].curve
             || a[i].mesh != b[i].mesh || a[i].transform != b[i].transform || a[i].animation != b[i].animation)
             return false;
     }
@@ -176,7 +177,8 @@ void ParticleSystem::initialize(QRhi *rhi)
                                B::bufferLoad(2, B::ComputeStage, m_layoutStorage.get()),
                                B::bufferLoad(3, B::ComputeStage, m_layoutStorage.get()),
                                B::bufferLoad(4, B::ComputeStage, m_layoutStorage.get()),
-                               B::bufferLoad(5, B::ComputeStage, m_layoutStorage.get()) });
+                               B::bufferLoad(5, B::ComputeStage, m_layoutStorage.get()),
+                               B::bufferLoad(6, B::ComputeStage, m_layoutStorage.get()) });
     m_simLayout->create();
     m_simPipe.reset(m_rhi->newComputePipeline());
     m_simPipe->setShaderStage({ QRhiShaderStage::Compute, loadShader(QStringLiteral("particles.comp")) });
@@ -357,6 +359,7 @@ void ParticleSystem::retire(Emitter &e)
     retire(e.steps);
     retire(e.forces);
     retire(e.colliders);
+    retire(e.curveSamples);
     retire(e.simUniforms);
     retire(e.drawSrb);
     retire(e.drawUniforms);
@@ -398,7 +401,8 @@ void ParticleSystem::rebuildBindings(Emitter &e)
                             B::bufferLoad(2, B::ComputeStage, e.steps.get()),
                             B::bufferLoad(3, B::ComputeStage, e.forces.get()),
                             B::bufferLoad(4, B::ComputeStage, e.colliders.get()),
-                            B::bufferLoad(5, B::ComputeStage, m_sdf.get()) });
+                            B::bufferLoad(5, B::ComputeStage, m_sdf.get()),
+                            B::bufferLoad(6, B::ComputeStage, e.curveSamples.get()) });
     e.simSrb->create();
 }
 
@@ -532,6 +536,38 @@ void ParticleSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float s
                     linkedReference.push_back(at(*o, timeline.start));
             }
         }
+        // The graph's curves: their samples (the control points aren't animated: the curve as
+        // it is at the first frame), and which part of the samples buffer each has.
+        struct CurveSlot
+        {
+            const Entity *entity = nullptr;
+            quint32 first = 0, count = 0;
+            float length = 0.0f;
+            bool closed = false;
+        };
+        std::vector<CurveSlot> curveSlots;
+        QByteArray curveData;
+        if (e.pipeline) {
+            for (quint64 id : e.graph.curves) {
+                CurveSlot slot;
+                const Entity *c = id ? scene->entity(EntityId(id)) : nullptr;
+                if (c && c->curve) {
+                    const Entity first = at(*c, timeline.start);
+                    linkedReference.push_back(first);
+                    const std::vector<CurveMath::Sample> samples = CurveMath::sample(*first.curve);
+                    slot.entity = c;
+                    slot.first = quint32(curveData.size() / 16);
+                    slot.count = quint32(samples.size());
+                    slot.length = samples.empty() ? 0.0f : samples.back().length;
+                    slot.closed = first.curve->closed;
+                    for (const CurveMath::Sample &k : samples) {
+                        const float v[4] = { k.position.x(), k.position.y(), k.position.z(), k.length };
+                        curveData.append(reinterpret_cast<const char *>(v), sizeof(v));
+                    }
+                }
+                curveSlots.push_back(slot);
+            }
+        }
         const int capacity = qMax(1, entity.emitter->maxParticles);
         if (!e.particles || e.capacity != capacity) {
             e.capacity = capacity;
@@ -564,7 +600,22 @@ void ParticleSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float s
                                                quint32(e.colliderCapacity) * kColliderSize));
             e.colliders->create();
         }
-        if (!e.simSrb || e.srbPipeline != (e.pipeline ? e.pipeline : m_simPipe.get()) || e.sdfGeneration != m_sdfGeneration)
+        bool rebind = false;
+        if (!e.curveSamples || quint32(curveData.size()) > e.curveSamples->size()) {
+            retire(e.curveSamples);
+            e.curveSamples.reset(m_rhi->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer,
+                                                  qMax(quint32(curveData.size()), 16u)));
+            e.curveSamples->create();
+            e.curveData.clear();
+            rebind = true;
+        }
+        if (curveData != e.curveData) {
+            e.curveData = curveData;
+            if (!curveData.isEmpty())
+                rub->uploadStaticBuffer(e.curveSamples.get(), 0, quint32(curveData.size()), curveData.constData());
+        }
+        if (rebind || !e.simSrb || e.srbPipeline != (e.pipeline ? e.pipeline : m_simPipe.get())
+            || e.sdfGeneration != m_sdfGeneration)
             rebuildBindings(e);
         if (!sameSimulation(reference, e.reference) || !sameForces(linkedReference, e.forceReference)
             || target < e.stepsDone) {
@@ -589,9 +640,11 @@ void ParticleSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float s
         }
 
         // At least one step, so every emitter keeps moving; at most what the budget left allows.
-        const int affordable = int(qBound(1.0, budget / (double(capacity) * stepCost), double(MaxStepsPerFrame)));
+        // Each Curve node walks its curve's samples for every particle.
+        const double emitterCost = stepCost + double(curveData.size() / 16) * CurveSampleCost;
+        const int affordable = int(qBound(1.0, budget / (double(capacity) * emitterCost), double(MaxStepsPerFrame)));
         const int count = qMin(target - e.stepsDone, affordable);
-        budget = qMax(0.0, budget - double(qMax(count, 0)) * double(capacity) * stepCost);
+        budget = qMax(0.0, budget - double(qMax(count, 0)) * double(capacity) * emitterCost);
         if (count > 0) {
             if (target - e.stepsDone > count)
                 m_pending = true;
@@ -648,7 +701,21 @@ void ParticleSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float s
                     std::memcpy(r, m.constData(), 64);
                     ++forceCount;
                 }
-                const quint32 objectRange[4] = { firstObject, quint32(forceCount) - firstObject, 0, 0 };
+                const quint32 objectCount = quint32(forceCount) - firstObject;
+                // The graph's curves: where each is during this step, and its samples.
+                const quint32 firstCurve = quint32(forceCount);
+                for (const CurveSlot &c : curveSlots) {
+                    forces.resize(qsizetype(forceCount + 1) * kForceSize, '\0');
+                    float *r = reinterpret_cast<float *>(forces.data() + qsizetype(forceCount) * kForceSize);
+                    const QMatrix4x4 m = c.entity ? at(*c.entity, timeline.start + k).transform.matrix() : QMatrix4x4();
+                    std::memcpy(r, m.constData(), 64);
+                    r[16] = float(c.first); // params0: first sample, count, length, closed
+                    r[17] = float(c.count);
+                    r[18] = c.length;
+                    r[19] = c.closed ? 1.0f : 0.0f;
+                    ++forceCount;
+                }
+                const quint32 objectRange[4] = { firstObject, objectCount, firstCurve, 0 };
                 std::memcpy(v + 48, objectRange, sizeof(objectRange));
                 // The colliders: where they are when the step ends (the frame that shows its
                 // result), and where they were when it began.

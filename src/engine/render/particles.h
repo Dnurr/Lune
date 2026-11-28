@@ -55,6 +55,11 @@ struct Grid;
 // they are at the step's end and start, in the emitter's colliders buffer (Step.colliders).
 // After each step the shader's collide() hands every live particle to each collider's
 // collideParticle(). Editing a collider, or its mesh, simulates again.
+//
+// Curves: a graph's Curve nodes name curve entities. Their samples (CurveMath) go to the
+// emitter's curve samples buffer, and each step lists where each curve is after the graph's
+// objects (Step.objects.z); curveNearest() in particles.comp walks them. Editing a curve
+// (its points too) simulates again.
 class ParticleSystem
 {
 public:
@@ -67,6 +72,7 @@ public:
     static constexpr double FrameBudget = 4.0e6;
     static constexpr double NoiseForceCost = 10.0;
     static constexpr double ColliderCost = 4.0; // a collider's distance field: 7 trilinear lookups
+    static constexpr double CurveSampleCost = 0.1; // a Curve node's walk, per sample of its curve
 
     void initialize(QRhi *rhi);
     // Pipelines for drawing into the scene pass.
@@ -144,6 +150,8 @@ private:
         std::unique_ptr<QRhiBuffer> colliders;     // colliderCapacity collider records, grows when needed
         int colliderCapacity = 0;
         quint64 sdfGeneration = 0;                 // the m_sdf simSrb binds
+        std::unique_ptr<QRhiBuffer> curveSamples;  // the graph's curves as polylines, grows when needed
+        QByteArray curveData;                      // what's in it
         std::unique_ptr<QRhiBuffer> simUniforms;
         std::unique_ptr<QRhiShaderResourceBindings> simSrb;
         std::unique_ptr<QRhiBuffer> drawUniforms;  // DrawBuf: the camera, and this emitter's softness

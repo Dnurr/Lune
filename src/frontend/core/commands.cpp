@@ -426,6 +426,48 @@ bool SetEmitterGraphCommand::mergeWith(const QUndoCommand *other)
     return true;
 }
 
+SetCurvePointsCommand::SetCurvePointsCommand(Scene *scene, EntityId entity, std::vector<QVector3D> before,
+                                             std::vector<QVector3D> after, const QString &text, const QString &mergeKey)
+    : m_scene(scene)
+    , m_entity(entity)
+    , m_before(std::move(before))
+    , m_after(std::move(after))
+    , m_mergeKey(mergeKey)
+{
+    setText(text);
+    m_lastEdit.start();
+}
+
+void SetCurvePointsCommand::apply(const std::vector<QVector3D> &points)
+{
+    m_scene->modifyEntity(m_entity, [&points](Entity &e) {
+        if (e.curve)
+            e.curve->points = points;
+    });
+}
+
+void SetCurvePointsCommand::redo()
+{
+    apply(m_after);
+}
+
+void SetCurvePointsCommand::undo()
+{
+    apply(m_before);
+}
+
+bool SetCurvePointsCommand::mergeWith(const QUndoCommand *other)
+{
+    const auto *o = static_cast<const SetCurvePointsCommand *>(other);
+    if (m_mergeKey.isEmpty() || o->m_mergeKey != m_mergeKey || o->m_entity != m_entity
+        || m_lastEdit.elapsed() > kMergeWindowMs)
+        return false;
+    m_after = o->m_after;
+    m_lastEdit.restart();
+    setObsolete(m_after == m_before);
+    return true;
+}
+
 SetMaterialAlphaCommand::SetMaterialAlphaCommand(Scene *scene, MaterialId material, AlphaMode mode, float cutoff)
     : m_scene(scene)
     , m_material(material)

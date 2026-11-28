@@ -22,6 +22,9 @@
 //                  emitter without a graph behaves as before graphs)
 //   Object         an entity of the scene, followed through the simulation: its position and
 //                  axes at each step, to put a force on it (e.g. a vortex around a moving object)
+//   Curve          a curve entity, followed like an Object: per particle, the curve's nearest
+//                  point, the direction along it there, how far along (0..1) and how far away
+//                  (curveNearest() in particles.comp, over the curve's samples)
 //   To Liquid      in the chain like a force (the acceleration passes through): the particles
 //                  are drawn as a liquid, one smooth surface of drops (LiquidRenderer) with a
 //                  material of the scene on it, as a mesh would have (Liquid below). Settings,
@@ -46,6 +49,7 @@ namespace ParticleGraph
 {
 constexpr int MaxParams = 32;  // must match MAX_GRAPH_PARAMS in particles.comp
 constexpr int MaxObjects = 8;
+constexpr int MaxCurves = 8;
 inline const QString BeginMarker = QStringLiteral("//@graph-begin");
 inline const QString EndMarker = QStringLiteral("//@graph-end");
 
@@ -65,6 +69,7 @@ struct Compiled
     QString code;                       // replaces the default graphAcceleration(); empty on error
     std::vector<MaterialParam> params;  // graphParams[i] <- params[i]
     std::vector<quint64> objects;       // object slot i <- this entity (0: none, identity)
+    std::vector<quint64> curves;        // curve slot i <- this curve entity (0: none, no samples)
     Liquid liquid;                      // To Liquid's settings (enabled: there is one)
     QString error;
 

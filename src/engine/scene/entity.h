@@ -237,6 +237,29 @@ struct ParticleCollider
     bool operator==(const ParticleCollider &) const = default;
 };
 
+// A path in space (engine/scene/curve.h): control points in the entity's own space, so the
+// curve moves, turns and scales with the entity (and follows its animation). Particle graphs
+// read it through the Curve node (the nearest point, the direction along it), e.g. to make
+// particles follow it.
+//
+//   Smooth    passes through every point (a centripetal Catmull-Rom spline: no loops or cusps)
+//   Polyline  straight lines between the points
+struct Curve
+{
+    enum Type
+    {
+        Smooth = 0,
+        Polyline = 1,
+    };
+    static constexpr int MaxPoints = 256;
+
+    std::vector<QVector3D> points { { -1.5f, 0.0f, 0.0f }, { -0.5f, 0.5f, 0.0f }, { 0.5f, -0.5f, 0.0f }, { 1.5f, 0.0f, 0.0f } };
+    Type type = Smooth;
+    bool closed = false; // the last point joins the first
+
+    bool operator==(const Curve &) const = default;
+};
+
 // A box of gas simulated on a grid (engine/render/fluids.h): smoke, fire, dust. The box is
 // centered on the entity and `size` world units along its local axes (it turns with the
 // entity; the entity's scale is ignored). The grid has `resolution` voxels along the box's
@@ -358,6 +381,7 @@ struct Entity
     std::optional<FluidVolume> fluid;       // set = this entity is a box of simulated gas
     std::optional<FluidSource> fluidSource; // set = this entity adds gas to the volumes it's in
     std::optional<ParticleCollider> collider; // set = particles bounce off this entity's mesh
+    std::optional<Curve> curve;             // set = this entity is a path (control points)
 
     // Keyframes of its properties (engine/scene/animation.h), one track per animated property.
     std::vector<AnimationTrack> animation;

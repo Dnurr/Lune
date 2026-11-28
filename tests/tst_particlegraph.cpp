@@ -99,6 +99,25 @@ private slots:
         QVERIFY2(bakeError(c).isEmpty(), qPrintable(bakeError(c)));
     }
 
+    void curveNodeFeedsFollowCurve()
+    {
+        // Scene Forces -> Follow Curve -> Output, the curve's outputs into Follow Curve.
+        const NodeLibrary lib(readSource("particle_nodes.glsl"), NodeLibrary::Kind::Particle);
+        NodeGraph g = ParticleGraph::defaultGraph();
+        const int follow = g.addNode("follow_curve", {});
+        QVERIFY(g.connect(1, "result", follow, "acceleration"));
+        QVERIFY(g.connect(follow, "result", 2, "acceleration"));
+        const int curve = g.addNode("curve", {});
+        g.node(curve)->values["curve"] = 7.0;
+        for (const char *port : { "nearest", "tangent", "distance" })
+            QVERIFY(g.connect(curve, port, follow, port));
+        const ParticleGraph::Compiled c = ParticleGraph::compile(g, lib);
+        QVERIFY2(c.ok(), qPrintable(c.error));
+        QCOMPARE(c.curves, std::vector<quint64> { 7 });
+        QVERIFY(c.code.contains("curveNearest(s.objects.z + 0u, (p.position.xyz)"));
+        QVERIFY2(bakeError(c).isEmpty(), qPrintable(bakeError(c)));
+    }
+
     void withoutOutputFails()
     {
         const NodeLibrary lib(readSource("particle_nodes.glsl"), NodeLibrary::Kind::Particle);

@@ -46,7 +46,8 @@ struct Step
     vec4  startColor; // rgb = linear color x intensity, a = opacity, at birth
     vec4  endColor;   // the same at death
     uvec4 forces;     // this step's records in forces[]: x = first, y = count
-    uvec4 objects;    // the transforms of the graph's Object nodes in forces[]: x = first, y = count
+    uvec4 objects;    // the transforms of the graph's Object nodes in forces[]: x = first, y = count;
+                      // z = the first of its Curve nodes' records (see curveNearest())
     uvec4 colliders;  // this step's records in colliders[]: x = first, y = count
 };
 layout(std430, binding = 2) readonly buffer Steps { Step steps[]; };
@@ -397,6 +398,54 @@ vec3 colliderVelocity(Collider c, vec3 x, float dt)
     vec3 q = (c.toLocal * vec4(x, 1.0)).xyz;
     vec3 before = (c.toWorldBefore * vec4(q, 1.0)).xyz;
     return (x - before) / max(dt, 1e-6);
+}
+
+// --- Curves (Claude) -----------------------------------------------------------------
+
+// Every curve the graph's Curve nodes use, as polylines (CurveMath::sample on the CPU): xyz =
+// a point in the curve's own space, w = the distance along the curve to it. Each step's
+// records in forces[] (from s.objects.z, one per Curve node) say where each curve is then
+// (transform) and which samples are its (params0: x = first, y = count, z = length, w = closed).
+layout(std430, binding = 6) readonly buffer CurveSamples { vec4 curveSamples[]; };
+
+// The Curve node: for world point `x`, the nearest point of the curve in forces[record], the
+// unit direction along the curve there (from its first point toward its last), how far along
+// (0..1 of its length) and how far from it (world units). A curve without samples (no curve
+// chosen) gives x itself, +X, 0 and 0.
+void curveNearest(uint record, vec3 x, out vec3 nearest, out vec3 tangent, out float along, out float dist)
+{
+    nearest = x;
+    tangent = vec3(1.0, 0.0, 0.0);
+    along = 0.0;
+    dist = 0.0;
+    Force c = forces[record];
+    uint first = uint(c.params0.x), count = uint(c.params0.y);
+    if (count < 2u)
+        return;
+    float best = 1e30, bestLength = 0.0;
+    vec3 a = (c.transform * vec4(curveSamples[first].xyz, 1.0)).xyz;
+    float lengthA = curveSamples[first].w;
+    for (uint i = 1u; i < count; ++i) {
+        vec4 sb = curveSamples[first + i];
+        vec3 b = (c.transform * vec4(sb.xyz, 1.0)).xyz;
+        vec3 ab = b - a;
+        float len2 = dot(ab, ab);
+        if (len2 > 0.0) {
+            float u = clamp(dot(x - a, ab) / len2, 0.0, 1.0);
+            vec3 q = a + ab * u;
+            float d2 = dot(x - q, x - q);
+            if (d2 < best) {
+                best = d2;
+                nearest = q;
+                tangent = ab * inversesqrt(len2);
+                bestLength = mix(lengthA, sb.w, u);
+            }
+        }
+        a = b;
+        lengthA = sb.w;
+    }
+    along = c.params0.z > 0.0 ? bestLength / c.params0.z : 0.0;
+    dist = sqrt(best);
 }
 
 // Every collider of step `s` on a live particle that `dt` seconds of motion took from `previous`.

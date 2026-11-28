@@ -702,6 +702,44 @@ ComponentDesc colliderComponent()
     c.canAdd = [](const Entity &e) { return e.mesh != nullptr; };
     return c;
 }
+// The points themselves are edited in the viewport and saved apart ("curvePoints" in
+// sceneio.cpp): only their count shows here.
+ComponentDesc curveComponent()
+{
+    PropertyDesc type { QStringLiteral("type"), PropertyType::Enum };
+    type.options = { QStringLiteral("smooth"), QStringLiteral("polyline") };
+    PropertyDesc points { QStringLiteral("points"), PropertyType::Float, 1.0, 0.0, 1e6 };
+    points.readOnly = true;
+    ComponentDesc c;
+    c.name = QStringLiteral("Curve");
+    c.properties = { type, { QStringLiteral("closed"), PropertyType::Bool }, points };
+    c.present = [](const Entity &e) { return e.curve.has_value(); };
+    c.get = [](const Entity &e, int i) -> QVariant {
+        if (!e.curve)
+            return {};
+        switch (i) {
+        case 0: return int(e.curve->type);
+        case 1: return e.curve->closed;
+        case 2: return double(e.curve->points.size());
+        }
+        return {};
+    };
+    c.set = [](Entity &e, int i, const QVariant &v) {
+        if (!e.curve)
+            return;
+        switch (i) {
+        case 0: e.curve->type = Curve::Type(qBound(0, v.toInt(), 1)); break;
+        case 1: e.curve->closed = v.toBool(); break;
+        }
+    };
+    c.add = [](Entity &e) {
+        if (!e.curve)
+            e.curve = Curve {};
+    };
+    c.remove = [](Entity &e) { e.curve.reset(); };
+    c.canAdd = [](const Entity &e) { return !e.light && !e.environment && !e.camera; };
+    return c;
+}
 } // namespace
 
 const std::vector<ComponentDesc> &components()
@@ -709,6 +747,6 @@ const std::vector<ComponentDesc> &components()
     static const std::vector<ComponentDesc> all = { transformComponent(), meshComponent(), materialComponent(), lightComponent(),
                                                     environmentComponent(), cameraComponent(), postProcessComponent(),
                                                     emitterComponent(), forceComponent(), fluidVolumeComponent(),
-                                                    fluidSourceComponent(), colliderComponent() };
+                                                    fluidSourceComponent(), colliderComponent(), curveComponent() };
     return all;
 }

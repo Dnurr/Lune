@@ -201,6 +201,12 @@ bool save(const Scene &scene, const QString &path, const QJsonObject &editorStat
             je["animation"] = animation;
         if (e.emitter && !e.emitter->graph.nodes.empty())
             je["particleGraph"] = e.emitter->graph.toJson();
+        if (e.curve) {
+            QJsonArray points;
+            for (const QVector3D &p : e.curve->points)
+                points.append(QJsonArray { p.x(), p.y(), p.z() });
+            je["curvePoints"] = points;
+        }
         entities.append(je);
     }
 
@@ -344,6 +350,18 @@ bool load(Scene &scene, const QString &path, QJsonObject *editorState, QStringLi
 
         if (e.emitter && je["particleGraph"].isObject())
             e.emitter->graph = NodeGraph::fromJson(je["particleGraph"].toObject());
+        if (e.curve && je["curvePoints"].isArray()) {
+            std::vector<QVector3D> points;
+            for (const QJsonValue &v : je["curvePoints"].toArray()) {
+                const QJsonArray a = v.toArray();
+                if (a.size() == 3)
+                    points.emplace_back(float(a[0].toDouble()), float(a[1].toDouble()), float(a[2].toDouble()));
+            }
+            if (points.size() >= 2 && int(points.size()) <= Curve::MaxPoints)
+                e.curve->points = points;
+            else
+                warn(QStringLiteral("%1: invalid curve points").arg(e.name));
+        }
 
         for (const QJsonValue &tv : je["animation"].toArray()) {
             const QJsonObject jt = tv.toObject();

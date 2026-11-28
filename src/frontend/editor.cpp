@@ -374,6 +374,13 @@ void Editor::createMenus()
         e.emitter = ParticleEmitter {};
         m_undo->push(new AddEntityCommand(m_scene, m_selection, e));
     });
+    m_addMenu->addAction("Curve", this, [this] {
+        Entity e;
+        e.name = m_scene->uniqueName(QStringLiteral("Curve"));
+        e.curve = Curve {};
+        e.transform.position = QVector3D(0.0f, 1.0f, 0.0f);
+        m_undo->push(new AddEntityCommand(m_scene, m_selection, e));
+    });
     m_addMenu->addAction("Fluid Volume", this, [this] {
         Entity e;
         e.name = m_scene->uniqueName(QStringLiteral("Fluid"));

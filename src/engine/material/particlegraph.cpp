@@ -8,6 +8,7 @@ Compiled compile(const NodeGraph &graph, const NodeLibrary &library)
 {
     Compiled result;
     std::vector<quint64> objects;
+    std::vector<quint64> curves;
     Liquid liquid;
     // Built-in nodes: their statements.
     const BuiltinNode builtin = [&](const GraphNode &node, const NodeType &type,
@@ -47,6 +48,17 @@ Compiled compile(const NodeGraph &graph, const NodeLibrary &library)
                 .arg(slot)
                 .arg(var("position"), var("axis"), var("forward"), var("right"));
         }
+        if (type.id == QLatin1String("curve")) {
+            const int slot = int(curves.size());
+            const double id = node.values.value(QStringLiteral("curve")).toDouble();
+            curves.push_back(id > 0.0 ? quint64(std::llround(id)) : 0);
+            return QStringLiteral("    vec3 %1, %2;\n"
+                                  "    float %3, %4;\n"
+                                  "    curveNearest(s.objects.z + %5u, %6, %1, %2, %3, %4);\n")
+                .arg(var("nearest"), var("tangent"), var("along"), var("distance"))
+                .arg(slot)
+                .arg(input(*type.input(QStringLiteral("position"))));
+        }
         return QString();
     };
     const GraphCode g = MaterialCompiler::generate(graph, library, QStringLiteral("graphParams"), QStringLiteral("graphTexture"),
@@ -67,8 +79,13 @@ Compiled compile(const NodeGraph &graph, const NodeLibrary &library)
         result.error = QStringLiteral("Too many Object nodes (%1, at most %2).").arg(objects.size()).arg(MaxObjects);
         return result;
     }
+    if (int(curves.size()) > MaxCurves) {
+        result.error = QStringLiteral("Too many Curve nodes (%1, at most %2).").arg(curves.size()).arg(MaxCurves);
+        return result;
+    }
     result.params = g.params;
     result.objects = objects;
+    result.curves = curves;
     result.liquid = liquid;
     result.code = QStringLiteral("// Generated from the emitter's node graph.\n") + library.source()
         + QStringLiteral("\nvec3 graphAcceleration(Particle p, Step s, float time)\n{\n") + g.body

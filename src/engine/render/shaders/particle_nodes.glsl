@@ -124,3 +124,27 @@ void node_scale(vec3 value, float factor, out vec3 result)
 {
     result = value * factor;
 }
+
+// Particles flowing along a curve: link nearest, tangent and distance from a Curve node.
+// `speed` along the curve (units / s, toward its last point; negative: backwards), `pull`
+// toward the curve (units / s^2) for particles farther than `radius` from it (a tube they move
+// in freely), `drag`: how quickly the velocity turns to the curve's.
+// The stub gives back the acceleration unchanged.
+// @node Follow Curve (Forces)
+// @param acceleration 0 0 0
+// @param position expr(p.position.xyz)
+// @param velocity expr(p.velocity.xyz)
+// @param nearest 0 0 0
+// @param tangent 1 0 0
+// @param distance 0
+// @param speed 2
+// @param pull 5
+// @param radius 0.2
+// @param drag 2 range(0, 20)
+void node_follow_curve(vec3 acceleration, vec3 position, vec3 velocity, vec3 nearest, vec3 tangent, float distance, float speed,
+                       float pull, float radius, float drag, out vec3 result)
+{
+    // TODO (Author): steer the velocity toward tangent * speed (like the Wind node's drag), and
+    // pull toward `nearest` when `distance` > `radius`, harder the farther out.
+    result = acceleration;
+}

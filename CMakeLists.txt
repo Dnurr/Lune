@@ -39,6 +39,7 @@ add_library(lune_engine STATIC
     src/engine/scene/scene.cpp
     src/engine/scene/animation.cpp
     src/engine/scene/components.cpp
+    src/engine/scene/curve.cpp
     src/engine/scene/primitives.cpp
     src/engine/scene/picking.cpp
     src/engine/material/nodegraph.cpp
@@ -100,6 +101,7 @@ add_library(lune_editor_core STATIC
     src/frontend/components/viewport/gizmo.cpp
     src/frontend/components/viewport/overlaydraw.cpp
     src/frontend/components/viewport/lighticons.cpp
+    src/frontend/components/viewport/curveoverlay.cpp
 )
 target_link_libraries(lune_editor_core PUBLIC lune_engine)
 

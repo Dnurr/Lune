@@ -184,6 +184,15 @@ private:
     QRectF cameraFrame() const;
     // Aspect of the camera icons' frustums: the render's.
     float iconAspect() const;
+    // Curve editing: the selected entity if it's a curve, and its selected control point
+    // (-1: none, or the point is gone); the gizmo's transform for that point (world position,
+    // the entity's rotation).
+    const Entity *selectedCurve() const;
+    int curvePoint() const;
+    Transform curvePointTransform(const Entity &e, int point) const;
+    // Mouse press on the selected curve: a point picked, or one added (Ctrl: on the line, or
+    // past the end). True if it handled the press.
+    bool pressOnCurve(const QPointF &pos, bool ctrl);
 
     Renderer m_renderer;
     OrbitCamera m_camera; // drawn (also used by picking and the gizmo: what you see)
@@ -195,6 +204,10 @@ private:
     Scene *m_scene = nullptr;
     Selection *m_selection = nullptr;
     QUndoStack *m_undo = nullptr;
+
+    EntityId m_curveEntity = InvalidEntity; // the curve m_curvePoint belongs to
+    int m_curvePoint = -1;
+    std::vector<QVector3D> m_curveDragBefore; // the points when the gizmo drag on one began
 
     Qt::MouseButton m_dragButton = Qt::NoButton; // camera drag
     QPoint m_lastMouse;

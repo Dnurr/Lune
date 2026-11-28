@@ -19,6 +19,8 @@
 #include "frontend/core/commands.h"
 #include "frontend/core/displaysettings.h"
 #include "frontend/core/selection.h"
+#include "curveoverlay.h"
+#include "engine/scene/curve.h"
 #include "lighticons.h"
 #include "overlaydraw.h"
 #include "statsoverlay.h"
@@ -72,6 +74,10 @@ void Viewport::setEditorContext(Scene *scene, Selection *selection, QUndoStack *
     connect(m_selection, &Selection::changed, this, [this] {
         if (m_gizmo.isDragging()) {
             m_gizmo.endDrag(); // the dragged entity went away (e.g. undo during the drag)
+        }
+        if (m_selection->current() != m_curveEntity) { // another entity: no point of it selected
+            m_curveEntity = m_selection->current();
+            m_curvePoint = -1;
         }
         m_gizmo.setHovered(Gizmo::None);
         redraw();
@@ -282,6 +288,9 @@ void Viewport::render(QRhiCommandBuffer *cb)
     if (m_scene && m_overlays)
         LightIcons::append(*m_scene, m_camera, QSizeF(size()), m_selection ? m_selection->current() : InvalidEntity,
                            iconAspect(), lookingThrough ? lookingThrough->id : InvalidEntity, overlay);
+    if (m_scene && m_overlays)
+        CurveOverlay::append(*m_scene, m_camera, QSizeF(size()), m_selection ? m_selection->current() : InvalidEntity,
+                             curvePoint(), overlay);
     if (layoutGizmo()) // after the icons: drawn on top of them
         m_gizmo.appendGeometry(overlay);
     m_renderer.setOverlay(std::move(overlay), float(devicePixelRatio()));
@@ -352,8 +361,91 @@ bool Viewport::layoutGizmo()
     const Entity *e = m_scene->entity(m_selection->current());
     if (!e)
         return false;
+    if (const int point = curvePoint(); point >= 0) {
+        // A curve's point: moved only (rotating or scaling a point means nothing).
+        if (m_gizmo.mode() != Gizmo::Mode::Translate)
+            return false;
+        m_gizmo.layout(m_camera, QSizeF(size()), curvePointTransform(*e, point));
+        return m_gizmo.isVisible();
+    }
     m_gizmo.layout(m_camera, QSizeF(size()), e->transform);
     return m_gizmo.isVisible();
+}
+
+const Entity *Viewport::selectedCurve() const
+{
+    if (!m_scene || !m_selection)
+        return nullptr;
+    const Entity *e = m_scene->entity(m_selection->current());
+    return e && e->curve ? e : nullptr;
+}
+
+int Viewport::curvePoint() const
+{
+    const Entity *e = selectedCurve();
+    if (!e || e->id != m_curveEntity || m_curvePoint < 0 || m_curvePoint >= int(e->curve->points.size()))
+        return -1;
+    return m_curvePoint;
+}
+
+Transform Viewport::curvePointTransform(const Entity &e, int point) const
+{
+    Transform t = e.transform;
+    t.position = e.transform.matrix().map(e.curve->points[size_t(point)]);
+    return t;
+}
+
+bool Viewport::pressOnCurve(const QPointF &pos, bool ctrl)
+{
+    const Entity *e = selectedCurve();
+    if (!e || !m_overlays)
+        return false;
+    const QSizeF view(size());
+    if (!ctrl) {
+        const int point = CurveOverlay::hitPoint(*e, m_camera, view, pos);
+        if (point < 0)
+            return false;
+        m_curveEntity = e->id;
+        m_curvePoint = point;
+        redraw();
+        return true;
+    }
+    // Ctrl+click: a new point, on the line where clicked, or else past the last point (on the
+    // plane through it facing the view, under the mouse).
+    std::vector<QVector3D> points = e->curve->points;
+    if (int(points.size()) >= Curve::MaxPoints)
+        return true;
+    int segment = 0;
+    QVector3D local;
+    int index = 0;
+    if (CurveOverlay::hitSegment(*e, m_camera, view, pos, &segment, &local)) {
+        index = segment + 1;
+    } else {
+        const QMatrix4x4 m = e->transform.matrix();
+        bool invertible = false;
+        const QMatrix4x4 toLocal = m.inverted(&invertible);
+        if (!invertible)
+            return true;
+        const QVector3D last = m.map(points.back());
+        QVector3D origin, direction;
+        m_camera.screenRay(pos, view, &origin, &direction);
+        const QVector3D normal = (m_camera.eye() - last).normalized();
+        const float denom = QVector3D::dotProduct(direction, normal);
+        if (std::abs(denom) < 1e-6f)
+            return true;
+        const float t = QVector3D::dotProduct(last - origin, normal) / denom;
+        if (t <= 0.0f)
+            return true;
+        local = toLocal.map(origin + direction * t);
+        index = int(points.size());
+    }
+    const std::vector<QVector3D> before = points;
+    points.insert(points.begin() + index, local);
+    m_undo->push(new SetCurvePointsCommand(m_scene, e->id, before, points, QStringLiteral("Add Curve Point")));
+    m_curveEntity = e->id;
+    m_curvePoint = index;
+    redraw();
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -398,7 +490,15 @@ void Viewport::mousePressEvent(QMouseEvent *event)
 
     // Right click while dragging the gizmo: cancel, put the transform back.
     if (m_gizmo.isDragging() && event->button() == Qt::RightButton) {
-        m_scene->setTransform(m_selection->current(), m_gizmo.dragStart());
+        if (curvePoint() >= 0) {
+            const std::vector<QVector3D> before = m_curveDragBefore;
+            m_scene->modifyEntity(m_selection->current(), [&before](Entity &e) {
+                if (e.curve)
+                    e.curve->points = before;
+            });
+        } else {
+            m_scene->setTransform(m_selection->current(), m_gizmo.dragStart());
+        }
         m_gizmo.endDrag();
         redraw();
         event->accept();
@@ -410,11 +510,22 @@ void Viewport::mousePressEvent(QMouseEvent *event)
         if (layoutGizmo()) {
             const int handle = m_gizmo.hitTest(pos);
             if (handle != Gizmo::None) {
-                m_gizmo.beginDrag(handle, pos, m_scene->entity(m_selection->current())->transform);
+                const Entity *e = m_scene->entity(m_selection->current());
+                if (const int point = curvePoint(); point >= 0) {
+                    m_curveDragBefore = e->curve->points;
+                    m_gizmo.beginDrag(handle, pos, curvePointTransform(*e, point));
+                } else {
+                    m_gizmo.beginDrag(handle, pos, e->transform);
+                }
                 redraw();
                 event->accept();
                 return;
             }
+        }
+        // The selected curve's points (picked, or added with Ctrl).
+        if (pressOnCurve(pos, event->modifiers() & Qt::ControlModifier)) {
+            event->accept();
+            return;
         }
         // Light icons sit on top of the scene, so they are tested before the meshes.
         const Entity *lookingThrough = m_cameraView ? m_scene->sceneCamera() : nullptr;
@@ -423,6 +534,14 @@ void Viewport::mousePressEvent(QMouseEvent *event)
                                           : InvalidEntity;
         if (light) {
             m_selection->select(light);
+            event->accept();
+            return;
+        }
+        const EntityId curve = m_overlays ? CurveOverlay::hitTest(*m_scene, m_camera, QSizeF(size()), pos) : InvalidEntity;
+        if (curve) {
+            m_selection->select(curve);
+            m_curvePoint = -1; // the curve itself (clicking its line again leaves the point)
+            redraw();
             event->accept();
             return;
         }
@@ -460,7 +579,17 @@ void Viewport::mouseMoveEvent(QMouseEvent *event)
 
     if (m_gizmo.isDragging()) {
         // Live preview: the scene is changed directly, the undo step is pushed on release.
-        m_scene->setTransform(m_selection->current(), m_gizmo.dragTo(pos));
+        if (const int point = curvePoint(); point >= 0) {
+            const QVector3D world = m_gizmo.dragTo(pos).position;
+            m_scene->modifyEntity(m_selection->current(), [point, world](Entity &e) {
+                bool invertible = false;
+                const QMatrix4x4 toLocal = e.transform.matrix().inverted(&invertible);
+                if (e.curve && invertible && point < int(e.curve->points.size()))
+                    e.curve->points[size_t(point)] = toLocal.map(world);
+            });
+        } else {
+            m_scene->setTransform(m_selection->current(), m_gizmo.dragTo(pos));
+        }
         event->accept();
         return;
     }
@@ -510,7 +639,11 @@ void Viewport::mouseReleaseEvent(QMouseEvent *event)
         const Transform start = m_gizmo.dragStart();
         const TransformField field = m_gizmo.field();
         m_gizmo.endDrag();
-        if (const Entity *e = m_scene->entity(id); e && !(e->transform == start))
+        if (const Entity *e = m_scene->entity(id); e && e->curve && curvePoint() >= 0) {
+            if (e->curve->points != m_curveDragBefore)
+                m_undo->push(new SetCurvePointsCommand(m_scene, id, m_curveDragBefore, e->curve->points,
+                                                       QStringLiteral("Move Curve Point")));
+        } else if (e && !(e->transform == start))
             m_undo->push(new SetTransformCommand(m_scene, id, start, e->transform, field));
         redraw();
         event->accept();
@@ -683,11 +816,32 @@ bool Viewport::event(QEvent *event)
             return true;
         }
     }
+    // With a curve's point selected, Delete removes the point, not the entity.
+    if (event->type() == QEvent::ShortcutOverride && curvePoint() >= 0) {
+        auto *key = static_cast<QKeyEvent *>(event);
+        if (key->key() == Qt::Key_Delete || key->key() == Qt::Key_Backspace) {
+            event->accept();
+            return true;
+        }
+    }
     return QRhiWidget::event(event);
 }
 
 void Viewport::keyPressEvent(QKeyEvent *event)
 {
+    if ((event->key() == Qt::Key_Delete || event->key() == Qt::Key_Backspace) && curvePoint() >= 0) {
+        const Entity *e = selectedCurve();
+        if (e->curve->points.size() > 2) { // a curve keeps two points
+            std::vector<QVector3D> points = e->curve->points;
+            const std::vector<QVector3D> before = points;
+            points.erase(points.begin() + m_curvePoint);
+            m_undo->push(new SetCurvePointsCommand(m_scene, e->id, before, points, QStringLiteral("Delete Curve Point")));
+            m_curvePoint = qMin(m_curvePoint, int(points.size()) - 1);
+            redraw();
+        }
+        event->accept();
+        return;
+    }
     if (m_flying && isFlyKey(event->key())) {
         if (!event->isAutoRepeat())
             m_flyKeys.insert(event->key());
