@@ -10,7 +10,7 @@
                 1.8736274242401123,
                 -0.07582265138626099
             ],
-            "yaw": 96.20001983642578
+            "yaw": -263.79998779296875
         },
         "display": {
             "exposure": 0,
@@ -41,7 +41,7 @@
             "tracedShadows": true
         },
         "timeline": {
-            "frame": 86
+            "frame": 222
         }
     },
     "entities": [
@@ -262,6 +262,14 @@
         },
         {
             "components": {
+                "Collider": {
+                    "bounce": 0.3,
+                    "enabled": true,
+                    "friction": 0.1,
+                    "on hit": "bounce",
+                    "resolution": 64,
+                    "thickness": 0.08
+                },
                 "Material": {
                     "metallic": 0,
                     "roughness": 0.5
@@ -272,9 +280,9 @@
                 },
                 "Transform": {
                     "position": [
-                        -2,
+                        -1.519364,
                         0.5,
-                        1.4
+                        1.04821
                     ],
                     "rotation": [
                         0,
@@ -426,6 +434,46 @@
                     }
                 ]
             }
+        },
+        {
+            "components": {
+                "Collider": {
+                    "bounce": 0.3,
+                    "enabled": true,
+                    "friction": 0.1,
+                    "on hit": "bounce",
+                    "resolution": 64,
+                    "thickness": 0.08
+                },
+                "Material": {
+                    "metallic": 0,
+                    "roughness": 0.5
+                },
+                "Mesh": {
+                    "color": "#b9bbc4",
+                    "visible": true
+                },
+                "Transform": {
+                    "position": [
+                        0.3755159,
+                        1.682273,
+                        0.07108235
+                    ],
+                    "rotation": [
+                        0,
+                        0,
+                        0
+                    ],
+                    "scale": [
+                        1,
+                        1,
+                        1
+                    ]
+                }
+            },
+            "id": 21,
+            "mesh": "primitive:sphere",
+            "name": "Sphere"
         }
     ],
     "format": "lune-scene",
