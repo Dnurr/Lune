@@ -15,6 +15,8 @@
 
 namespace
 {
+constexpr quint32 kTraceUbufSize = 112; // path_trace.comp's binding 0: one sample's
+
 QShader loadShader(const QString &name)
 {
     QFile f(QStringLiteral(":/shaders/") + name + QStringLiteral(".qsb"));
@@ -51,7 +53,9 @@ void PathTracer::initialize(QRhi *rhi, const RayScene *rays)
     m_size = QSize(1, 1);
     m_samples = 0;
     m_active = false;
-    m_ubuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 112));
+    const quint32 align = quint32(qMax(1, m_rhi->ubufAlignment()));
+    m_ubufStride = (kTraceUbufSize + align - 1) / align * align;
+    m_ubuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, m_ubufStride * MaxSamplesPerFrame));
     m_ubuf->create();
     m_resolveUbuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 16));
     m_resolveUbuf->create();
@@ -155,7 +159,7 @@ void PathTracer::rebuildBindings()
     m_bindingsDirty = false;
     using B = QRhiShaderResourceBinding;
     const auto cs = B::ComputeStage;
-    m_traceSrb->setBindings({ B::uniformBuffer(0, cs, m_ubuf.get()),
+    m_traceSrb->setBindings({ B::uniformBufferWithDynamicOffset(0, cs, m_ubuf.get(), kTraceUbufSize),
                               B::imageLoadStore(1, cs, m_accumulation.get(), 0),
                               B::imageLoadStore(5, cs, m_albedoGuide.get(), 0),
                               B::imageLoadStore(6, cs, m_normalGuide.get(), 0),
@@ -166,7 +170,7 @@ void PathTracer::rebuildBindings()
                               B::bufferLoad(9, cs, m_rays->vertices()),
                               B::bufferLoad(10, cs, m_rays->triangles()),
                               B::bufferLoad(11, cs, m_rays->instances()),
-                              B::uniformBuffer(13, cs, m_photonMap.uniforms()),
+                              B::uniformBufferWithDynamicOffset(13, cs, m_photonMap.uniforms(), PhotonMap::blockSize()),
                               B::bufferLoad(14, cs, m_photonMap.data()),
                               B::texture(25, cs, in.spectralCie),
                               B::texture(26, cs, in.spectralTable),
@@ -188,7 +192,7 @@ void PathTracer::prepare(QRhiResourceUpdateBatch *rub, const QMatrix4x4 &viewPro
                          const PhotonMap::Settings &photons)
 {
     m_active = true;
-    m_addThisFrame = false;
+    m_samplesThisFrame = 0;
     if (!m_rhi || size.isEmpty())
         return;
     if (size != m_size) {
@@ -214,20 +218,24 @@ void PathTracer::prepare(QRhiResourceUpdateBatch *rub, const QMatrix4x4 &viewPro
     rub->updateDynamicBuffer(m_resolveUbuf.get(), 0, sizeof(r), r);
     if (m_samples >= m_target || m_hold)
         return;
-    m_addThisFrame = true;
+    // This frame's samples, each in its block: its index, and its photon map (the uniforms now,
+    // the passes in render()).
+    m_samplesThisFrame = qMin(m_samplesPerFrame, m_target - m_samples);
     float d[28] = {};
     const QMatrix4x4 inv = viewProj.inverted();
     std::memcpy(d, inv.constData(), 16 * sizeof(float));
     d[16] = eye.x();
     d[17] = eye.y();
     d[18] = eye.z();
-    const qint32 f[4] = { m_samples, size.width(), size.height(), MaxBounces };
-    std::memcpy(d + 20, f, sizeof(f));
     d[24] = qMax(0.0f, clamp);        // options.x
     d[25] = qMax(0.0f, filterGlossy); // options.y
-    rub->updateDynamicBuffer(m_ubuf.get(), 0, sizeof(d), d);
-    // This sample's photon map (its uniforms now, its passes in render()).
-    m_photonMap.prepare(rub, photons, m_samples);
+    static_assert(sizeof(d) <= kTraceUbufSize, "path_trace.comp's block");
+    for (int i = 0; i < m_samplesThisFrame; ++i) {
+        const qint32 f[4] = { m_samples + i, size.width(), size.height(), MaxBounces };
+        std::memcpy(d + 20, f, sizeof(f));
+        rub->updateDynamicBuffer(m_ubuf.get(), quint32(i) * m_ubufStride, sizeof(d), d);
+        m_photonMap.prepare(rub, photons, m_samples + i, i);
+    }
 }
 
 void PathTracer::startOver()
@@ -330,13 +338,13 @@ void PathTracer::render(QRhiCommandBuffer *cb)
 {
     if (!m_rhi)
         return;
-    if (m_addThisFrame)
-        traceSample(cb);
+    if (m_samplesThisFrame > 0)
+        traceSamples(cb);
     if (m_progressiveDenoise)
         denoiseStep(cb);
 }
 
-void PathTracer::traceSample(QRhiCommandBuffer *cb)
+void PathTracer::traceSamples(QRhiCommandBuffer *cb)
 {
     if (m_rt) {
         const Inputs &in = m_inputs;
@@ -345,6 +353,7 @@ void PathTracer::traceSample(QRhiCommandBuffer *cb)
         RtPathTracer::Resources r;
         r.rays = m_rays;
         r.trace = m_ubuf.get();
+        r.traceBlock = kTraceUbufSize;
         r.accumulation = m_accumulation.get();
         r.albedoGuide = m_albedoGuide.get();
         r.normalGuide = m_normalGuide.get();
@@ -354,41 +363,42 @@ void PathTracer::traceSample(QRhiCommandBuffer *cb)
         r.spectralCie = in.spectralCie;
         r.spectralTable = in.spectralTable;
         r.photonUniforms = m_photonMap.uniforms();
+        r.photonBlock = PhotonMap::blockSize();
         r.photonData = m_photonMap.data();
-        // This sample's photons before the paths gather them: on the RT cores too where the ray
-        // query photon shader is there (between the map's clear and grid passes).
-        const bool rtPhotons = m_rt->tracesPhotons();
-        if (rtPhotons)
-            m_photonMap.clear(cb);
-        else
-            m_photonMap.build(cb);
         if (m_rt->begin(cb, r)) {
-            if (rtPhotons) {
-                m_rt->tracePhotons(cb, m_photonMap.emitted());
-                m_photonMap.grid(cb);
+            // Each sample's photons before its paths gather them: on the RT cores too where the
+            // ray query photon shader is there (between the map's clear and grid passes).
+            const bool rtPhotons = m_rt->tracesPhotons();
+            for (int i = 0; i < m_samplesThisFrame; ++i) {
+                if (rtPhotons) {
+                    m_photonMap.clear(cb, i);
+                    m_rt->tracePhotons(cb, m_photonMap.emitted(), quint32(i) * m_ubufStride, m_photonMap.blockOffset(i));
+                    m_photonMap.grid(cb, i);
+                } else {
+                    m_photonMap.build(cb, i);
+                }
+                m_rt->trace(cb, m_size, quint32(i) * m_ubufStride, m_photonMap.blockOffset(i));
+                ++m_samples;
             }
-            m_rt->trace(cb, m_size);
-            ++m_samples;
             return;
         }
         qWarning("PathTracer: the RT cores couldn't trace this frame; using the compute BVH from now on.");
         m_rt.reset();
-        if (rtPhotons) { // the map was only cleared
-            m_photonMap.trace(cb);
-            m_photonMap.grid(cb);
-        }
-    } else {
-        m_photonMap.build(cb); // when on: this sample's photons, before the paths gather them
     }
     rebuildBindings();
     if (!m_tracePipe || m_bindingsDirty)
         return;
-    cb->beginComputePass();
-    cb->setComputePipeline(m_tracePipe.get());
-    cb->setShaderResources(m_traceSrb.get());
-    cb->dispatch((m_size.width() + 7) / 8, (m_size.height() + 7) / 8, 1);
-    cb->endComputePass();
-    ++m_samples;
+    for (int i = 0; i < m_samplesThisFrame; ++i) {
+        m_photonMap.build(cb, i); // when on: this sample's photons, before the paths gather them
+        const QRhiCommandBuffer::DynamicOffset offsets[2] = { { 0, quint32(i) * m_ubufStride },
+                                                              { 13, m_photonMap.blockOffset(i) } };
+        cb->beginComputePass();
+        cb->setComputePipeline(m_tracePipe.get());
+        cb->setShaderResources(m_traceSrb.get(), 2, offsets);
+        cb->dispatch((m_size.width() + 7) / 8, (m_size.height() + 7) / 8, 1);
+        cb->endComputePass();
+        ++m_samples;
+    }
 }
 
 void PathTracer::resolve(QRhiCommandBuffer *cb)

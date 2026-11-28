@@ -231,6 +231,11 @@ int renderFromCommandLine(const QStringList &arguments)
                               .arg(ms(t.sampling))
                               .arg(t.samples)
                               .arg(t.samples > 0 ? ms(t.sampling / t.samples) : QStringLiteral("-")));
+            if (t.samplingGpu >= 0.0) // the frames after the first sample's
+                print(stdout, QStringLiteral("  GPU busy %1 ms of it, %2 ms/sample")
+                                  .arg(ms(t.samplingGpu))
+                                  .arg(t.samples > 1 ? QString::number(t.samplingGpu / (t.samples - 1), 'f', 2)
+                                                     : QStringLiteral("-")));
             print(stdout, QStringLiteral("denoise readback %1 ms, filter %2 ms (%3), upload %4 ms")
                               .arg(ms(t.denoiseReadback), ms(t.denoiseFilter),
                                    t.denoiseDevice.isEmpty() ? QStringLiteral("-") : t.denoiseDevice, ms(t.denoiseUpload)));

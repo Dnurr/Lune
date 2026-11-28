@@ -197,7 +197,7 @@ struct RtPathTracer::Impl
 
     bool createPipeline();
     VkPipeline createComputePipeline(const QString &spv);
-    void dispatch(QRhiCommandBuffer *cb, VkPipeline p, uint32_t x, uint32_t y);
+    void dispatch(QRhiCommandBuffer *cb, VkPipeline p, uint32_t x, uint32_t y, quint32 traceOffset, quint32 photonOffset);
     bool buildBlases(VkCommandBuffer cb, const RayScene &rays);
     bool buildTlas(VkCommandBuffer cb, Slot &slot, const RayScene &rays);
     VkImageView view(Slot &slot, QRhiTexture *t, VkImageViewType type);
@@ -231,7 +231,8 @@ VkPipeline RtPathTracer::Impl::createComputePipeline(const QString &spv)
 
 // One dispatch of `p` with this frame's set, after what QRhi wrote since (the photon map's clear
 // or grid pass), its writes then visible to whatever comes next (QRhi's passes, the resolve).
-void RtPathTracer::Impl::dispatch(QRhiCommandBuffer *cb, VkPipeline p, uint32_t x, uint32_t y)
+void RtPathTracer::Impl::dispatch(QRhiCommandBuffer *cb, VkPipeline p, uint32_t x, uint32_t y, quint32 traceOffset,
+                                  quint32 photonOffset)
 {
     cb->beginExternal();
     const VkCommandBuffer vcb = static_cast<const QRhiVulkanCommandBufferNativeHandles *>(cb->nativeHandles())->commandBuffer;
@@ -239,7 +240,8 @@ void RtPathTracer::Impl::dispatch(QRhiCommandBuffer *cb, VkPipeline p, uint32_t 
             VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
             VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_UNIFORM_READ_BIT);
     df->vkCmdBindPipeline(vcb, VK_PIPELINE_BIND_POINT_COMPUTE, p);
-    df->vkCmdBindDescriptorSets(vcb, VK_PIPELINE_BIND_POINT_COMPUTE, pipeLayout, 0, 1, &current->set, 0, nullptr);
+    const uint32_t offsets[2] = { traceOffset, photonOffset }; // the dynamic bindings, in order: 0, 13
+    df->vkCmdBindDescriptorSets(vcb, VK_PIPELINE_BIND_POINT_COMPUTE, pipeLayout, 0, 1, &current->set, 2, offsets);
     df->vkCmdDispatch(vcb, x, y, 1);
     barrier(vcb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
             VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
@@ -250,7 +252,7 @@ bool RtPathTracer::Impl::createPipeline()
 {
     const VkShaderStageFlags cs = VK_SHADER_STAGE_COMPUTE_BIT;
     const VkDescriptorSetLayoutBinding bindings[] = {
-        { kTraceBuf, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, cs, nullptr },
+        { kTraceBuf, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, cs, nullptr }, // a block per sample
         { kAccumulation, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, cs, nullptr },
         { kAlbedoGuide, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, cs, nullptr },
         { kNormalGuide, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, cs, nullptr },
@@ -262,7 +264,7 @@ bool RtPathTracer::Impl::createPipeline()
         { kTriangles, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, cs, nullptr },
         { kInstances, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, cs, nullptr },
         { kTlas, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, cs, nullptr },
-        { kPhotonBuf, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, cs, nullptr },
+        { kPhotonBuf, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, cs, nullptr }, // a block per sample
         { kPhotonData, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, cs, nullptr },
         { kSpectralCie, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, cs, nullptr },
         { kSpectralTable, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, cs, nullptr },
@@ -285,7 +287,8 @@ bool RtPathTracer::Impl::createPipeline()
         qWarning("RtPathTracer: no ray query photon pipeline (photon_trace_rq.spv); photons on the compute BVH.");
 
     const VkDescriptorPoolSize sizes[] = {
-        { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4 * kSlots },
+        { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2 * kSlots },
+        { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 2 * kSlots },
         { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 3 * kSlots },
         { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1 * kSlots },
         { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 5 * kSlots },
@@ -695,14 +698,14 @@ bool RtPathTracer::begin(QRhiCommandBuffer *cb, const Resources &r)
             const int i = nb.slotCount > 1 ? slotIndex : 0;
             return *static_cast<const VkBuffer *>(nb.objects[i]);
         };
-        const VkDescriptorBufferInfo traceInfo { vkBuffer(r.trace), 0, VK_WHOLE_SIZE };
+        const VkDescriptorBufferInfo traceInfo { vkBuffer(r.trace), 0, r.traceBlock }; // dynamic: one block
         const VkDescriptorBufferInfo lightsInfo { vkBuffer(r.lights), 0, VK_WHOLE_SIZE };
         const VkDescriptorBufferInfo envInfo { vkBuffer(r.environment), 0, VK_WHOLE_SIZE };
         const VkDescriptorBufferInfo nodesInfo { vkBuffer(r.rays->nodes()), 0, VK_WHOLE_SIZE };
         const VkDescriptorBufferInfo verticesInfo { vkBuffer(r.rays->vertices()), 0, VK_WHOLE_SIZE };
         const VkDescriptorBufferInfo trianglesInfo { vkBuffer(r.rays->triangles()), 0, VK_WHOLE_SIZE };
         const VkDescriptorBufferInfo instancesInfo { vkBuffer(r.rays->instances()), 0, VK_WHOLE_SIZE };
-        const VkDescriptorBufferInfo photonBufInfo { vkBuffer(r.photonUniforms), 0, VK_WHOLE_SIZE };
+        const VkDescriptorBufferInfo photonBufInfo { vkBuffer(r.photonUniforms), 0, r.photonBlock };
         const VkDescriptorBufferInfo photonDataInfo { vkBuffer(r.photonData), 0, VK_WHOLE_SIZE };
         const VkDescriptorImageInfo accumulationInfo { VK_NULL_HANDLE, accumulationView, VK_IMAGE_LAYOUT_GENERAL };
         const VkDescriptorImageInfo albedoInfo { VK_NULL_HANDLE, albedoView, VK_IMAGE_LAYOUT_GENERAL };
@@ -726,7 +729,7 @@ bool RtPathTracer::begin(QRhiCommandBuffer *cb, const Resources &r)
             return writes.back();
         };
         writes.reserve(16);
-        write(kTraceBuf, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).pBufferInfo = &traceInfo;
+        write(kTraceBuf, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC).pBufferInfo = &traceInfo;
         write(kAccumulation, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo = &accumulationInfo;
         write(kAlbedoGuide, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo = &albedoInfo;
         write(kNormalGuide, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo = &normalInfo;
@@ -738,7 +741,7 @@ bool RtPathTracer::begin(QRhiCommandBuffer *cb, const Resources &r)
         write(kTriangles, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).pBufferInfo = &trianglesInfo;
         write(kInstances, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).pBufferInfo = &instancesInfo;
         write(kTlas, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR).pNext = &tlasInfo;
-        write(kPhotonBuf, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).pBufferInfo = &photonBufInfo;
+        write(kPhotonBuf, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC).pBufferInfo = &photonBufInfo;
         write(kPhotonData, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).pBufferInfo = &photonDataInfo;
         write(kSpectralCie, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE).pImageInfo = &cieInfo;
         write(kSpectralTable, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE).pImageInfo = &tableInfo;
@@ -764,26 +767,31 @@ bool RtPathTracer::tracesPhotons() const
 #endif
 }
 
-void RtPathTracer::tracePhotons(QRhiCommandBuffer *cb, int count)
+void RtPathTracer::tracePhotons(QRhiCommandBuffer *cb, int count, quint32 traceOffset, quint32 photonOffset)
 {
 #ifdef LUNE_VULKAN_RT
     if (!d || !d->current || !d->photonPipeline || count <= 0)
         return;
-    d->dispatch(cb, d->photonPipeline, uint32_t((count + 63) / 64), 1);
+    d->dispatch(cb, d->photonPipeline, uint32_t((count + 63) / 64), 1, traceOffset, photonOffset);
 #else
     Q_UNUSED(cb);
     Q_UNUSED(count);
+    Q_UNUSED(traceOffset);
+    Q_UNUSED(photonOffset);
 #endif
 }
 
-void RtPathTracer::trace(QRhiCommandBuffer *cb, const QSize &size)
+void RtPathTracer::trace(QRhiCommandBuffer *cb, const QSize &size, quint32 traceOffset, quint32 photonOffset)
 {
 #ifdef LUNE_VULKAN_RT
     if (!d || !d->current)
         return;
-    d->dispatch(cb, d->pipeline, uint32_t((size.width() + 7) / 8), uint32_t((size.height() + 7) / 8));
+    d->dispatch(cb, d->pipeline, uint32_t((size.width() + 7) / 8), uint32_t((size.height() + 7) / 8), traceOffset,
+                photonOffset);
 #else
     Q_UNUSED(cb);
     Q_UNUSED(size);
+    Q_UNUSED(traceOffset);
+    Q_UNUSED(photonOffset);
 #endif
 }

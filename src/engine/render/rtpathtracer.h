@@ -36,7 +36,8 @@ public:
     struct Resources
     {
         const RayScene *rays = nullptr;
-        QRhiBuffer *trace = nullptr;        // binding 0 (dynamic uniform)
+        QRhiBuffer *trace = nullptr;        // binding 0 (dynamic uniform, a block per sample)
+        quint32 traceBlock = 0;             // one block's size
         QRhiTexture *accumulation = nullptr; // binding 1 (RGBA32F, load/store)
         QRhiTexture *albedoGuide = nullptr;  // binding 5 (RGBA32F, load/store)
         QRhiTexture *normalGuide = nullptr;  // binding 6 (RGBA32F, load/store)
@@ -45,7 +46,8 @@ public:
         QRhiTexture *environmentMap = nullptr; // binding 4 (cube)
         QRhiTexture *spectralCie = nullptr;    // binding 25 (2D)
         QRhiTexture *spectralTable = nullptr;  // binding 26 (3D)
-        QRhiBuffer *photonUniforms = nullptr;  // binding 13 (dynamic uniform)
+        QRhiBuffer *photonUniforms = nullptr;  // binding 13 (dynamic uniform, a block per sample)
+        quint32 photonBlock = 0;               // one block's size
         QRhiBuffer *photonData = nullptr;      // binding 14 (storage)
     };
 
@@ -64,11 +66,12 @@ public:
     bool begin(QRhiCommandBuffer *cb, const Resources &r);
     // Whether the photons can be traced here (the ray query photon shader is there).
     bool tracesPhotons() const;
-    // After begin(), outside any pass: `count` photons (photon_trace.comp, 64 per group).
-    void tracePhotons(QRhiCommandBuffer *cb, int count);
+    // After begin(), outside any pass: `count` photons (photon_trace.comp, 64 per group), with the
+    // uniforms' blocks at these offsets (bindings 0 and 13: the sample's).
+    void tracePhotons(QRhiCommandBuffer *cb, int count, quint32 traceOffset, quint32 photonOffset);
     // After begin() (and the photon map's passes), outside any pass: one sample over `size`
-    // (8x8 groups).
-    void trace(QRhiCommandBuffer *cb, const QSize &size);
+    // (8x8 groups), its blocks at these offsets. Called once for each sample of the frame.
+    void trace(QRhiCommandBuffer *cb, const QSize &size, quint32 traceOffset, quint32 photonOffset);
 
 private:
     struct Impl;

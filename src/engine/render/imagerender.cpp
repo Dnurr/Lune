@@ -374,6 +374,8 @@ QImage ImageRenderSession::render(const Scene &scene, OrbitCamera camera, const 
             if (d->renderer.tracedSamples() != lastSamples) {
                 if (firstSampleAt < 0.0 && d->renderer.tracedSamples() > 0)
                     firstSampleAt = double(waiting.nsecsElapsed()) / 1e6;
+                else if (firstSampleAt >= 0.0 && d->gpuSeconds > 0.0)
+                    d->timings.samplingGpu = qMax(0.0, d->timings.samplingGpu) + d->gpuSeconds * 1000.0;
                 lastSamples = d->renderer.tracedSamples();
                 stalled.restart();
             } else if (stalled.elapsed() > kTextureWaitMs && !d->renderer.pathTracer().busy()) {

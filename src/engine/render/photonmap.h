@@ -53,17 +53,25 @@ public:
     // What photon_trace.comp reads from the Renderer (not owned).
     void setInputs(QRhiBuffer *lights, QRhiTexture *spectralCie, QRhiTexture *spectralTable, QRhiSampler *spectralSampler);
 
-    // Sample `sampleIndex`'s map (0: the first, with settings.radius): its uniforms. Whether it's
-    // on (photons, glass, lights given); off, path_trace.comp sees photonsOn() false.
-    bool prepare(QRhiResourceUpdateBatch *rub, const Settings &settings, int sampleIndex);
-    // The three passes (outside any render pass), when prepare() said on.
-    void build(QRhiCommandBuffer *cb);
+    // The samples one frame can make (PathTracer::MaxSamplesPerFrame): the uniforms hold a block
+    // for each, picked with a dynamic offset (blockOffset()), so they don't overwrite each other.
+    static constexpr int MaxBlocks = 8;
+
+    // Sample `sampleIndex`'s map (0: the first, with settings.radius): its uniforms, in block
+    // `block` (the sample's place in its frame). Whether it's on (photons, glass, lights given);
+    // off, path_trace.comp sees photonsOn() false. Called for each sample of a frame, in order.
+    bool prepare(QRhiResourceUpdateBatch *rub, const Settings &settings, int sampleIndex, int block = 0);
+    // The three passes (outside any render pass) of the sample in `block`, when prepare() said on.
+    void build(QRhiCommandBuffer *cb, int block = 0);
     // The same one at a time, for a tracer that traces the photons itself (RtPathTracer: clear(),
     // its own photon_trace dispatch of emitted() invocations, grid()). Nothing when off.
-    void clear(QRhiCommandBuffer *cb);
-    void trace(QRhiCommandBuffer *cb);
-    void grid(QRhiCommandBuffer *cb);
+    void clear(QRhiCommandBuffer *cb, int block = 0);
+    void trace(QRhiCommandBuffer *cb, int block = 0);
+    void grid(QRhiCommandBuffer *cb, int block = 0);
     int emitted() const { return m_on ? m_emitted : 0; }
+    // The uniforms' blocks: the size of one (what binding 13 sees) and where block `block` starts.
+    static quint32 blockSize();
+    quint32 blockOffset(int block) const { return quint32(block) * m_blockStride; }
 
     bool on() const { return m_on; }
     float radius() const { return m_radius; } // this sample's
@@ -84,6 +92,10 @@ private:
     QRhiBuffer *m_lights = nullptr;
     QRhiTexture *m_spectralCie = nullptr, *m_spectralTable = nullptr;
     QRhiSampler *m_spectralSampler = nullptr;
+    void pass(QRhiCommandBuffer *cb, QRhiComputePipeline *pipe, QRhiShaderResourceBindings *srb, int groups,
+              int block);
+
+    quint32 m_blockStride = 256; // a block's size rounded up to the uniform buffer alignment
     int m_capacity = 0;
     int m_emitted = 0;
     bool m_on = false;

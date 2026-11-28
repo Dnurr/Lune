@@ -90,6 +90,7 @@ public:
     {
         double untilFirstSample = -1.0;
         double sampling = -1.0;
+        double samplingGpu = -1.0; // the GPU's own time in those frames, where the backend says
         int samples = 0;
         double denoiseReadback = -1.0;
         double denoiseFilter = -1.0; // OIDN, its device made the first time

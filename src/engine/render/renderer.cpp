@@ -1535,6 +1535,9 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
             in.spectralSampler = m_spectral.sampler();
             m_pathTracer.setInputs(in);
             m_pathTracer.setProgressiveDenoise(m_interactive && m_view.tracedDenoise);
+            // Image renders: several samples a frame (the frame's own work shared by them); the
+            // viewport one, so it stays responsive.
+            m_pathTracer.setSamplesPerFrame(m_interactive ? 1 : PathTracer::MaxSamplesPerFrame);
             // The photons aim at a sphere around every transmissive instance (their world bounds).
             PhotonMap::Settings photons;
             photons.photons = m_view.tracedPhotons;

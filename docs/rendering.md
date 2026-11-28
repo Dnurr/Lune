@@ -531,10 +531,19 @@ scene (`m_sceneRays`, see [Ray tracing](#ray-tracing)), the **Traced** shading
 (`Shading::Traced`: the viewport's shading menu, View > Shading > Traced; saved with the scene as
 `"traced"`). `PathTracer` (`pathtracer.*`):
 
-- **One sample per pixel per frame:** `path_trace.comp` shoots a camera ray through a random
+- **One sample per pixel per dispatch:** `path_trace.comp` shoots a camera ray through a random
   point of each pixel (antialiasing), asks `radiance(ray, rng)` (the Author's integrator) and
   adds the result to the accumulation image (RGBA32F: the sum, and the count in a). Bad samples
   (NaN, infinity) count as black.
+- **Samples per frame:** the viewport adds one a frame (it stays responsive); image renders
+  (`Renderer::setInteractive(false)`) add up to `PathTracer::MaxSamplesPerFrame` (8), so the
+  frame's own work (the raster passes, the composite, waiting for the GPU) is shared by them.
+  Each sample of a frame has its own block of the trace uniforms (binding 0: its index) and of
+  the photon map's (binding 13: its radius), picked with a dynamic offset
+  (`uniformBufferWithDynamicOffset`; on the RT cores `VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC`),
+  and its own photon passes before its dispatch. The image is the same as one sample a frame.
+  In `demos/liquid_traced.lune` (1080p) the 256 samples went from 505 to 341 ms (the GPU busy
+  95% of it instead of 75%).
 - **Shown:** `trace_resolve.frag`, fullscreen in the scene pass instead of the background, grid
   and meshes: the average. Exposure, tonemapping and the camera's post effects follow as for
   the rasterized scene. The selection outline is still drawn over it.

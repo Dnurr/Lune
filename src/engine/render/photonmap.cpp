@@ -32,7 +32,9 @@ void PhotonMap::initialize(QRhi *rhi, const RayScene *rays)
 {
     m_rhi = rhi;
     m_rays = rays;
-    m_ubuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, kUbufSize));
+    const quint32 align = quint32(qMax(1, m_rhi->ubufAlignment()));
+    m_blockStride = (kUbufSize + align - 1) / align * align;
+    m_ubuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, m_blockStride * MaxBlocks));
     m_ubuf->create();
     m_capacity = 0;
     ensureCapacity(1024); // valid (small) buffers to bind while off
@@ -86,8 +88,14 @@ void PhotonMap::ensureCapacity(int photons)
     m_bindingsDirty = true;
 }
 
-bool PhotonMap::prepare(QRhiResourceUpdateBatch *rub, const Settings &s, int sampleIndex)
+quint32 PhotonMap::blockSize()
 {
+    return kUbufSize;
+}
+
+bool PhotonMap::prepare(QRhiResourceUpdateBatch *rub, const Settings &s, int sampleIndex, int block)
+{
+    block = qBound(0, block, MaxBlocks - 1);
     m_on = false;
     if (!m_rhi)
         return false;
@@ -124,7 +132,7 @@ bool PhotonMap::prepare(QRhiResourceUpdateBatch *rub, const Settings &s, int sam
     d[9] = s.target.y();
     d[10] = s.target.z();
     d[11] = s.targetRadius;
-    rub->updateDynamicBuffer(m_ubuf.get(), 0, sizeof(d), d);
+    rub->updateDynamicBuffer(m_ubuf.get(), blockOffset(block), sizeof(d), d);
     return m_on;
 }
 
@@ -150,56 +158,51 @@ bool PhotonMap::rebuildBindings()
         }
     };
     make(m_clearSrb, m_clearPipe, "photon_clear.comp",
-         { B::uniformBuffer(13, cs, m_ubuf.get()), B::bufferLoadStore(14, cs, m_data.get()) });
+         { B::uniformBufferWithDynamicOffset(13, cs, m_ubuf.get(), kUbufSize), B::bufferLoadStore(14, cs, m_data.get()) });
     make(m_traceSrb, m_tracePipe, "photon_trace.comp",
          { B::uniformBuffer(2, cs, m_lights), B::bufferLoad(8, cs, m_rays->nodes()),
            B::bufferLoad(9, cs, m_rays->vertices()), B::bufferLoad(10, cs, m_rays->triangles()),
-           B::bufferLoad(11, cs, m_rays->instances()), B::uniformBuffer(13, cs, m_ubuf.get()),
+           B::bufferLoad(11, cs, m_rays->instances()), B::uniformBufferWithDynamicOffset(13, cs, m_ubuf.get(), kUbufSize),
            B::bufferLoadStore(14, cs, m_data.get()), B::texture(25, cs, m_spectralCie),
            B::texture(26, cs, m_spectralTable), B::sampler(27, cs, m_spectralSampler) });
     make(m_gridSrb, m_gridPipe, "photon_grid.comp",
-         { B::uniformBuffer(13, cs, m_ubuf.get()), B::bufferLoadStore(14, cs, m_data.get()) });
+         { B::uniformBufferWithDynamicOffset(13, cs, m_ubuf.get(), kUbufSize), B::bufferLoadStore(14, cs, m_data.get()) });
     return m_clearPipe && m_tracePipe && m_gridPipe;
 }
 
-void PhotonMap::build(QRhiCommandBuffer *cb)
+void PhotonMap::build(QRhiCommandBuffer *cb, int block)
 {
-    clear(cb);
-    trace(cb);
-    grid(cb);
+    clear(cb, block);
+    trace(cb, block);
+    grid(cb, block);
 }
 
-void PhotonMap::clear(QRhiCommandBuffer *cb)
+void PhotonMap::pass(QRhiCommandBuffer *cb, QRhiComputePipeline *pipe, QRhiShaderResourceBindings *srb, int groups,
+                     int block)
 {
-    if (!m_on)
-        return;
-    const int cells = 1 << CellBits;
+    const QRhiCommandBuffer::DynamicOffset offset { 13, blockOffset(qBound(0, block, MaxBlocks - 1)) };
     cb->beginComputePass();
-    cb->setComputePipeline(m_clearPipe.get());
-    cb->setShaderResources(m_clearSrb.get());
-    cb->dispatch((cells + 255) / 256, 1, 1);
+    cb->setComputePipeline(pipe);
+    cb->setShaderResources(srb, 1, &offset);
+    cb->dispatch(groups, 1, 1);
     cb->endComputePass();
 }
 
-void PhotonMap::trace(QRhiCommandBuffer *cb)
+void PhotonMap::clear(QRhiCommandBuffer *cb, int block)
 {
-    if (!m_on)
-        return;
-    cb->beginComputePass();
-    cb->setComputePipeline(m_tracePipe.get());
-    cb->setShaderResources(m_traceSrb.get());
-    cb->dispatch((m_emitted + 63) / 64, 1, 1);
-    cb->endComputePass();
+    if (m_on)
+        pass(cb, m_clearPipe.get(), m_clearSrb.get(), ((1 << CellBits) + 255) / 256, block);
 }
 
-void PhotonMap::grid(QRhiCommandBuffer *cb)
+void PhotonMap::trace(QRhiCommandBuffer *cb, int block)
 {
-    if (!m_on)
-        return;
+    if (m_on)
+        pass(cb, m_tracePipe.get(), m_traceSrb.get(), (m_emitted + 63) / 64, block);
+}
+
+void PhotonMap::grid(QRhiCommandBuffer *cb, int block)
+{
     // Every stored photon (at most the capacity; the shader stops at the count).
-    cb->beginComputePass();
-    cb->setComputePipeline(m_gridPipe.get());
-    cb->setShaderResources(m_gridSrb.get());
-    cb->dispatch((m_capacity + 255) / 256, 1, 1);
-    cb->endComputePass();
+    if (m_on)
+        pass(cb, m_gridPipe.get(), m_gridSrb.get(), (m_capacity + 255) / 256, block);
 }

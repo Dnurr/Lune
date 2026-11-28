@@ -34,6 +34,8 @@ public:
     ~PathTracer();
 
     static constexpr int MaxBounces = 8; // frame.w in path_trace.comp
+    // The most samples one frame adds (setSamplesPerFrame()); each has its uniforms' block.
+    static constexpr int MaxSamplesPerFrame = PhotonMap::MaxBlocks;
 
     // What path_trace.comp reads from the Renderer (not owned): mesh.frag's lights and
     // environment blocks, the sky's cube, the spectral tables.
@@ -99,11 +101,15 @@ public:
     // Before prepare(): add no sample this frame though the target isn't met (the scene isn't
     // ready: the liquid's mesh is being made). Starting over still happens; busy() stays true.
     void setHold(bool hold) { m_hold = hold; }
+    // How many samples a frame adds (1..MaxSamplesPerFrame; 1 by default, the viewport's). Image
+    // renders add several: each frame's own work (the raster passes, waiting for the GPU) is
+    // then shared by them.
+    void setSamplesPerFrame(int samples) { m_samplesPerFrame = qBound(1, samples, MaxSamplesPerFrame); }
 
 private:
     void rebuildBindings();
     void startOver();
-    void traceSample(QRhiCommandBuffer *cb);
+    void traceSamples(QRhiCommandBuffer *cb);
     void denoiseStep(QRhiCommandBuffer *cb);
     int nextDenoiseAt() const;
     struct DenoiseJob;
@@ -121,7 +127,9 @@ private:
     int m_samples = 0;    // added so far
     int m_target = 0;
     bool m_active = false;
-    bool m_addThisFrame = false;
+    int m_samplesThisFrame = 0; // prepare()'s, added by render()
+    int m_samplesPerFrame = 1;
+    quint32 m_ubufStride = 256; // a sample's block in m_ubuf (its size rounded to the alignment)
     bool m_hold = false;
     quint64 m_generation = ~quint64(0);
     bool m_bindingsDirty = true;
