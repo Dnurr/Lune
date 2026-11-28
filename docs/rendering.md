@@ -642,7 +642,10 @@ the samples converges to the caustic (the bias and the noise both vanish).
   with RT cores (a few hundred thousand rays a sample, against the paths' millions). The RT path
   binds the two photon buffers too.
 - **Command line:** `--no-photons` renders without the photon map (caustics from the paths alone:
-  the reference to compare the photons against, with `--exact`).
+  the reference to compare the photons against, with `--exact`). `--timings` prints where the
+  time went (`ImageRenderSession::timings()`): making the device, until the first sample (the
+  particles, the liquid's mesh, the BVHs, the pipelines), the samples (and the milliseconds per
+  sample), and the denoise (readback, OIDN with its device made the first time, upload).
 - **Starting over:** changing the photon settings or the glass restarts the accumulation (and the
   radius). With no transmissive instance, or Caustic photons at 0, the passes don't run and
   `photonsOn()` is false.

@@ -225,6 +225,7 @@ struct ImageRenderSession::Impl
     // and put the result back in the accumulation (as a sum, with its count), which the next
     // frame's resolve then shows. Nothing changes if it can't (logged).
     QStringList warnings;
+    ImageRenderSession::Timings timings;
     void warn(const QString &text)
     {
         if (!warnings.contains(text))
@@ -250,6 +251,7 @@ struct ImageRenderSession::Impl
         cb->resourceUpdate(rub);
         if (rhi->endOffscreenFrame() != QRhi::FrameOpSuccess)
             return warn(unread);
+        timings.denoiseReadback = double(timer.nsecsElapsed()) / 1e6;
         const QSize size = results[0].pixelSize;
         const qsizetype floats = qsizetype(size.width()) * size.height() * 4;
         for (const QRhiReadbackResult &r : results)
@@ -268,8 +270,13 @@ struct ImageRenderSession::Impl
             }
         }
         QString error, device;
-        if (!Denoiser::denoise(image[0].data(), image[1].data(), image[2].data(), size.width(), size.height(), &error,
-                               &device)) {
+        QElapsedTimer filter;
+        filter.start();
+        const bool denoised = Denoiser::denoise(image[0].data(), image[1].data(), image[2].data(), size.width(),
+                                                size.height(), &error, &device);
+        timings.denoiseFilter = double(filter.nsecsElapsed()) / 1e6;
+        timings.denoiseDevice = device;
+        if (!denoised) {
             qWarning("Traced render: not denoised (%s)", qPrintable(error));
             warn(QStringLiteral("The traced image wasn't denoised: %1")
                      .arg(error.isEmpty() ? QStringLiteral("Open Image Denoise failed.") : error));
@@ -282,7 +289,10 @@ struct ImageRenderSession::Impl
         const QByteArray bytes(reinterpret_cast<const char *>(image[0].data()), floats * qsizetype(sizeof(float)));
         QRhiResourceUpdateBatch *upload = rhi->nextResourceUpdateBatch();
         upload->uploadTexture(textures[0], QRhiTextureUploadEntry(0, 0, QRhiTextureSubresourceUploadDescription(bytes)));
+        QElapsedTimer uploading;
+        uploading.start();
         frame(scene, camera, nullptr, upload);
+        timings.denoiseUpload = double(uploading.nsecsElapsed()) / 1e6;
         qInfo("Traced render denoised (Open Image Denoise, %s) in %lld ms.", qPrintable(device), timer.elapsed());
     }
 };
@@ -346,6 +356,8 @@ QImage ImageRenderSession::render(const Scene &scene, OrbitCamera camera, const 
     d->renderer.setTime(seconds);
     QElapsedTimer waiting;
     waiting.start();
+    d->timings = {};
+    double firstSampleAt = -1.0;
     bool ok = d->frame(scene, camera, nullptr);
     // Textures still loading: up to kTextureWaitMs. The traced render: until it has its samples.
     const bool traced = view.shading == Shading::Traced;
@@ -360,6 +372,8 @@ QImage ImageRenderSession::render(const Scene &scene, OrbitCamera camera, const 
         ok = d->frame(scene, camera, nullptr);
         if (traced) {
             if (d->renderer.tracedSamples() != lastSamples) {
+                if (firstSampleAt < 0.0 && d->renderer.tracedSamples() > 0)
+                    firstSampleAt = double(waiting.nsecsElapsed()) / 1e6;
                 lastSamples = d->renderer.tracedSamples();
                 stalled.restart();
             } else if (stalled.elapsed() > kTextureWaitMs && !d->renderer.pathTracer().busy()) {
@@ -371,6 +385,11 @@ QImage ImageRenderSession::render(const Scene &scene, OrbitCamera camera, const 
             }
         }
     }
+    if (traced && firstSampleAt >= 0.0) {
+        d->timings.untilFirstSample = firstSampleAt;
+        d->timings.sampling = double(waiting.nsecsElapsed()) / 1e6 - firstSampleAt;
+        d->timings.samples = d->renderer.tracedSamples();
+    }
     if (ok && traced && view.tracedDenoise)
         d->denoiseTraced(scene, camera);
     QImage image;
@@ -379,6 +398,7 @@ QImage ImageRenderSession::render(const Scene &scene, OrbitCamera camera, const 
             *error = QStringLiteral("Rendering failed (the GPU device was lost?).");
         return {};
     }
+    d->timings.total = double(waiting.nsecsElapsed()) / 1e6;
     return image;
 }
 
@@ -429,6 +449,11 @@ bool ImageRenderSession::hardwareRayTracing() const
 QStringList ImageRenderSession::warnings() const
 {
     return d ? d->warnings : QStringList();
+}
+
+ImageRenderSession::Timings ImageRenderSession::timings() const
+{
+    return d ? d->timings : Timings();
 }
 
 std::vector<QImage> renderImages(QRhi::Implementation backend, QWindow *window, const Scene &scene, OrbitCamera camera,

@@ -1,6 +1,7 @@
 #include "batchrender.h"
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -111,13 +112,15 @@ int renderFromCommandLine(const QStringList &arguments)
     const bool noDenoise = args.removeAll(QStringLiteral("--no-denoise")) > 0 || exact;
     // --no-photons: caustics from the paths alone (no photon map), the reference for the photons.
     const bool noPhotons = args.removeAll(QStringLiteral("--no-photons")) > 0;
+    // --timings: where the time went (the device, until the first sample, the samples, the denoise).
+    const bool printTimings = args.removeAll(QStringLiteral("--timings")) > 0;
     // --software-rays: the traced render with the compute BVH even where the RT cores could trace
     // (comparisons, timings).
     if (args.removeAll(QStringLiteral("--software-rays")) > 0)
         qputenv("LUNE_SOFTWARE_RAYS", "1");
     if (args.isEmpty() || args.size() > 2) {
         print(stderr, QStringLiteral("Usage: Lune --render scene.lune [image.png | image.pfm] [--samples N] [--exact] "
-                                     "[--no-denoise] [--no-photons] [--software-rays]"));
+                                     "[--no-denoise] [--no-photons] [--timings] [--software-rays]"));
         return 2;
     }
     CommandLineScene s;
@@ -202,8 +205,38 @@ int renderFromCommandLine(const QStringList &arguments)
     request.views.push_back(traced(imagePasses().front().view)); // the final image
 
     QStringList warnings;
-    const std::vector<QImage> images =
-        renderImages(AppSettings::backend(), nullptr, s.scene, s.camera, request, &error, &warnings);
+    std::vector<QImage> images;
+    if (!printTimings) {
+        images = renderImages(AppSettings::backend(), nullptr, s.scene, s.camera, request, &error, &warnings);
+    } else { // renderImages(), timed
+        QElapsedTimer timer;
+        timer.start();
+        ImageRenderSession session;
+        ViewSettings v = request.views.front();
+        session.preferHardwareRayTracing(v.shading == Shading::Traced);
+        if (session.begin(AppSettings::backend(), nullptr, request.size, request.exposure, request.tonemapper, &error)) {
+            const double deviceMs = double(timer.nsecsElapsed()) / 1e6;
+            v.skybox = request.skybox;
+            v.post = request.post;
+            v.tracedShadows = request.tracedShadows;
+            const QImage image = session.render(s.scene, s.camera, v, request.seconds, &error);
+            if (!image.isNull())
+                images.push_back(image);
+            warnings = session.warnings();
+            const ImageRenderSession::Timings t = session.timings();
+            auto ms = [](double v) { return v < 0.0 ? QStringLiteral("-") : QString::number(v, 'f', 1); };
+            print(stdout, QStringLiteral("device %1 ms").arg(ms(deviceMs)));
+            print(stdout, QStringLiteral("until first sample %1 ms").arg(ms(t.untilFirstSample)));
+            print(stdout, QStringLiteral("sampling %1 ms, %2 samples, %3 ms/sample")
+                              .arg(ms(t.sampling))
+                              .arg(t.samples)
+                              .arg(t.samples > 0 ? ms(t.sampling / t.samples) : QStringLiteral("-")));
+            print(stdout, QStringLiteral("denoise readback %1 ms, filter %2 ms (%3), upload %4 ms")
+                              .arg(ms(t.denoiseReadback), ms(t.denoiseFilter),
+                                   t.denoiseDevice.isEmpty() ? QStringLiteral("-") : t.denoiseDevice, ms(t.denoiseUpload)));
+            print(stdout, QStringLiteral("render %1 ms").arg(ms(t.total)));
+        }
+    }
     if (images.size() != 1) {
         print(stderr, error.isEmpty() ? QStringLiteral("Rendering failed.") : error);
         return 1;

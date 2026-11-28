@@ -83,6 +83,21 @@ public:
     // What went wrong without stopping the renders so far, each once (a traced image that couldn't
     // be denoised: OIDN missing or failing, the image left noisy), for the user to see.
     QStringList warnings() const;
+    // Where the last render()'s time went, in milliseconds (-1: that phase didn't run): until the
+    // first traced sample (the particles, the liquid's mesh, the BVHs, the pipelines), the
+    // samples, and the denoise (reading the accumulation and guides back, OIDN, the upload).
+    struct Timings
+    {
+        double untilFirstSample = -1.0;
+        double sampling = -1.0;
+        int samples = 0;
+        double denoiseReadback = -1.0;
+        double denoiseFilter = -1.0; // OIDN, its device made the first time
+        double denoiseUpload = -1.0;
+        QString denoiseDevice;
+        double total = -1.0;
+    };
+    Timings timings() const;
     // The average time of `frames` frames of the last render()'s view (CPU and GPU, each frame
     // waited for, nothing read back), in milliseconds; < 0 on failure. `gpuMs`: the GPU's own
     // time per frame (timestamps), < 0 where the backend doesn't report it.
