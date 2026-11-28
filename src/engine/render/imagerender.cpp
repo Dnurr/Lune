@@ -372,6 +372,12 @@ QImage ImageRenderSession::render(const Scene &scene, OrbitCamera camera, const 
         ok = d->frame(scene, camera, nullptr);
         if (traced) {
             if (d->renderer.tracedSamples() != lastSamples) {
+                if (d->renderer.tracedSamples() < lastSamples || d->renderer.tracedSamples() <= 0) {
+                    // Started over (the previous image's samples counted until the scene
+                    // changed: a video's next frame, its liquid's mesh just made): time it anew.
+                    firstSampleAt = -1.0;
+                    d->timings.samplingGpu = -1.0;
+                }
                 if (firstSampleAt < 0.0 && d->renderer.tracedSamples() > 0)
                     firstSampleAt = double(waiting.nsecsElapsed()) / 1e6;
                 else if (firstSampleAt >= 0.0 && d->gpuSeconds > 0.0)

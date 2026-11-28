@@ -39,6 +39,27 @@ struct Api
     QString deviceName;
     QString error; // why it isn't available
     bool tried = false;
+
+    // The last denoise's filter and device buffers, kept for the next one of the same size and
+    // guides (a video's frames, the viewport's progressive steps): committing the filter (its
+    // weights, its kernels) and allocating the buffers cost more than filtering a 1080p image.
+    struct Kept
+    {
+        int width = 0, height = 0;
+        bool albedo = false, normal = false;
+        OIDNBuffer color = nullptr, output = nullptr, albedoBuf = nullptr, normalBuf = nullptr;
+        OIDNFilter filter = nullptr;
+    } kept;
+
+    void releaseKept()
+    {
+        if (kept.filter)
+            releaseFilter(kept.filter);
+        for (OIDNBuffer b : { kept.color, kept.output, kept.albedoBuf, kept.normalBuf })
+            if (b)
+                releaseBuffer(b);
+        kept = {};
+    }
 };
 
 QMutex g_mutex;
@@ -145,38 +166,50 @@ bool denoise(float *color, const float *albedo, const float *normal, int width, 
         return fail(QStringLiteral("Nothing to denoise."));
     const size_t pixel = 4 * sizeof(float);
     const size_t bytes = size_t(width) * size_t(height) * pixel;
-    // Device buffers (GPU memory for a GPU device): written, filtered, read back.
-    OIDNBuffer colorBuf = a.newBuffer(a.device, bytes);
-    OIDNBuffer outBuf = a.newBuffer(a.device, bytes);
-    OIDNBuffer albedoBuf = albedo ? a.newBuffer(a.device, bytes) : nullptr;
-    OIDNBuffer normalBuf = normal ? a.newBuffer(a.device, bytes) : nullptr;
-    OIDNFilter filter = nullptr;
-    bool ok = colorBuf && outBuf && (!albedo || albedoBuf) && (!normal || normalBuf);
-    if (ok) {
-        a.writeBuffer(colorBuf, 0, bytes, color);
-        if (albedoBuf)
-            a.writeBuffer(albedoBuf, 0, bytes, albedo);
-        if (normalBuf)
-            a.writeBuffer(normalBuf, 0, bytes, normal);
-        filter = a.newFilter(a.device, "RT");
-        ok = filter != nullptr;
+    // The filter and its device buffers (GPU memory for a GPU device): the last denoise's when
+    // the size and the guides are the same, else made (and committed) again.
+    Api::Kept &k = a.kept;
+    const bool useAlbedo = albedo != nullptr, useNormal = normal != nullptr && albedo != nullptr; // OIDN takes a normal only with an albedo
+    bool ok = true;
+    if (!k.filter || k.width != width || k.height != height || k.albedo != useAlbedo || k.normal != useNormal) {
+        a.releaseKept();
+        k.width = width;
+        k.height = height;
+        k.albedo = useAlbedo;
+        k.normal = useNormal;
+        k.color = a.newBuffer(a.device, bytes);
+        k.output = a.newBuffer(a.device, bytes);
+        k.albedoBuf = useAlbedo ? a.newBuffer(a.device, bytes) : nullptr;
+        k.normalBuf = useNormal ? a.newBuffer(a.device, bytes) : nullptr;
+        ok = k.color && k.output && (!useAlbedo || k.albedoBuf) && (!useNormal || k.normalBuf);
+        if (ok) {
+            k.filter = a.newFilter(a.device, "RT");
+            ok = k.filter != nullptr;
+        }
+        if (ok) {
+            const size_t row = size_t(width) * pixel;
+            // RGB of RGBA pixels: FLOAT3 with a 16-byte stride.
+            a.setFilterImage(k.filter, "color", k.color, OIDN_FORMAT_FLOAT3, size_t(width), size_t(height), 0, pixel, row);
+            if (useAlbedo)
+                a.setFilterImage(k.filter, "albedo", k.albedoBuf, OIDN_FORMAT_FLOAT3, size_t(width), size_t(height), 0, pixel, row);
+            if (useNormal)
+                a.setFilterImage(k.filter, "normal", k.normalBuf, OIDN_FORMAT_FLOAT3, size_t(width), size_t(height), 0, pixel, row);
+            a.setFilterImage(k.filter, "output", k.output, OIDN_FORMAT_FLOAT3, size_t(width), size_t(height), 0, pixel, row);
+            a.setFilterBool(k.filter, "hdr", true);
+            a.setFilterInt(k.filter, "quality", OIDN_QUALITY_HIGH);
+            a.commitFilter(k.filter);
+        }
     }
     if (ok) {
-        const size_t row = size_t(width) * pixel;
-        // RGB of RGBA pixels: FLOAT3 with a 16-byte stride.
-        a.setFilterImage(filter, "color", colorBuf, OIDN_FORMAT_FLOAT3, size_t(width), size_t(height), 0, pixel, row);
-        if (albedoBuf)
-            a.setFilterImage(filter, "albedo", albedoBuf, OIDN_FORMAT_FLOAT3, size_t(width), size_t(height), 0, pixel, row);
-        if (normalBuf && albedoBuf) // OIDN takes a normal only with an albedo
-            a.setFilterImage(filter, "normal", normalBuf, OIDN_FORMAT_FLOAT3, size_t(width), size_t(height), 0, pixel, row);
-        a.setFilterImage(filter, "output", outBuf, OIDN_FORMAT_FLOAT3, size_t(width), size_t(height), 0, pixel, row);
-        a.setFilterBool(filter, "hdr", true);
-        a.setFilterInt(filter, "quality", OIDN_QUALITY_HIGH);
-        a.commitFilter(filter);
-        a.executeFilter(filter);
+        a.writeBuffer(k.color, 0, bytes, color);
+        if (useAlbedo)
+            a.writeBuffer(k.albedoBuf, 0, bytes, albedo);
+        if (useNormal)
+            a.writeBuffer(k.normalBuf, 0, bytes, normal);
+        a.executeFilter(k.filter);
         // The output's alpha isn't written: keep the input's (the readback overwrites RGB only).
         std::vector<float> out(size_t(width) * size_t(height) * 4);
-        a.readBuffer(outBuf, 0, bytes, out.data());
+        a.readBuffer(k.output, 0, bytes, out.data());
         for (size_t i = 0, n = size_t(width) * size_t(height); i < n; ++i) {
             color[4 * i + 0] = out[4 * i + 0];
             color[4 * i + 1] = out[4 * i + 1];
@@ -185,13 +218,10 @@ bool denoise(float *color, const float *albedo, const float *normal, int width, 
     }
     const char *message = nullptr;
     const bool failed = !ok || a.getDeviceError(a.device, &message) != OIDN_ERROR_NONE;
-    if (filter)
-        a.releaseFilter(filter);
-    for (OIDNBuffer b : { colorBuf, outBuf, albedoBuf, normalBuf })
-        if (b)
-            a.releaseBuffer(b);
-    if (failed)
+    if (failed) {
+        a.releaseKept(); // made again next time
         return fail(QStringLiteral("Denoising failed: %1").arg(QString::fromUtf8(message ? message : "out of memory?")));
+    }
     if (device)
         *device = a.deviceName;
     return true;

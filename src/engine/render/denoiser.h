@@ -9,7 +9,9 @@
 // OIDN is loaded at run time (OpenImageDenoise.dll next to the executable, copied there by the
 // build from third_party/oidn-<version>), so Lune builds and runs without it: available() is
 // then false and image renders skip the step. Its device is made once per process (starting
-// CUDA takes a moment) and kept.
+// CUDA takes a moment) and kept; so are the last denoise's filter and device buffers, for the
+// next image of the same size and guides (a video's frames: the filter's commit, its weights
+// and kernels, costs more than filtering a 1080p image).
 namespace Denoiser
 {
 // Whether OIDN could be loaded (and a device made: the first call does it).

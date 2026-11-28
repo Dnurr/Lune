@@ -700,7 +700,11 @@ is denoised progressively with the same setting.
   `git`-ignored); CMake takes its headers and copies its DLLs next to `Lune.exe` (the core, the
   CPU device with TBB, the CUDA device). `denoiser.cpp` loads `OpenImageDenoise.dll` at run time,
   so Lune builds and runs without it (no denoising then). Its device is the fastest OIDN finds
-  (CUDA on NVIDIA), made once per process.
+  (CUDA on NVIDIA), made once per process. The last denoise's filter and device buffers are
+  kept for the next image of the same size and guides (made again when they change, or after a
+  failure): a video's frames skip the filter's commit (its weights and kernels) and the
+  allocations. At 1080p on an RTX 4070 SUPER the filter takes about 600 ms the first time
+  (starting CUDA), then 145 ms with a new filter each time, 34 ms with the kept one.
 - **The viewport** (`PathTracer::setProgressiveDenoise`, on where the Renderer is interactive:
   `Renderer::setInteractive(false)` for image renders): while it accumulates, at 16, 64, 256, ...
   samples and once more at the target, the three images are read back (QRhi fills them a frame
