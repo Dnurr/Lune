@@ -56,8 +56,104 @@ float random(inout uint state)
 // (photonTarget) and the power it carries, follow it through the transmissive surfaces, and
 // storePhoton() it where it first reaches a diffuse surface after at least one of them.
 // Stand-in: none (the gather then finds nothing, and the traced render is as without photons).
+
+void basis(vec3 N, out vec3 T, out vec3 B)
+{
+    T = normalize(cross(abs(N.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), N));
+    B = cross(N, T);
+}
+
 void tracePhoton(uint index, inout uint rng)
 {
+    int i = min(int(random(rng) * lightCount.x), lightCount.x - 1);
+
+    vec3 I    = lights[i].color.rgb * lights[i].color.w;
+    float phi = 2.0 * PI * random(rng);
+    
+    float d = 0.0;
+
+    float cosMax = 0.0;
+    float omega  = 0.0;
+
+    vec3 o   = vec3(0.0);
+    vec3 dir = vec3(0.0);
+    vec3 pwr = vec3(0.0);
+    if (lights[i].position.w > 0.5) // point
+    {
+        vec3 toC = photonTarget.xyz - lights[i].position.xyz;
+        d        = length(toC);
+        float r  = photonTarget.w;
+        
+        if (d <= r) return;
+
+        vec3 w     = toC / d;
+        cosMax     = sqrt(1.0 - (r * r) / (d * d));
+        float cosT = 1.0 - random(rng) * (1.0 - cosMax);
+        float sinT = sqrt(max(1.0 - cosT * cosT, 0.0));
+        vec3 T, B; basis(w, T, B);
+        dir        = normalize(T * (sinT * cos(phi)) + B * (sinT * sin(phi)) + w * cosT);
+        o          = lights[i].position.xyz;
+        omega      = 2.0 * PI * (1.0 - cosMax);
+        pwr        = I * omega / photonGrid.z;
+    } else { // directional
+        vec3 w  = lights[i].direction.xyz;
+        float R = photonTarget.w;
+        vec3 T, B; basis(w, T, B);
+        float r = R * sqrt(random(rng));
+        o       = photonTarget.xyz - w * (2.0 * R) + (T * cos(phi) + B * sin(phi)) * r;
+        dir     = w;
+        pwr     = I * (PI * R * R) / photonGrid.z;
+    }
+
+    pwr *= float(lightCount.x);
+
+    Ray ray           = Ray(o, dir);
+    bool throughGlass = false;
+    float startPower  = max(pwr.r, max(pwr.g, pwr.b));
+
+    for (int bounce = 0; bounce < 16; ++bounce)
+    {
+        Hit h;
+        if (!traceGlass(ray, 1e-4, 1e30, h)) return;
+
+        RayInstance inst = rayInstances[h.instance];
+
+        if (inst.material1.x > 0.0) // transmission: on
+        {
+            float ior = inst.material0.a;
+            vec3 n    = h.entering ? h.normal : -h.normal;
+            float eta = h.entering ? 1.0 / ior : ior;
+            vec3 t    = refract(ray.dir, n, eta);
+            bool tir  = dot(t, t) < 1e-6;
+            float F   = 1.0;
+
+            if (!tir)
+            {
+                float cosT = h.entering ? -dot(ray.dir, n) : -dot(t, n);
+                float F0   = ((ior - 1.0) / (ior + 1.0)) * ((ior - 1.0) / (ior + 1.0));
+                F          = F0 + (1.0 - F0) * pow(1.0 - cosT, 5.0);
+            }
+
+            if (!h.entering)
+            {
+                vec3 sigma = -log(max(inst.material0.rgb, vec3(1e-4))) / inst.material1.y;
+                pwr *= exp(-sigma * h.t);
+            }
+
+            ray = Ray(h.position, (tir || random(rng) < F) ? reflect(ray.dir, n) : t);
+            throughGlass = true;
+        } else { // opaque
+            if (throughGlass) storePhoton(h.position, pwr, ray.dir);
+            return;
+        }
+
+        if (bounce >= 4)
+        {
+            float p = clamp(max(pwr.r, max(pwr.g, pwr.b)) / max(startPower, 1e-8), 0.05, 1.0);
+            if (random(rng) > p) return;
+            pwr /= p;
+        }
+    }
 }
 
 void main()

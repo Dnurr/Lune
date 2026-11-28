@@ -163,6 +163,7 @@ vec3 radiance(Ray ray, inout uint rng)
     vec3 L = vec3(0.0), throughput = vec3(1.0);
     float prevPdf = -1.0;
     bool diffused = false;
+    bool causticByPhotons = false;
 
     for (int bounce = 0; bounce < frame.w; ++bounce)
     {
@@ -186,6 +187,8 @@ vec3 radiance(Ray ray, inout uint rng)
                     float pL = 1.0 / omega;
                     w = prevPdf * prevPdf / (prevPdf * prevPdf + pL * pL);
                 }
+                
+                if (prevPdf < 0.0 && causticByPhotons) continue;
                 L += clampPath(throughput * Le * w, bounce);
             }
         }
@@ -233,6 +236,32 @@ vec3 radiance(Ray ray, inout uint rng)
             float metallic  = inst.material2.a;
             float roughness = max(inst.material1.w, 0.045);
             if (diffused) roughness = max(roughness, options.y);
+
+            bool gatheredHere = photonsOn() && !diffused;
+            if (gatheredHere)
+            {
+                float r  = photonRadius();
+                vec3 sum = vec3(0.0);
+                ivec3 c0 = photonCell(P);
+
+                for (int z = -1; z <= 1; ++z) {
+                    for (int y = -1; y <= 1; ++y) {
+                        for (int x = -1; x <= 1; ++x) {
+                            for (uint k = photonFirst(c0 + ivec3(x, y, z)); k != PHOTON_NONE; k = photonAfter(k))
+                            {
+                                Photon ph = photonAt(k);
+                                vec3 dd   = ph.position.xyz - P;
+                                if (dot(dd, dd) < r * r && dot(ph.direction.xyz, N) < 0.0)
+                                {
+                                    sum += ph.power.rgb;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                L += throughput * (1.0 - metallic) * baseColor / PI * sum / (PI * r * r);
+            }
 
             vec3 F0 = mix(vec3(0.04), baseColor, metallic);
             float NdotV = max(dot(N, V), 1e-4);
@@ -306,6 +335,7 @@ vec3 radiance(Ray ray, inout uint rng)
                 vec3 F = Fresnel(VdotH, F0);
                 float G = GeomSmith(N, V, next, alpha * 0.5);
 
+                causticByPhotons = false;
                 throughput *= G * F * VdotH / (NdotV * NdotH) / pSpec;
             }
             else
@@ -315,6 +345,7 @@ vec3 radiance(Ray ray, inout uint rng)
                 vec3 T, B; basis(N, T, B);
                 next = normalize(T * (r * cos(phi)) + B * (r * sin(phi)) + N * sqrt(max(1.0 - u1, 0.0)));
                 diffused = true;
+                causticByPhotons = gatheredHere;
 
                 vec3 Hd = normalize(V + next);
                 vec3 Fd = Fresnel(max(dot(V, Hd), 0.0), F0);
