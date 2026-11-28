@@ -24,6 +24,11 @@ class RayScene;
 // reads the normals from the ray scene's buffers as the compute path does); built once, kept
 // while the ray scene places it. A TLAS of RayScene::placed() every frame (instance custom
 // index = the ray scene's instance index), one per frame in flight.
+//
+// The caustic photons too (PhotonMap): photon_trace.comp built the same way
+// (:/shaders/photon_trace_rq.spv), its bindings a subset of path_trace.comp's, so it shares the
+// pipeline layout and the frame's descriptor set. A sample: PhotonMap::clear(), begin() (the
+// acceleration structures, the descriptor set), tracePhotons(), PhotonMap::grid(), trace().
 class RtPathTracer
 {
 public:
@@ -53,10 +58,17 @@ public:
     // Waits for the device and destroys everything native.
     void release();
 
-    // Records, outside any pass: the acceleration structures for the ray scene's instances,
-    // then one sample over `size` (8x8 groups). False if it couldn't (a texture format it
-    // doesn't know): nothing recorded.
-    bool render(QRhiCommandBuffer *cb, const Resources &r, const QSize &size);
+    // Records, outside any pass: the acceleration structures for the ray scene's instances and
+    // this frame's descriptor set. False if it couldn't (a texture format it doesn't know):
+    // nothing recorded, and tracePhotons() and trace() do nothing this frame.
+    bool begin(QRhiCommandBuffer *cb, const Resources &r);
+    // Whether the photons can be traced here (the ray query photon shader is there).
+    bool tracesPhotons() const;
+    // After begin(), outside any pass: `count` photons (photon_trace.comp, 64 per group).
+    void tracePhotons(QRhiCommandBuffer *cb, int count);
+    // After begin() (and the photon map's passes), outside any pass: one sample over `size`
+    // (8x8 groups).
+    void trace(QRhiCommandBuffer *cb, const QSize &size);
 
 private:
     struct Impl;

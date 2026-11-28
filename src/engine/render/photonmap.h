@@ -25,8 +25,9 @@ class RayScene;
 // sample as progressive photon mapping prescribes (Knaus and Zwicker 2011: r_{i+1}^2 = r_i^2
 // (i + alpha) / (i + 1)), so the accumulation's average converges to the caustic.
 //
-// QRhi compute on every backend (the photons trace with the compute BVH, also on a device with
-// RT cores: a few hundred thousand rays a sample).
+// QRhi compute on every backend, the photons traced with the compute BVH; on a device with RT
+// cores RtPathTracer traces them instead (photon_trace.comp built with ray queries, between
+// clear() and grid()).
 class PhotonMap
 {
 public:
@@ -57,6 +58,12 @@ public:
     bool prepare(QRhiResourceUpdateBatch *rub, const Settings &settings, int sampleIndex);
     // The three passes (outside any render pass), when prepare() said on.
     void build(QRhiCommandBuffer *cb);
+    // The same one at a time, for a tracer that traces the photons itself (RtPathTracer: clear(),
+    // its own photon_trace dispatch of emitted() invocations, grid()). Nothing when off.
+    void clear(QRhiCommandBuffer *cb);
+    void trace(QRhiCommandBuffer *cb);
+    void grid(QRhiCommandBuffer *cb);
+    int emitted() const { return m_on ? m_emitted : 0; }
 
     bool on() const { return m_on; }
     float radius() const { return m_radius; } // this sample's

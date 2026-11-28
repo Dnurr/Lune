@@ -338,7 +338,6 @@ void PathTracer::render(QRhiCommandBuffer *cb)
 
 void PathTracer::traceSample(QRhiCommandBuffer *cb)
 {
-    m_photonMap.build(cb); // when on: this sample's photons, before the paths gather them
     if (m_rt) {
         const Inputs &in = m_inputs;
         if (!in.lights || !in.environment || !in.environmentMap || !in.spectralCie || !in.spectralTable)
@@ -356,12 +355,30 @@ void PathTracer::traceSample(QRhiCommandBuffer *cb)
         r.spectralTable = in.spectralTable;
         r.photonUniforms = m_photonMap.uniforms();
         r.photonData = m_photonMap.data();
-        if (m_rt->render(cb, r, m_size)) {
+        // This sample's photons before the paths gather them: on the RT cores too where the ray
+        // query photon shader is there (between the map's clear and grid passes).
+        const bool rtPhotons = m_rt->tracesPhotons();
+        if (rtPhotons)
+            m_photonMap.clear(cb);
+        else
+            m_photonMap.build(cb);
+        if (m_rt->begin(cb, r)) {
+            if (rtPhotons) {
+                m_rt->tracePhotons(cb, m_photonMap.emitted());
+                m_photonMap.grid(cb);
+            }
+            m_rt->trace(cb, m_size);
             ++m_samples;
             return;
         }
         qWarning("PathTracer: the RT cores couldn't trace this frame; using the compute BVH from now on.");
         m_rt.reset();
+        if (rtPhotons) { // the map was only cleared
+            m_photonMap.trace(cb);
+            m_photonMap.grid(cb);
+        }
+    } else {
+        m_photonMap.build(cb); // when on: this sample's photons, before the paths gather them
     }
     rebuildBindings();
     if (!m_tracePipe || m_bindingsDirty)

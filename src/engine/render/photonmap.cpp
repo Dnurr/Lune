@@ -164,6 +164,13 @@ bool PhotonMap::rebuildBindings()
 
 void PhotonMap::build(QRhiCommandBuffer *cb)
 {
+    clear(cb);
+    trace(cb);
+    grid(cb);
+}
+
+void PhotonMap::clear(QRhiCommandBuffer *cb)
+{
     if (!m_on)
         return;
     const int cells = 1 << CellBits;
@@ -172,11 +179,23 @@ void PhotonMap::build(QRhiCommandBuffer *cb)
     cb->setShaderResources(m_clearSrb.get());
     cb->dispatch((cells + 255) / 256, 1, 1);
     cb->endComputePass();
+}
+
+void PhotonMap::trace(QRhiCommandBuffer *cb)
+{
+    if (!m_on)
+        return;
     cb->beginComputePass();
     cb->setComputePipeline(m_tracePipe.get());
     cb->setShaderResources(m_traceSrb.get());
     cb->dispatch((m_emitted + 63) / 64, 1, 1);
     cb->endComputePass();
+}
+
+void PhotonMap::grid(QRhiCommandBuffer *cb)
+{
+    if (!m_on)
+        return;
     // Every stored photon (at most the capacity; the shader stops at the count).
     cb->beginComputePass();
     cb->setComputePipeline(m_gridPipe.get());

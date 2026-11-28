@@ -261,24 +261,29 @@ find_package(Vulkan QUIET COMPONENTS glslangValidator)
 if(TARGET Vulkan::glslangValidator)
     set(LUNE_SHADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/render/shaders")
     set(LUNE_RQ_DIR "${CMAKE_CURRENT_BINARY_DIR}/rayquery")
-    set(LUNE_RQ_SRC "${LUNE_RQ_DIR}/path_trace_rq.comp")
-    set(LUNE_RQ_SPV "${LUNE_RQ_DIR}/path_trace_rq.spv")
-    add_custom_command(OUTPUT "${LUNE_RQ_SPV}"
-        COMMAND ${CMAKE_COMMAND} -DIN=${LUNE_SHADER_DIR}/path_trace.comp -DOUT=${LUNE_RQ_SRC}
-                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/rayquery_variant.cmake"
-        COMMAND Vulkan::glslangValidator --quiet --target-env vulkan1.2 -V -I${LUNE_SHADER_DIR}
-                "${LUNE_RQ_SRC}" -o "${LUNE_RQ_SPV}"
-        DEPENDS ${LUNE_SHADER_DIR}/path_trace.comp ${LUNE_SHADER_DIR}/raytrace.glsl ${LUNE_SHADER_DIR}/brdf.glsl
-                ${LUNE_SHADER_DIR}/spectral.glsl ${LUNE_SHADER_DIR}/photons.glsl ${LUNE_SHADER_DIR}/dispersion.glsl
-                ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rayquery_variant.cmake
-        COMMENT "Compiling path_trace.comp for ray queries (path_trace_rq.spv)"
-        VERBATIM)
-    set_source_files_properties("${LUNE_RQ_SPV}" PROPERTIES GENERATED TRUE)
+    # path_trace.comp and photon_trace.comp (the caustic photons, on the RT cores too).
+    set(LUNE_RQ_SPVS "")
+    foreach(LUNE_RQ_NAME path_trace photon_trace)
+        set(LUNE_RQ_SRC "${LUNE_RQ_DIR}/${LUNE_RQ_NAME}_rq.comp")
+        set(LUNE_RQ_SPV "${LUNE_RQ_DIR}/${LUNE_RQ_NAME}_rq.spv")
+        add_custom_command(OUTPUT "${LUNE_RQ_SPV}"
+            COMMAND ${CMAKE_COMMAND} -DIN=${LUNE_SHADER_DIR}/${LUNE_RQ_NAME}.comp -DOUT=${LUNE_RQ_SRC}
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/rayquery_variant.cmake"
+            COMMAND Vulkan::glslangValidator --quiet --target-env vulkan1.2 -V -I${LUNE_SHADER_DIR}
+                    "${LUNE_RQ_SRC}" -o "${LUNE_RQ_SPV}"
+            DEPENDS ${LUNE_SHADER_DIR}/${LUNE_RQ_NAME}.comp ${LUNE_SHADER_DIR}/raytrace.glsl ${LUNE_SHADER_DIR}/brdf.glsl
+                    ${LUNE_SHADER_DIR}/spectral.glsl ${LUNE_SHADER_DIR}/photons.glsl ${LUNE_SHADER_DIR}/dispersion.glsl
+                    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rayquery_variant.cmake
+            COMMENT "Compiling ${LUNE_RQ_NAME}.comp for ray queries (${LUNE_RQ_NAME}_rq.spv)"
+            VERBATIM)
+        set_source_files_properties("${LUNE_RQ_SPV}" PROPERTIES GENERATED TRUE)
+        list(APPEND LUNE_RQ_SPVS "${LUNE_RQ_SPV}")
+    endforeach()
     qt_add_resources(Lune "rayquery_shaders"
         PREFIX "/shaders"
         BASE "${LUNE_RQ_DIR}"
         OPTIONS --no-compress
-        FILES "${LUNE_RQ_SPV}")
+        FILES ${LUNE_RQ_SPVS})
 
     # VK_LAYER_LUNE_ray_tracing (src/vklayer): turns on ray queries in the Vulkan device Qt
     # creates for the viewport, which QRhi can't be asked to do. Next to Lune.exe with its

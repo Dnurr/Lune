@@ -104,6 +104,7 @@ struct RtPathTracer::Impl
     VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
     VkPipelineLayout pipeLayout = VK_NULL_HANDLE;
     VkPipeline pipeline = VK_NULL_HANDLE;
+    VkPipeline photonPipeline = VK_NULL_HANDLE; // null: the photons stay on the compute BVH
     VkDescriptorPool pool = VK_NULL_HANDLE;
     VkSampler cubeSampler = VK_NULL_HANDLE, nearestSampler = VK_NULL_HANDLE;
 
@@ -111,6 +112,7 @@ struct RtPathTracer::Impl
     std::vector<Retired> retired;
     Slot frameSlots[kSlots];
     quint64 frame = 0;
+    Slot *current = nullptr; // this frame's, after a begin() that succeeded
 
     uint32_t memoryType(uint32_t bits, VkMemoryPropertyFlags flags) const
     {
@@ -194,25 +196,58 @@ struct RtPathTracer::Impl
     }
 
     bool createPipeline();
+    VkPipeline createComputePipeline(const QString &spv);
+    void dispatch(QRhiCommandBuffer *cb, VkPipeline p, uint32_t x, uint32_t y);
     bool buildBlases(VkCommandBuffer cb, const RayScene &rays);
     bool buildTlas(VkCommandBuffer cb, Slot &slot, const RayScene &rays);
     VkImageView view(Slot &slot, QRhiTexture *t, VkImageViewType type);
     void toLayout(VkCommandBuffer cb, QRhiTexture *t, VkImageLayout layout, VkAccessFlags dstAccess);
 };
 
-bool RtPathTracer::Impl::createPipeline()
+// A compute pipeline of the ray query SPIR-V at `spv` with the shared layout; null if it can't.
+VkPipeline RtPathTracer::Impl::createComputePipeline(const QString &spv)
 {
-    QFile file(QStringLiteral(":/shaders/path_trace_rq.spv"));
+    QFile file(spv);
     if (!file.open(QIODevice::ReadOnly))
-        return false;
-    const QByteArray spv = file.readAll();
+        return VK_NULL_HANDLE;
+    const QByteArray code = file.readAll();
     VkShaderModuleCreateInfo smi { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
-    smi.codeSize = size_t(spv.size());
-    smi.pCode = reinterpret_cast<const uint32_t *>(spv.constData());
+    smi.codeSize = size_t(code.size());
+    smi.pCode = reinterpret_cast<const uint32_t *>(code.constData());
     VkShaderModule module = VK_NULL_HANDLE;
     if (df->vkCreateShaderModule(dev, &smi, nullptr, &module) != VK_SUCCESS)
-        return false;
+        return VK_NULL_HANDLE;
+    VkComputePipelineCreateInfo cpi { VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO };
+    cpi.stage = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO };
+    cpi.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    cpi.stage.module = module;
+    cpi.stage.pName = "main";
+    cpi.layout = pipeLayout;
+    VkPipeline p = VK_NULL_HANDLE;
+    const VkResult err = df->vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &cpi, nullptr, &p);
+    df->vkDestroyShaderModule(dev, module, nullptr);
+    return err == VK_SUCCESS ? p : VK_NULL_HANDLE;
+}
 
+// One dispatch of `p` with this frame's set, after what QRhi wrote since (the photon map's clear
+// or grid pass), its writes then visible to whatever comes next (QRhi's passes, the resolve).
+void RtPathTracer::Impl::dispatch(QRhiCommandBuffer *cb, VkPipeline p, uint32_t x, uint32_t y)
+{
+    cb->beginExternal();
+    const VkCommandBuffer vcb = static_cast<const QRhiVulkanCommandBufferNativeHandles *>(cb->nativeHandles())->commandBuffer;
+    barrier(vcb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_UNIFORM_READ_BIT);
+    df->vkCmdBindPipeline(vcb, VK_PIPELINE_BIND_POINT_COMPUTE, p);
+    df->vkCmdBindDescriptorSets(vcb, VK_PIPELINE_BIND_POINT_COMPUTE, pipeLayout, 0, 1, &current->set, 0, nullptr);
+    df->vkCmdDispatch(vcb, x, y, 1);
+    barrier(vcb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+            VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
+    cb->endExternal();
+}
+
+bool RtPathTracer::Impl::createPipeline()
+{
     const VkShaderStageFlags cs = VK_SHADER_STAGE_COMPUTE_BIT;
     const VkDescriptorSetLayoutBinding bindings[] = {
         { kTraceBuf, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, cs, nullptr },
@@ -241,18 +276,13 @@ bool RtPathTracer::Impl::createPipeline()
     pli.setLayoutCount = 1;
     pli.pSetLayouts = &setLayout;
     df->vkCreatePipelineLayout(dev, &pli, nullptr, &pipeLayout);
-    VkComputePipelineCreateInfo cpi { VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO };
-    cpi.stage = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO };
-    cpi.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-    cpi.stage.module = module;
-    cpi.stage.pName = "main";
-    cpi.layout = pipeLayout;
-    const VkResult err = df->vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &cpi, nullptr, &pipeline);
-    df->vkDestroyShaderModule(dev, module, nullptr);
-    if (err != VK_SUCCESS) {
-        pipeline = VK_NULL_HANDLE;
+    pipeline = createComputePipeline(QStringLiteral(":/shaders/path_trace_rq.spv"));
+    if (!pipeline)
         return false;
-    }
+    // The photons: a subset of path_trace.comp's bindings, so the same layout and set.
+    photonPipeline = createComputePipeline(QStringLiteral(":/shaders/photon_trace_rq.spv"));
+    if (!photonPipeline)
+        qWarning("RtPathTracer: no ray query photon pipeline (photon_trace_rq.spv); photons on the compute BVH.");
 
     const VkDescriptorPoolSize sizes[] = {
         { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4 * kSlots },
@@ -599,6 +629,8 @@ void RtPathTracer::release()
         d->df->vkDestroyDescriptorPool(d->dev, d->pool, nullptr);
     if (d->pipeline)
         d->df->vkDestroyPipeline(d->dev, d->pipeline, nullptr);
+    if (d->photonPipeline)
+        d->df->vkDestroyPipeline(d->dev, d->photonPipeline, nullptr);
     if (d->pipeLayout)
         d->df->vkDestroyPipelineLayout(d->dev, d->pipeLayout, nullptr);
     if (d->setLayout)
@@ -607,10 +639,12 @@ void RtPathTracer::release()
     d.reset();
 }
 
-bool RtPathTracer::render(QRhiCommandBuffer *cb, const Resources &r, const QSize &size)
+bool RtPathTracer::begin(QRhiCommandBuffer *cb, const Resources &r)
 {
 #ifdef LUNE_VULKAN_RT
-    if (!d || !r.rays || !r.trace || !r.accumulation || !r.albedoGuide || !r.normalGuide || !r.lights || !r.environment || !r.environmentMap || !r.spectralCie
+    if (d)
+        d->current = nullptr;
+    if (!d ||!r.rays || !r.trace || !r.accumulation || !r.albedoGuide || !r.normalGuide || !r.lights || !r.environment || !r.environmentMap || !r.spectralCie
         || !r.spectralTable || !r.rays->nodes() || !r.photonUniforms || !r.photonData)
         return false;
     Impl &D = *d;
@@ -710,20 +744,46 @@ bool RtPathTracer::render(QRhiCommandBuffer *cb, const Resources &r, const QSize
         write(kSpectralTable, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE).pImageInfo = &tableInfo;
         write(kSpectralSampler, VK_DESCRIPTOR_TYPE_SAMPLER).pImageInfo = &samplerInfo;
         D.df->vkUpdateDescriptorSets(D.dev, uint32_t(writes.size()), writes.data(), 0, nullptr);
-
-        D.df->vkCmdBindPipeline(vcb, VK_PIPELINE_BIND_POINT_COMPUTE, D.pipeline);
-        D.df->vkCmdBindDescriptorSets(vcb, VK_PIPELINE_BIND_POINT_COMPUTE, D.pipeLayout, 0, 1, &slot.set, 0, nullptr);
-        D.df->vkCmdDispatch(vcb, uint32_t((size.width() + 7) / 8), uint32_t((size.height() + 7) / 8), 1);
-        // Whatever QRhi does next with the accumulation (the resolve) waits for the writes.
-        D.barrier(vcb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                  VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
+        D.current = &slot;
     }
     cb->endExternal();
     return ok;
 #else
     Q_UNUSED(cb);
     Q_UNUSED(r);
-    Q_UNUSED(size);
     return false;
+#endif
+}
+
+bool RtPathTracer::tracesPhotons() const
+{
+#ifdef LUNE_VULKAN_RT
+    return d && d->photonPipeline;
+#else
+    return false;
+#endif
+}
+
+void RtPathTracer::tracePhotons(QRhiCommandBuffer *cb, int count)
+{
+#ifdef LUNE_VULKAN_RT
+    if (!d || !d->current || !d->photonPipeline || count <= 0)
+        return;
+    d->dispatch(cb, d->photonPipeline, uint32_t((count + 63) / 64), 1);
+#else
+    Q_UNUSED(cb);
+    Q_UNUSED(count);
+#endif
+}
+
+void RtPathTracer::trace(QRhiCommandBuffer *cb, const QSize &size)
+{
+#ifdef LUNE_VULKAN_RT
+    if (!d || !d->current)
+        return;
+    d->dispatch(cb, d->pipeline, uint32_t((size.width() + 7) / 8), uint32_t((size.height() + 7) / 8));
+#else
+    Q_UNUSED(cb);
+    Q_UNUSED(size);
 #endif
 }

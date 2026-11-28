@@ -638,9 +638,15 @@ the samples converges to the caustic (the bias and the noise both vanish).
   gather side declares it readonly (`PHOTONS_READ_ONLY`). Lookups: `photonsOn()`,
   `photonRadius()`, `photonCell()`, `photonFirst()`, `photonAfter()`, `photonAt()`,
   `storePhoton()`.
-- **Backends:** QRhi compute everywhere; the photons trace with the compute BVH even on a device
-  with RT cores (a few hundred thousand rays a sample, against the paths' millions). The RT path
-  binds the two photon buffers too.
+- **Backends:** QRhi compute everywhere, the photons traced with the compute BVH. On a device
+  with RT cores RtPathTracer traces them too: `photon_trace.comp` is built a second time with
+  ray queries (`photon_trace_rq.spv`, like `path_trace_rq.spv`); its bindings are a subset of
+  the path tracer's, so it shares the pipeline layout and the frame's descriptor set. A sample is
+  then the map's clear pass (QRhi), `RtPathTracer::begin()` (the acceleration structures, the
+  set), `tracePhotons()`, the grid pass (QRhi), `trace()`. Without `photon_trace_rq.spv` the
+  photons stay on the compute BVH. In `demos/liquid_traced.lune` (1080p, 262144 photons, RTX
+  4070 SUPER) a sample went from 4.2 to 2.0 ms (1.4 ms without photons), the image the same as
+  the compute render's.
 - **Command line:** `--no-photons` renders without the photon map (caustics from the paths alone:
   the reference to compare the photons against, with `--exact`). `--timings` prints where the
   time went (`ImageRenderSession::timings()`): making the device, until the first sample (the
