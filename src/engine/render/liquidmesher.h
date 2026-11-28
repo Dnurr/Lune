@@ -33,6 +33,14 @@ class QRhiResourceUpdateBatch;
 // Every readback is tagged with the scene time it was asked at, so upToDate(seconds) tells
 // whether mesh() is the liquid at that time: until it is, the Renderer holds the path tracer
 // (no samples of a stale liquid).
+//
+// The cache: the meshes made are kept in memory for every LiquidMesher of the process (the
+// viewport's and the image renders', a video's included), by their drops and smoothing. Drops
+// the same as a kept mesh's (a frame rendered again, a video rendered again after a change to
+// the materials, lights or camera, a scrub back to a frame seen) take that mesh instead of
+// meshing them again. Past setCacheBudget() bytes the least recently used go first. Being keyed
+// by the drops themselves, it can't hand out a stale mesh: an edit that moves the particles
+// makes other drops, and a change to LiquidSurface's code needs a new build (a new process).
 class LiquidMesher
 {
 public:
@@ -40,6 +48,14 @@ public:
     static constexpr float CellPerRadius = 0.5f;
     // At most this many grid points along an axis (the cells grow when the liquid is wider).
     static constexpr int MaxGridPoints = 256;
+    // The cache's memory (system memory, every mesher together) unless setCacheBudget() says.
+    static constexpr quint64 DefaultCacheBudget = 1024ull * 1024 * 1024;
+
+    // The cache's budget in bytes; 0 turns it off. Less than it holds drops the oldest meshes.
+    static void setCacheBudget(quint64 bytes);
+    // What the cache holds: bytes and meshes.
+    static quint64 cacheBytes();
+    static int cacheMeshes();
 
     LiquidMesher();
     ~LiquidMesher();
@@ -63,13 +79,15 @@ public:
     bool upToDate(float seconds) const;
     // Some work under way (a readback, a job): frames are wanted.
     bool busy() const;
-    // For the stats: the last mesh's drops, grid and triangles, and how long the job took.
+    // For the stats: the last mesh's drops, grid and triangles, how long the job took, and
+    // whether it came from the cache (no job this time).
     struct Stats
     {
         int drops = 0;
         int gridX = 0, gridY = 0, gridZ = 0;
         int triangles = 0;
         double milliseconds = 0.0;
+        bool cached = false;
     };
     Stats stats() const { return m_stats; }
 
@@ -81,6 +99,9 @@ private:
         Stats stats;
     };
     static Result build(std::vector<LiquidSurface::Drop> drops, float smoothing);
+    // The cache (see above): a kept mesh of exactly these drops, or false; keeping a new one.
+    static bool cached(const std::vector<LiquidSurface::Drop> &drops, float smoothing, Result &out);
+    static void keep(const std::vector<LiquidSurface::Drop> &drops, float smoothing, const Result &result);
     void collect(Readback &r);
 
     QRhi *m_rhi = nullptr;

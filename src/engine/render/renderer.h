@@ -71,6 +71,9 @@ struct FrameStats
     int liquidGrid[3] = { 0, 0, 0 };
     int liquidTriangles = 0;
     double liquidMs = 0.0;
+    bool liquidCached = false;   // that mesh came from LiquidMesher's cache
+    quint64 liquidCache = 0;     // bytes the cache holds
+    int liquidCacheMeshes = 0;
 };
 
 // How meshes are shaded (the viewport's shading menu, and each pass of an image render).

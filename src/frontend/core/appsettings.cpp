@@ -7,6 +7,7 @@ namespace
 {
 const char *kBackendKey = "graphics/backend";
 const char *kFluidCacheKey = "simulation/fluidCacheMB";
+const char *kLiquidCacheKey = "simulation/liquidCacheMB";
 
 struct BackendName
 {
@@ -84,6 +85,18 @@ int fluidCacheMegabytes()
 void setFluidCacheMegabytes(int megabytes)
 {
     QSettings().setValue(QString::fromLatin1(kFluidCacheKey), qBound(MinFluidCacheMegabytes, megabytes, MaxFluidCacheMegabytes));
+}
+
+int liquidCacheMegabytes()
+{
+    const int mb = QSettings().value(QString::fromLatin1(kLiquidCacheKey), 1024).toInt();
+    return qBound(MinLiquidCacheMegabytes, mb, MaxLiquidCacheMegabytes);
+}
+
+void setLiquidCacheMegabytes(int megabytes)
+{
+    QSettings().setValue(QString::fromLatin1(kLiquidCacheKey),
+                         qBound(MinLiquidCacheMegabytes, megabytes, MaxLiquidCacheMegabytes));
 }
 
 void setBackend(QRhi::Implementation backend)

@@ -70,13 +70,17 @@ void StatsOverlay::frameRendered(double cpuMs, const FrameStats &stats, const ch
                                                 .arg(stats.fluidSteps)
                                                 .arg(double(stats.fluidCache) / (1024.0 * 1024.0), 0, 'f', 0))
                      + (stats.liquidDrops == 0 ? QString()
-                                               : QStringLiteral("\nliquid mesh: %1 drops  %2 x %3 x %4  %5 tris  %6 ms")
+                                               : QStringLiteral("\nliquid mesh: %1 drops  %2 x %3 x %4  %5 tris  %6 ms%7"
+                                                                "\nliquid cache: %8 meshes  %9 MB")
                                                      .arg(c.toString(stats.liquidDrops))
                                                      .arg(stats.liquidGrid[0])
                                                      .arg(stats.liquidGrid[1])
                                                      .arg(stats.liquidGrid[2])
                                                      .arg(c.toString(stats.liquidTriangles))
-                                                     .arg(stats.liquidMs, 0, 'f', 0))));
+                                                     .arg(stats.liquidMs, 0, 'f', 0)
+                                                     .arg(stats.liquidCached ? QStringLiteral(" (cached)") : QString())
+                                                     .arg(stats.liquidCacheMeshes)
+                                                     .arg(double(stats.liquidCache) / (1024.0 * 1024.0), 0, 'f', 0))));
     reposition();
 
     m_window.restart();

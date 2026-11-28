@@ -1808,6 +1808,9 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
         m_stats.liquidGrid[2] = ls.gridZ;
         m_stats.liquidTriangles = ls.triangles;
         m_stats.liquidMs = ls.milliseconds;
+        m_stats.liquidCached = ls.cached;
+        m_stats.liquidCache = LiquidMesher::cacheBytes();
+        m_stats.liquidCacheMeshes = LiquidMesher::cacheMeshes();
     }
     m_stats.drawCalls += m_stats.fluids;
     const bool particlePass = !traced && (m_stats.emitters > 0 || m_stats.fluids > 0 || m_liquids.active());

@@ -7,6 +7,8 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <list>
+#include <mutex>
 #include <thread>
 #include <unordered_map>
 
@@ -62,6 +64,109 @@ struct LiquidMesher::Readback
     bool ready = false;
 };
 
+namespace
+{
+// The cache's meshes, most recently used first, and where each is by its drops' hash (a hash
+// two sets of drops share: the newer replaces the older).
+struct MeshCache
+{
+    struct Entry
+    {
+        quint64 key = 0;
+        std::vector<LiquidSurface::Drop> drops;
+        float smoothing = 0.0f;
+        MeshPtr mesh;
+        LiquidMesher::Stats stats;
+        quint64 bytes = 0;
+    };
+    std::mutex mutex;
+    std::list<Entry> entries;
+    std::unordered_map<quint64, std::list<Entry>::iterator> byKey;
+    quint64 bytes = 0;
+    quint64 budget = LiquidMesher::DefaultCacheBudget;
+
+    void erase(std::list<Entry>::iterator it)
+    {
+        bytes -= it->bytes;
+        byKey.erase(it->key);
+        entries.erase(it);
+    }
+    void trim()
+    {
+        while (bytes > budget && !entries.empty())
+            erase(std::prev(entries.end()));
+    }
+};
+
+MeshCache &meshCache()
+{
+    static MeshCache cache;
+    return cache;
+}
+
+quint64 dropsKey(const std::vector<LiquidSurface::Drop> &drops, float smoothing)
+{
+    return quint64(qHashBits(drops.data(), drops.size() * sizeof(LiquidSurface::Drop), qHash(smoothing)));
+}
+} // namespace
+
+void LiquidMesher::setCacheBudget(quint64 bytes)
+{
+    MeshCache &c = meshCache();
+    const std::lock_guard<std::mutex> lock(c.mutex);
+    c.budget = bytes;
+    c.trim();
+}
+
+quint64 LiquidMesher::cacheBytes()
+{
+    MeshCache &c = meshCache();
+    const std::lock_guard<std::mutex> lock(c.mutex);
+    return c.bytes;
+}
+
+int LiquidMesher::cacheMeshes()
+{
+    MeshCache &c = meshCache();
+    const std::lock_guard<std::mutex> lock(c.mutex);
+    return int(c.entries.size());
+}
+
+bool LiquidMesher::cached(const std::vector<LiquidSurface::Drop> &drops, float smoothing, Result &out)
+{
+    MeshCache &c = meshCache();
+    const std::lock_guard<std::mutex> lock(c.mutex);
+    const auto it = c.byKey.find(dropsKey(drops, smoothing));
+    if (it == c.byKey.end() || it->second->smoothing != smoothing || !sameDrops(it->second->drops, drops))
+        return false;
+    c.entries.splice(c.entries.begin(), c.entries, it->second); // the most recently used now
+    out.mesh = it->second->mesh;
+    out.stats = it->second->stats;
+    out.stats.cached = true;
+    return true;
+}
+
+void LiquidMesher::keep(const std::vector<LiquidSurface::Drop> &drops, float smoothing, const Result &result)
+{
+    if (!result.mesh)
+        return;
+    const Mesh &m = *result.mesh;
+    const quint64 bytes = quint64(m.vertices.size() * sizeof(MeshVertex) + m.indices.size() * sizeof(quint32)
+                                  + m.submeshes.size() * sizeof(Submesh) + drops.size() * sizeof(LiquidSurface::Drop))
+                          + sizeof(MeshCache::Entry) + sizeof(Mesh);
+    MeshCache &c = meshCache();
+    const std::lock_guard<std::mutex> lock(c.mutex);
+    if (bytes > c.budget)
+        return; // wouldn't fit (or the cache is off)
+    const quint64 key = dropsKey(drops, smoothing);
+    if (const auto it = c.byKey.find(key); it != c.byKey.end())
+        c.erase(it->second);
+    c.entries.push_front({ key, drops, smoothing, result.mesh, result.stats, bytes });
+    c.byKey.emplace(key, c.entries.begin());
+    c.bytes += bytes;
+    c.trim();
+}
+
 LiquidMesher::LiquidMesher() = default;
 
 LiquidMesher::~LiquidMesher()
@@ -103,6 +208,7 @@ void LiquidMesher::request(QRhiResourceUpdateBatch *rub, const std::vector<Parti
     // A finished job: its mesh is the liquid at the time it was read back.
     if (m_job.valid() && m_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         Result r = m_job.get();
+        keep(m_jobDrops, m_jobSmoothing, r);
         m_mesh = r.mesh;
         m_stats = r.stats;
         m_meshDrops = std::move(m_jobDrops);
@@ -186,6 +292,17 @@ void LiquidMesher::collect(Readback &r)
     if (!m_empty && first.smoothing == m_meshSmoothing && sameDrops(drops, m_meshDrops)) {
         m_seconds = r.seconds; // the mesh we have is still the liquid
         m_material = first.material;
+        return;
+    }
+    // A surface meshed before (this mesher or another): taken from the cache.
+    if (Result hit; cached(drops, first.smoothing, hit)) {
+        m_mesh = hit.mesh;
+        m_stats = hit.stats;
+        m_meshDrops = std::move(drops);
+        m_meshSmoothing = first.smoothing;
+        m_material = first.material;
+        m_seconds = r.seconds;
+        m_empty = false;
         return;
     }
     // A new surface: meshed away from the frames.

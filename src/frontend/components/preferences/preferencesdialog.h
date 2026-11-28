@@ -18,8 +18,10 @@ public:
 
     QRhi::Implementation backend() const;
     int fluidCacheMegabytes() const;
+    int liquidCacheMegabytes() const;
 
 private:
     QComboBox *m_backend = nullptr;
     QSpinBox *m_fluidCache = nullptr;
+    QSpinBox *m_liquidCache = nullptr;
 };

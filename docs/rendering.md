@@ -935,9 +935,21 @@ caustics through it with the glass's code, and the photons aim at it too.
 5. **RT cores:** RtPathTracer remembers which tree each BLAS was built from and builds it again
    when the tree at its key changes (a new mesh at a freed one's address).
 
-The stats overlay shows the last mesh (drops, grid, triangles, milliseconds). With the stand-in
-field (a union of spheres), `demos/liquid_traced.lune` (the vortex at frame 90, Traced):
-6858 drops, a 79 x 114 x 76 grid, 64696 triangles in about 50 ms.
+6. **The cache:** every mesh made is kept in system memory, by its drops and smoothing, for
+   every LiquidMesher in the process (the viewport's and each image render's, so a video
+   rendered again after a change to the materials, lights or camera finds its frames there).
+   Before meshing, drops the same as a kept mesh's (compared in full, not only by their hash)
+   take that mesh and the job is skipped. Keyed by the drops themselves, it can't go stale: an
+   edit that moves the particles makes other drops, and new `LiquidSurface` code means a new
+   process. The budget is Edit > Preferences > Liquid cache (1024 MB; 0 turns it off,
+   `LiquidMesher::setCacheBudget()`); past it the least recently used meshes go first.
+
+The stats overlay shows the last mesh (drops, grid, triangles, milliseconds, "cached" when it
+came from the cache) and what the cache holds. With the Author's metaball field,
+`demos/liquid_traced.lune` (the vortex at frame 90, Traced): 6858 drops, a 79 x 115 x 78 grid,
+48844 triangles in about 75 ms; the first sample comes about 270 ms after the frame starts, and
+about 130 ms when the mesh comes from the cache (the rest is the particles simulated up to the
+frame and read back).
 
 ## Fluids
 

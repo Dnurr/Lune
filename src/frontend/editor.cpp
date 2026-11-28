@@ -37,6 +37,7 @@
 #include "components/palette/commandpalette.h"
 #include "components/preferences/preferencesdialog.h"
 #include "core/appsettings.h"
+#include "engine/render/liquidmesher.h"
 #include "components/render/renderresultdialog.h"
 #include "components/render/rendersettingsdialog.h"
 #include "components/viewport/shadingmenu.h"
@@ -82,6 +83,7 @@ Editor::Editor(QWidget *parent)
     }
     setCentralWidget(m_viewport);
     m_viewport->setFluidCacheBudget(quint64(AppSettings::fluidCacheMegabytes()) * 1024 * 1024);
+    LiquidMesher::setCacheBudget(quint64(AppSettings::liquidCacheMegabytes()) * 1024 * 1024);
 
     m_viewport->setEditorContext(m_scene, m_selection, m_undo);
     m_viewport->setDisplaySettings(m_display);
@@ -580,6 +582,8 @@ void Editor::showPreferences()
         return;
     AppSettings::setFluidCacheMegabytes(dialog.fluidCacheMegabytes());
     m_viewport->setFluidCacheBudget(quint64(AppSettings::fluidCacheMegabytes()) * 1024 * 1024);
+    AppSettings::setLiquidCacheMegabytes(dialog.liquidCacheMegabytes());
+    LiquidMesher::setCacheBudget(quint64(AppSettings::liquidCacheMegabytes()) * 1024 * 1024);
     const QRhi::Implementation before = AppSettings::backend();
     AppSettings::setBackend(dialog.backend());
     if (AppSettings::backend() != before)

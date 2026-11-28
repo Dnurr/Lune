@@ -51,6 +51,19 @@ PreferencesDialog::PreferencesDialog(QRhi::Implementation running, QWidget *pare
     cacheNote->setEnabled(false);
     cacheNote->setWordWrap(true);
     simForm->addRow(cacheNote);
+    m_liquidCache = new QSpinBox(simulation);
+    m_liquidCache->setRange(AppSettings::MinLiquidCacheMegabytes, AppSettings::MaxLiquidCacheMegabytes);
+    m_liquidCache->setSingleStep(256);
+    m_liquidCache->setSuffix(" MB");
+    m_liquidCache->setSpecialValueText("Off");
+    m_liquidCache->setValue(AppSettings::liquidCacheMegabytes());
+    m_liquidCache->setToolTip("Memory the traced render's liquid meshes may use, so a frame rendered again (or a video after a "
+                              "change to the materials, lights or camera) doesn't mesh the liquid again");
+    simForm->addRow("Liquid cache", m_liquidCache);
+    auto *liquidNote = new QLabel("For every render together, in system memory. A frame's mesh takes a few megabytes.", simulation);
+    liquidNote->setEnabled(false);
+    liquidNote->setWordWrap(true);
+    simForm->addRow(liquidNote);
     layout->addWidget(simulation);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
@@ -62,6 +75,11 @@ PreferencesDialog::PreferencesDialog(QRhi::Implementation running, QWidget *pare
 int PreferencesDialog::fluidCacheMegabytes() const
 {
     return m_fluidCache->value();
+}
+
+int PreferencesDialog::liquidCacheMegabytes() const
+{
+    return m_liquidCache->value();
 }
 
 QRhi::Implementation PreferencesDialog::backend() const

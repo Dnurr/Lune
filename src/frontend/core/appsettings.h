@@ -22,4 +22,11 @@ constexpr int MinFluidCacheMegabytes = 256;
 constexpr int MaxFluidCacheMegabytes = 65536;
 int fluidCacheMegabytes(); // default 2048
 void setFluidCacheMegabytes(int megabytes);
+
+// System memory the traced render's liquid meshes may take (LiquidMesher's cache, every
+// render together), in megabytes; 0: no cache.
+constexpr int MinLiquidCacheMegabytes = 0;
+constexpr int MaxLiquidCacheMegabytes = 65536;
+int liquidCacheMegabytes(); // default 1024
+void setLiquidCacheMegabytes(int megabytes);
 } // namespace AppSettings
