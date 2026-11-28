@@ -2,6 +2,9 @@
 
 #include <QAction>
 #include <QActionGroup>
+#include <QClipboard>
+#include <QGuiApplication>
+#include <QMimeData>
 #include <QCursor>
 #include <QDir>
 #include <QFileDialog>
@@ -153,6 +156,24 @@ void Editor::createMenus()
     connect(del, &QAction::triggered, this, &Editor::deleteSelected);
     connect(m_selection, &Selection::changed, del, [del](EntityId id) { del->setEnabled(id != InvalidEntity); });
     del->setEnabled(!m_selection->isEmpty());
+    // Copy / paste entities, also between scenes (and Lune windows): the system clipboard.
+    // Text fields keep Ctrl+C / Ctrl+V for their text (they take the shortcut first).
+    auto *copy = new QAction("Copy", this);
+    copy->setShortcut(QKeySequence::Copy);
+    connect(copy, &QAction::triggered, this, &Editor::copySelected);
+    auto *paste = new QAction("Paste", this);
+    paste->setShortcut(QKeySequence::Paste);
+    connect(paste, &QAction::triggered, this, &Editor::paste);
+    auto *duplicate = new QAction("Duplicate", this);
+    duplicate->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_D));
+    connect(duplicate, &QAction::triggered, this, [this] {
+        if (!m_selection->isEmpty())
+            pasteDocument(SceneIO::copyEntities(*m_scene, { m_selection->current() }), QStringLiteral("Duplicate"));
+    });
+    for (QAction *a : { copy, duplicate }) {
+        connect(m_selection, &Selection::changed, a, [a](EntityId id) { a->setEnabled(id != InvalidEntity); });
+        a->setEnabled(!m_selection->isEmpty());
+    }
 
     // Gizmo tools (W / E / R)
     auto *tools = new QActionGroup(this);
@@ -181,7 +202,7 @@ void Editor::createMenus()
     edit->addSeparator();
     edit->addActions({ move, rotate, scale, localAxes });
     edit->addSeparator();
-    edit->addAction(del);
+    edit->addActions({ copy, paste, duplicate, del });
     edit->addSeparator();
 
     // Command palette: listed in Edit for discoverability, but not inside the palette itself.
@@ -1315,4 +1336,58 @@ void Editor::deleteSelected()
 {
     if (!m_selection->isEmpty())
         m_undo->push(new DeleteEntityCommand(m_scene, m_selection, m_selection->current()));
+}
+
+void Editor::copySelected()
+{
+    if (m_selection->isEmpty())
+        return;
+    auto *mime = new QMimeData;
+    mime->setData(SceneIO::ClipboardMimeType, SceneIO::copyEntities(*m_scene, { m_selection->current() }));
+    QGuiApplication::clipboard()->setMimeData(mime);
+}
+
+void Editor::paste()
+{
+    const QMimeData *mime = QGuiApplication::clipboard()->mimeData();
+    if (mime && mime->hasFormat(SceneIO::ClipboardMimeType))
+        pasteDocument(mime->data(SceneIO::ClipboardMimeType), QStringLiteral("Paste"));
+}
+
+void Editor::pasteDocument(const QByteArray &data, const QString &text)
+{
+    std::vector<Entity> entities;
+    std::vector<Material> materials;
+    QStringList warnings;
+    if (!SceneIO::pasteEntities(data, &entities, &materials, &warnings) || entities.empty())
+        return;
+    m_undo->beginMacro(text);
+    // Their materials: one of this scene's when it's the same (name, graph, alpha), else a new one.
+    QHash<MaterialId, MaterialId> mapped;
+    for (const Material &m : materials) {
+        MaterialId found = NoMaterial;
+        for (const Material &mine : m_scene->materials())
+            if (mine.name == m.name && mine.graph == m.graph && mine.alphaMode == m.alphaMode
+                && mine.alphaCutoff == m.alphaCutoff)
+                found = mine.id;
+        if (found == NoMaterial) {
+            Material added = m;
+            added.id = NoMaterial;
+            added.name = m_scene->uniqueMaterialName(m.name);
+            auto *command = new AddMaterialCommand(m_scene, added);
+            m_undo->push(command);
+            found = command->materialId();
+        }
+        mapped.insert(m.id, found);
+    }
+    // In place, with new ids and names; the last one ends up selected.
+    for (Entity e : entities) {
+        for (MaterialId &m : e.materials)
+            m = mapped.value(m, NoMaterial);
+        e.name = m_scene->uniqueName(e.name);
+        m_undo->push(new AddEntityCommand(m_scene, m_selection, e));
+    }
+    m_undo->endMacro();
+    for (const QString &w : warnings)
+        qWarning("%s: %s", qPrintable(text), qPrintable(w));
 }

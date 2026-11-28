@@ -1,4 +1,5 @@
-// Curves (engine/scene/curve.h): sampling, the nearest point, saving and undo.
+// Curves (engine/scene/curve.h): sampling, the nearest point, saving and undo; and copy and
+// paste of entities (SceneIO::copyEntities), which carries curves like everything else.
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUndoStack>
@@ -7,6 +8,7 @@
 
 #include "engine/io/sceneio.h"
 #include "engine/scene/curve.h"
+#include "engine/scene/primitives.h"
 #include "engine/scene/scene.h"
 #include "frontend/core/commands.h"
 
@@ -133,5 +135,69 @@ void TestCurve::pointsUndo()
     QCOMPARE(scene.entity(id)->curve->points, before);
 }
 
-QTEST_GUILESS_MAIN(TestCurve)
+// Copy and paste go through the same document as files (SceneIO::copyEntities).
+class TestCopyPaste : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void copiesTheEntityAndItsMaterial()
+    {
+        Scene scene;
+        Material m;
+        m.name = "Glass";
+        const MaterialId mat = scene.addMaterial(m);
+        Material other;
+        other.name = "Unused";
+        scene.addMaterial(other);
+        Entity cube;
+        cube.name = "Cube";
+        cube.mesh = Primitives::cube();
+        cube.transform.position = QVector3D(1, 2, 3);
+        cube.collider = ParticleCollider {};
+        cube.setMaterial(0, mat);
+        const EntityId id = scene.createEntity(cube);
+        Entity path;
+        path.name = "Path";
+        path.curve = Curve {};
+        scene.createEntity(path);
+
+        const QByteArray data = SceneIO::copyEntities(scene, { id });
+        std::vector<Entity> entities;
+        std::vector<Material> materials;
+        QStringList warnings;
+        QVERIFY(SceneIO::pasteEntities(data, &entities, &materials, &warnings));
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCOMPARE(entities.size(), size_t(1)); // the selected one only
+        QCOMPARE(entities[0].name, QStringLiteral("Cube"));
+        QCOMPARE(entities[0].transform.position, QVector3D(1, 2, 3));
+        QVERIFY(entities[0].collider);
+        QCOMPARE(entities[0].mesh, Primitives::cube());
+        QCOMPARE(entities[0].material(0), mat);
+        QCOMPARE(materials.size(), size_t(1)); // the material it uses only
+        QCOMPARE(materials[0].name, QStringLiteral("Glass"));
+    }
+
+    void notADocument()
+    {
+        std::vector<Entity> entities;
+        std::vector<Material> materials;
+        QVERIFY(!SceneIO::pasteEntities("hello", &entities, &materials));
+        QVERIFY(!SceneIO::pasteEntities("{\"format\":\"something\"}", &entities, &materials));
+    }
+};
+
+int main(int argc, char **argv)
+{
+    int status = 0;
+    {
+        TestCurve t;
+        status |= QTest::qExec(&t, argc, argv);
+    }
+    {
+        TestCopyPaste t;
+        status |= QTest::qExec(&t, argc, argv);
+    }
+    return status;
+}
 #include "tst_curve.moc"

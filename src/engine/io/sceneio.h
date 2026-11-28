@@ -3,6 +3,10 @@
 #include <QJsonObject>
 #include <QString>
 #include <QStringList>
+#include <vector>
+
+#include "engine/scene/entity.h"
+#include "engine/scene/material.h"
 
 class Scene;
 
@@ -40,4 +44,14 @@ bool save(const Scene &scene, const QString &path, const QJsonObject &editorStat
 // `warnings`: problems that didn't stop the load (e.g. a mesh file that's missing).
 bool load(Scene &scene, const QString &path, QJsonObject *editorState = nullptr, QStringList *warnings = nullptr,
           QString *error = nullptr);
+
+// Copy and paste: entities `ids` of `scene` and the materials they use, as a scene document
+// with absolute paths (so it can be pasted into a scene saved anywhere, or another one).
+QByteArray copyEntities(const Scene &scene, const std::vector<EntityId> &ids);
+// The entities and materials of a copyEntities() document, with the ids they had where they
+// were copied (the caller gives them new ones). False if `data` isn't one.
+bool pasteEntities(const QByteArray &data, std::vector<Entity> *entities, std::vector<Material> *materials,
+                   QStringList *warnings = nullptr);
+// The clipboard's MIME type for copyEntities() documents.
+inline const QString ClipboardMimeType = QStringLiteral("application/x-lune-entities");
 } // namespace SceneIO

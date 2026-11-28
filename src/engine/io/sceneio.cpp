@@ -53,10 +53,11 @@ QJsonValue toJson(PropertyType type, const QVariant &v)
 }
 
 // Relative to the scene file, so a project folder can be moved as a whole.
-// (On another drive relativeFilePath returns the absolute path.)
-QString relativePath(const QString &path, const QDir &sceneDir)
+// (On another drive relativeFilePath returns the absolute path.) No folder: absolute (the
+// clipboard, which may be pasted into a scene saved anywhere).
+QString relativePath(const QString &path, const QDir *sceneDir)
 {
-    return QDir::fromNativeSeparators(sceneDir.relativeFilePath(path));
+    return QDir::fromNativeSeparators(sceneDir ? sceneDir->relativeFilePath(path) : path);
 }
 
 // The image references in a material graph's texture values ({ "image": ..., ... }),
@@ -79,7 +80,7 @@ NodeGraph mapImages(NodeGraph graph, const std::function<QString(const QString &
     return graph;
 }
 
-QJsonValue propertyToJson(const PropertyDesc &p, const QVariant &v, const QDir &sceneDir)
+QJsonValue propertyToJson(const PropertyDesc &p, const QVariant &v, const QDir *sceneDir)
 {
     if (p.type == PropertyType::Enum)
         return p.options.value(v.toInt());
@@ -129,23 +130,24 @@ QVariant propertyFromJson(const PropertyDesc &p, const QJsonValue &j, const QDir
     return fromJson(p.type, j);
 }
 
-QString meshReference(const MeshPtr &mesh, const QDir &sceneDir)
+QString meshReference(const MeshPtr &mesh, const QDir *sceneDir)
 {
     if (mesh->source.startsWith(QLatin1String("primitive:")))
         return mesh->source;
     return relativePath(mesh->source, sceneDir);
 }
-} // namespace
-
-namespace SceneIO
+// The scene as a document: every entity, or those `keep` accepts and the materials they use.
+QJsonObject sceneToJson(const Scene &scene, const QDir *sceneDir, const std::function<bool(const Entity &)> &keep)
 {
-bool save(const Scene &scene, const QString &path, const QJsonObject &editorState, QString *error)
-{
-    const QDir sceneDir = QFileInfo(path).absoluteDir();
     const auto &comps = components();
 
     QJsonArray entities;
+    QHash<MaterialId, bool> usedMaterials;
     for (const Entity &e : scene.entities()) {
+        if (keep && !keep(e))
+            continue;
+        for (MaterialId m : e.materials)
+            usedMaterials.insert(m, true);
         QJsonObject je;
         je["id"] = double(e.id);
         je["name"] = e.name;
@@ -212,6 +214,8 @@ bool save(const Scene &scene, const QString &path, const QJsonObject &editorStat
 
     QJsonArray materials;
     for (const Material &m : scene.materials()) {
+        if (keep && !usedMaterials.contains(m.id))
+            continue;
         QJsonObject jm;
         jm["id"] = double(m.id);
         jm["name"] = m.name;
@@ -225,12 +229,34 @@ bool save(const Scene &scene, const QString &path, const QJsonObject &editorStat
 
     QJsonObject root;
     root["format"] = kFormat;
-    root["version"] = Version;
+    root["version"] = SceneIO::Version;
     root["entities"] = entities;
     if (!materials.isEmpty())
         root["materials"] = materials;
     const Timeline &t = scene.timeline();
     root["timeline"] = QJsonObject { { "start", t.start }, { "end", t.end }, { "fps", t.fps } };
+    return root;
+}
+
+// What a document holds, read but not put into a scene yet.
+struct Document
+{
+    std::vector<Entity> entities;
+    std::vector<Material> materials;
+    Timeline timeline;
+    QJsonObject editor;
+};
+
+bool sceneFromJson(const QJsonObject &root, const QString &fileName, const QDir &sceneDir, Document &out,
+                   QStringList *warnings, QString *error);
+} // namespace
+
+namespace SceneIO
+{
+bool save(const Scene &scene, const QString &path, const QJsonObject &editorState, QString *error)
+{
+    const QDir sceneDir = QFileInfo(path).absoluteDir();
+    QJsonObject root = sceneToJson(scene, &sceneDir, nullptr);
     if (!editorState.isEmpty())
         root["editor"] = editorState;
 
@@ -253,6 +279,62 @@ bool save(const Scene &scene, const QString &path, const QJsonObject &editorStat
 
 bool load(Scene &scene, const QString &path, QJsonObject *editorState, QStringList *warnings, QString *error)
 {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        if (error)
+            *error = QStringLiteral("Cannot open %1: %2").arg(path, file.errorString());
+        return false;
+    }
+    QJsonParseError parseError;
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
+    if (doc.isNull()) {
+        if (error)
+            *error = QStringLiteral("%1 is not valid JSON (%2)").arg(QFileInfo(path).fileName(), parseError.errorString());
+        return false;
+    }
+    // Build everything first, touch the scene only at the end (no half-loaded scene on errors).
+    Document d;
+    if (!sceneFromJson(doc.object(), QFileInfo(path).fileName(), QFileInfo(path).absoluteDir(), d, warnings, error))
+        return false;
+    scene.clear();
+    for (const Material &m : d.materials)
+        scene.insertMaterial(m);
+    for (const Entity &e : d.entities)
+        scene.insertEntity(e);
+    scene.setTimeline(d.timeline);
+    if (editorState)
+        *editorState = d.editor;
+    return true;
+}
+
+QByteArray copyEntities(const Scene &scene, const std::vector<EntityId> &ids)
+{
+    const QJsonObject root = sceneToJson(scene, nullptr, [&ids](const Entity &e) {
+        return std::find(ids.begin(), ids.end(), e.id) != ids.end();
+    });
+    return QJsonDocument(root).toJson(QJsonDocument::Compact);
+}
+
+bool pasteEntities(const QByteArray &data, std::vector<Entity> *entities, std::vector<Material> *materials,
+                   QStringList *warnings)
+{
+    const QJsonDocument doc = QJsonDocument::fromJson(data);
+    if (!doc.isObject())
+        return false;
+    Document d;
+    if (!sceneFromJson(doc.object(), QStringLiteral("The clipboard"), QDir(), d, warnings, nullptr))
+        return false;
+    *entities = std::move(d.entities);
+    *materials = std::move(d.materials);
+    return true;
+}
+} // namespace SceneIO
+
+namespace
+{
+bool sceneFromJson(const QJsonObject &root, const QString &fileName, const QDir &sceneDir, Document &out,
+                   QStringList *warnings, QString *error)
+{
     auto fail = [error](const QString &message) {
         if (error)
             *error = message;
@@ -262,25 +344,14 @@ bool load(Scene &scene, const QString &path, QJsonObject *editorState, QStringLi
         if (warnings)
             warnings->append(message);
     };
-
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly))
-        return fail(QStringLiteral("Cannot open %1: %2").arg(path, file.errorString()));
-    QJsonParseError parseError;
-    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
-    if (doc.isNull())
-        return fail(QStringLiteral("%1 is not valid JSON (%2)").arg(QFileInfo(path).fileName(), parseError.errorString()));
-    const QJsonObject root = doc.object();
     if (root["format"].toString() != kFormat)
-        return fail(QStringLiteral("%1 is not a Lune scene").arg(QFileInfo(path).fileName()));
-    if (root["version"].toInt() > Version)
+        return fail(QStringLiteral("%1 is not a Lune scene").arg(fileName));
+    if (root["version"].toInt() > SceneIO::Version)
         return fail(QStringLiteral("%1 was saved by a newer version of Lune (format %2, this one reads up to %3)")
-                        .arg(QFileInfo(path).fileName())
+                        .arg(fileName)
                         .arg(root["version"].toInt())
-                        .arg(Version));
+                        .arg(SceneIO::Version));
 
-    // Build everything first, touch the scene only at the end (no half-loaded scene on errors).
-    const QDir sceneDir = QFileInfo(path).absoluteDir();
     const auto &comps = components();
     QHash<QString, MeshPtr> meshCache; // absolute path -> mesh, each file loaded once
     QHash<QString, bool> missing;      // report each missing file once
@@ -438,21 +509,17 @@ bool load(Scene &scene, const QString &path, QJsonObject *editorState, QStringLi
         }
     }
 
-    scene.clear();
-    for (const Material &m : materials)
-        scene.insertMaterial(m);
-    for (const Entity &e : entities)
-        scene.insertEntity(e);
     {
         const QJsonObject jt = root["timeline"].toObject();
         Timeline t;
         t.start = jt["start"].toInt(t.start);
         t.end = jt["end"].toInt(t.end);
         t.fps = jt["fps"].toDouble(t.fps);
-        scene.setTimeline(t);
+        out.timeline = t;
     }
-    if (editorState)
-        *editorState = root["editor"].toObject();
+    out.entities = std::move(entities);
+    out.materials = std::move(materials);
+    out.editor = root["editor"].toObject();
     return true;
 }
-} // namespace SceneIO
+} // namespace

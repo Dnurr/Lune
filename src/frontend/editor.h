@@ -98,6 +98,11 @@ private:
     static Entity lightPrototype(Light::Type type); // name, transform and light of a new light
     void importMeshFile();
     void deleteSelected();
+    // The selected entity to the clipboard (with its materials), and back into the scene.
+    void copySelected();
+    void paste();
+    // Adds the entities of a SceneIO::copyEntities() document, as one undo step named `text`.
+    void pasteDocument(const QByteArray &data, const QString &text);
 
     // Render menu: the final image (F4), or every pass of the render settings (F6), saved
     // as PNG files and shown in a result window.

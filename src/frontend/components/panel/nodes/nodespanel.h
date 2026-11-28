@@ -92,4 +92,5 @@ private:
     QVBoxLayout *m_propertiesLayout = nullptr;
     int m_propertiesNode = 0;         // node whose inputs the properties show
     QString m_propertiesSignature;    // its unlinked inputs: rebuilt only when they change
+    QString m_chooserEntities;        // the entities the choosers list (names, curves): rebuilt when they change
 };

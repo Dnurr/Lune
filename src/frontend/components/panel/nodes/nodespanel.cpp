@@ -250,8 +250,15 @@ void NodesPanel::refreshEntityNames()
     for (const Material &mat : m_scene->materials())
         materials.insert(mat.id, mat.name);
     m_editor->setMaterialNames(materials);
-    if (m_emitter != InvalidEntity) {
-        m_propertiesSignature.clear(); // object choosers list the entities
+    // Object and Curve choosers list the entities: rebuilt when that list changes, not on every
+    // edit of an entity (each value edit changes the emitter's graph, and rebuilding the rows
+    // then would cut a drag on a label short).
+    QString listed;
+    for (const Entity &e : m_scene->entities())
+        listed += QString::number(e.id) + (e.curve ? QStringLiteral("c:") : QStringLiteral(":")) + e.name + QLatin1Char('\n');
+    if (m_emitter != InvalidEntity && listed != m_chooserEntities) {
+        m_chooserEntities = listed;
+        m_propertiesSignature.clear();
         rebuildProperties();
     }
 }
