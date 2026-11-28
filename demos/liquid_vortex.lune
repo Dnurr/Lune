@@ -25,18 +25,23 @@
                 "unlit",
                 "preview"
             ],
+            "tracedClamp": 10,
+            "tracedDenoise": true,
+            "tracedFilterGlossy": 0.30000001192092896,
+            "tracedPhotonRadius": 0,
+            "tracedPhotons": 262144,
             "tracedSamples": 256,
             "viewportSize": true,
             "width": 1920
         },
         "shading": {
-            "mode": "rendered",
+            "mode": "traced",
             "post": true,
             "skybox": true,
             "tracedShadows": true
         },
         "timeline": {
-            "frame": 1
+            "frame": 86
         }
     },
     "entities": [

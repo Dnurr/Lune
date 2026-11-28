@@ -11,17 +11,35 @@
 // the sphere, so the grid points just outside it get their real (negative) distance rather than
 // field()'s "nothing near", and the surface lands where it should between them.
 
+namespace
+{
+    float supportScale(float smoothing)
+    {
+        return 1.0f + std::max(smoothing, 0.1f);
+    }
+
+    float threshold(float smoothing)
+    {
+        const float s = 1.0f / supportScale(smoothing);
+        const float a = 1.0f - s * s;
+        return a * a * a;
+    }
+} // namespace
+
 float LiquidSurface::reach(float radius, float smoothing)
 {
-    Q_UNUSED(smoothing);
-    return 2.0f * radius;
+    return radius * supportScale(smoothing);
 }
 
 float LiquidSurface::field(const QVector3D &x, const Drop *near, int count, float smoothing)
 {
-    Q_UNUSED(smoothing);
-    float best = -1e30f;
+    float density = 0.0f;
     for (int i = 0; i < count; ++i)
-        best = std::max(best, near[i].radius - (x - near[i].position).length());
-    return count > 0 ? best : -1.0f;
+    {
+        const float R  = reach(near[i].radius, smoothing);
+        const float s2 = (x - near[i].position).lengthSquared() / (R * R);
+        const float a  = std::max(0.0f, 1.0f - s2);
+        density += a * a * a;
+    }
+    return density - threshold(smoothing);
 }
