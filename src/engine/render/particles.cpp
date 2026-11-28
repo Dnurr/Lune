@@ -172,7 +172,7 @@ void ParticleSystem::initialize(QRhi *rhi)
     m_sdfGrids.clear();
     ++m_sdfGeneration;
     m_simLayout.reset(m_rhi->newShaderResourceBindings());
-    m_simLayout->setBindings({ B::uniformBuffer(0, B::ComputeStage, m_layoutUniforms.get()),
+    m_simLayout->setBindings({ B::uniformBufferWithDynamicOffset(0, B::ComputeStage, m_layoutUniforms.get(), kSimUbufSize),
                                B::bufferLoadStore(1, B::ComputeStage, m_layoutStorage.get()),
                                B::bufferLoad(2, B::ComputeStage, m_layoutStorage.get()),
                                B::bufferLoad(3, B::ComputeStage, m_layoutStorage.get()),
@@ -396,7 +396,7 @@ void ParticleSystem::rebuildBindings(Emitter &e)
     e.sdfGeneration = m_sdfGeneration;
     using B = QRhiShaderResourceBinding;
     e.simSrb.reset(m_rhi->newShaderResourceBindings());
-    e.simSrb->setBindings({ B::uniformBuffer(0, B::ComputeStage, e.simUniforms.get()),
+    e.simSrb->setBindings({ B::uniformBufferWithDynamicOffset(0, B::ComputeStage, e.simUniforms.get(), kSimUbufSize),
                             B::bufferLoadStore(1, B::ComputeStage, e.particles.get()),
                             B::bufferLoad(2, B::ComputeStage, e.steps.get()),
                             B::bufferLoad(3, B::ComputeStage, e.forces.get()),
@@ -580,6 +580,7 @@ void ParticleSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float s
             e.stepsDone = -1;
         }
         if (!e.simUniforms) {
+            e.simBlocks = 1;
             e.simUniforms.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, kSimUbufSize));
             e.simUniforms->create();
         }
@@ -617,8 +618,16 @@ void ParticleSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float s
         if (rebind || !e.simSrb || e.srbPipeline != (e.pipeline ? e.pipeline : m_simPipe.get())
             || e.sdfGeneration != m_sdfGeneration)
             rebuildBindings(e);
+        // A smoke emitter whose Fluid Volume simulates is stepped by that volume (stepDriven()),
+        // in step with it: the volume, not the timeline, says where it is (a volume showing a
+        // cached frame leaves it where its simulation is).
+        e.driven = false;
+        if (e.pipeline && e.graph.smoke.enabled && e.graph.smoke.volume) {
+            const Entity *box = scene->entity(EntityId(e.graph.smoke.volume));
+            e.driven = box && box->fluid && box->fluid->enabled && box->fluid->mode == FluidVolume::Simulate;
+        }
         if (!sameSimulation(reference, e.reference) || !sameForces(linkedReference, e.forceReference)
-            || target < e.stepsDone) {
+            || (!e.driven && target < e.stepsDone)) {
             e.reference = reference;
             e.forceReference = linkedReference;
             e.stepsDone = -1;
@@ -644,11 +653,18 @@ void ParticleSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float s
         const double emitterCost = stepCost + double(curveData.size() / 16) * CurveSampleCost;
         const int affordable = int(qBound(1.0, budget / (double(capacity) * emitterCost), double(MaxStepsPerFrame)));
         const int count = qMin(target - e.stepsDone, affordable);
-        budget = qMax(0.0, budget - double(qMax(count, 0)) * double(capacity) * emitterCost);
-        if (count > 0) {
-            if (target - e.stepsDone > count)
-                m_pending = true;
-
+        if (!e.driven)
+            budget = qMax(0.0, budget - double(qMax(count, 0)) * double(capacity) * emitterCost);
+        // The steps' data (the emitter, forces, objects, curves, colliders during each step) and
+        // the simulation's uniforms, for `count` steps from e.stepsDone: one dispatch for them all
+        // here, or one per step (perStep) for a smoke emitter its Fluid Volume steps
+        // (stepDriven(), later this frame: it reads what this frame gathered).
+        const Entity *entityPtr = &entity;
+        Emitter *emitterPtr = &e;
+        e.buildSteps = [=, this](QRhiResourceUpdateBatch *rub, int count, bool perStep) {
+            Emitter &e = *emitterPtr;
+            const Entity &entity = *entityPtr;
+            const NodeGraph &graph = entity.emitter->graph;
             QByteArray steps(qsizetype(count) * kStepSize, '\0');
             QByteArray forces;
             int forceCount = 0; // records in `forces`
@@ -754,9 +770,17 @@ void ParticleSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float s
             if (colliderCount > 0)
                 rub->uploadStaticBuffer(e.colliders.get(), 0, quint32(colliderRecords.size()), colliderRecords.constData());
 
-            const quint32 counts[4] = { quint32(capacity), quint32(count), quint32(entity.emitter->seed), 0 };
+            // One SimBuf for all the steps, or one per step (counts.w: its step in the steps buffer).
+            const int blocks = perStep ? count : 1;
+            const quint32 stride = quint32(m_rhi->ubufAligned(kSimUbufSize));
+            if (blocks > e.simBlocks) {
+                retire(e.simUniforms);
+                e.simBlocks = qMax(blocks, e.simBlocks * 2);
+                e.simUniforms.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, quint32(e.simBlocks) * stride));
+                e.simUniforms->create();
+                rebuildBindings(e);
+            }
             float sim[kSimUbufSize / 4] = {};
-            std::memcpy(sim, counts, sizeof(counts));
             sim[4] = dt;
             if (e.pipeline) { // the graph's values: colors linear, like materials
                 const NodeLibrary &library = NodeLibrary::particleInstance();
@@ -783,7 +807,17 @@ void ParticleSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float s
                     }
                 }
             }
-            rub->updateDynamicBuffer(e.simUniforms.get(), 0, kSimUbufSize, sim);
+            for (int b = 0; b < blocks; ++b) {
+                const quint32 counts[4] = { quint32(capacity), quint32(perStep ? 1 : count), quint32(entity.emitter->seed),
+                                            quint32(perStep ? b : 0) };
+                std::memcpy(sim, counts, sizeof(counts));
+                rub->updateDynamicBuffer(e.simUniforms.get(), quint32(b) * stride, kSimUbufSize, sim);
+            }
+        };
+        if (!e.driven && count > 0) {
+            if (target - e.stepsDone > count)
+                m_pending = true;
+            e.buildSteps(rub, count, false);
             dispatches.push_back({ &e, (capacity + kWorkgroupSize - 1) / kWorkgroupSize });
             e.stepsDone += count;
             m_stepsLastFrame += count;
@@ -810,7 +844,8 @@ void ParticleSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float s
     cb->beginComputePass(rub);
     for (const Dispatch &d : dispatches) {
         cb->setComputePipeline(d.emitter->pipeline ? d.emitter->pipeline : m_simPipe.get());
-        cb->setShaderResources(d.emitter->simSrb.get());
+        const QRhiCommandBuffer::DynamicOffset first(0, 0);
+        cb->setShaderResources(d.emitter->simSrb.get(), 1, &first);
         cb->dispatch(d.groups, 1, 1);
     }
     cb->endComputePass();
@@ -934,6 +969,46 @@ void ParticleSystem::sort(QRhiCommandBuffer *cb, const QVector3D &eye, const QVe
     cb->endComputePass();
 }
 
+std::vector<ParticleSystem::SmokeEmitter> ParticleSystem::smokes() const
+{
+    std::vector<SmokeEmitter> out;
+    if (!m_supported)
+        return out;
+    for (const auto &[id, e] : m_emitters)
+        if (e.particles && e.seen && e.pipeline && e.graph.smoke.enabled)
+            out.push_back({ id, e.particles.get(), e.capacity, e.graph.smoke, e.driven, e.stepsDone });
+    return out;
+}
+
+bool ParticleSystem::stepDriven(QRhiResourceUpdateBatch *rub, EntityId emitter, int from, int count,
+                                std::vector<StepDispatch> *out)
+{
+    auto it = m_emitters.find(emitter);
+    if (it == m_emitters.end() || count <= 0)
+        return false;
+    Emitter &e = it->second;
+    if (!e.driven || !e.seen || !e.buildSteps || !e.particles)
+        return false;
+    if (from == 0) { // from the start, with the volume
+        const QByteArray zeros(qsizetype(e.capacity) * ParticleSize, '\0');
+        rub->uploadStaticBuffer(e.particles.get(), zeros.constData());
+        e.stepsDone = 0;
+        e.born = 0.0;
+    } else if (from != e.stepsDone) {
+        return false;
+    }
+    e.buildSteps(rub, count, true);
+    const quint32 stride = quint32(m_rhi->ubufAligned(kSimUbufSize));
+    QRhiComputePipeline *pipeline = e.pipeline ? e.pipeline : m_simPipe.get();
+    const int groups = (e.capacity + kWorkgroupSize - 1) / kWorkgroupSize;
+    for (int i = 0; i < count; ++i)
+        out->push_back({ pipeline, e.simSrb.get(), quint32(i) * stride, groups });
+    e.stepsDone += count;
+    m_stepsLastFrame += count;
+    ++m_changes;
+    return true;
+}
+
 std::vector<ParticleSystem::LiquidEmitter> ParticleSystem::liquids() const
 {
     std::vector<LiquidEmitter> out;
@@ -952,8 +1027,8 @@ void ParticleSystem::draw(QRhiCommandBuffer *cb, const QRhiViewport &viewport)
     if (!m_supported || !m_additivePipe)
         return;
     for (auto &[id, e] : m_emitters) {
-        if (!e.particles || e.stepsDone <= 0 || !e.drawSrb || e.graph.liquid.enabled)
-            continue; // liquids: LiquidRenderer draws them
+        if (!e.particles || e.stepsDone <= 0 || !e.drawSrb || (e.pipeline && (e.graph.liquid.enabled || e.graph.smoke.enabled)))
+            continue; // liquids: LiquidRenderer draws them; smoke: FluidSystem
         cb->setGraphicsPipeline(e.blend == ParticleEmitter::Additive ? m_additivePipe.get() : m_alphaPipe.get());
         cb->setViewport(viewport);
         cb->setShaderResources(e.drawSrb.get());

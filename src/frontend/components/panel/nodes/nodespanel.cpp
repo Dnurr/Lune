@@ -255,7 +255,8 @@ void NodesPanel::refreshEntityNames()
     // then would cut a drag on a label short).
     QString listed;
     for (const Entity &e : m_scene->entities())
-        listed += QString::number(e.id) + (e.curve ? QStringLiteral("c:") : QStringLiteral(":")) + e.name + QLatin1Char('\n');
+        listed += QString::number(e.id) + (e.curve ? QStringLiteral("c") : QString()) + (e.fluid ? QStringLiteral("f") : QString())
+            + QLatin1Char(':') + e.name + QLatin1Char('\n');
     if (m_emitter != InvalidEntity && listed != m_chooserEntities) {
         m_chooserEntities = listed;
         m_propertiesSignature.clear();
@@ -503,8 +504,9 @@ void NodesPanel::rebuildProperties()
             choose->addItem(QStringLiteral("None"), 0.0);
             const double current = value.toDouble();
             const bool curvesOnly = p.name == QLatin1String("curve");
+            const bool volumesOnly = p.name == QLatin1String("volume"); // To Smoke: the Fluid Volumes
             for (const Entity &e : m_scene->entities()) {
-                if (e.id == m_emitter || (curvesOnly && !e.curve))
+                if (e.id == m_emitter || (curvesOnly && !e.curve) || (volumesOnly && !e.fluid))
                     continue;
                 choose->addItem(e.name, double(e.id));
                 if (double(e.id) == current)

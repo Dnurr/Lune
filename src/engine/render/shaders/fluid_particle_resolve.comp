@@ -1,0 +1,29 @@
+#version 440
+#extension GL_GOOGLE_include_directive : enable
+
+// A Particles-mode Fluid Volume (FluidSystem in engine/render/fluids.h): its density field is
+// what the To Smoke particles gave this frame (fluid_particle_accum.glsl): x = smoke, y = heat.
+// The accumulation buffer is zeroed on the way, for the next frame.
+
+#include "fluid_particle_accum.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in; // FluidSystem::GroupSize
+
+layout(std140, binding = 0) uniform GridBuf {
+    uvec4 grid; // xyz = voxels along each axis
+};
+layout(std430, binding = 1) buffer Accum { int accum[]; };
+layout(binding = 2, rgba16f) uniform writeonly image3D densityOut;
+
+void main()
+{
+    uvec3 cell = gl_GlobalInvocationID;
+    if (any(greaterThanEqual(cell, grid.xyz)))
+        return;
+    uint base = ((cell.z * grid.y + cell.y) * grid.x + cell.x) * PARTICLE_ACCUM_STRIDE;
+    float smoke = float(accum[base]) / PARTICLE_ACCUM_SCALE;
+    float heat = float(accum[base + 1u]) / PARTICLE_ACCUM_SCALE;
+    for (uint c = 0u; c < PARTICLE_ACCUM_STRIDE; ++c)
+        accum[base + c] = 0;
+    imageStore(densityOut, ivec3(cell), vec4(max(smoke, 0.0), max(heat, 0.0), 0.0, 0.0));
+}

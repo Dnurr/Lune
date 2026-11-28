@@ -129,6 +129,7 @@ like the triangle count, are derived). Current components:
 | | `vignette.enabled`, `.intensity`, `.smoothness` | boolean; numbers (default 0.3, 0.5) |
 | | `film grain.enabled`, `.intensity`, `.size`, `.response` | boolean; numbers (default 0.1, 1 pixel, 0.25: how far from the midtones the grain reaches) |
 | | `fxaa.enabled` | boolean |
+| `Fluid Volume` | `mode` | `"simulate"` (default: the gas simulation, fed by Fluid Sources and To Smoke particles) or `"particles"` (no simulation: the To Smoke particles drawn as smoke) |
 | `Curve` | `type` | `"smooth"` (centripetal Catmull-Rom through the points, default) or `"polyline"` |
 | | `closed` | boolean (default false): the last point joins the first |
 

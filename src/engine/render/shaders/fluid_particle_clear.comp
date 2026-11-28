@@ -1,0 +1,24 @@
+#version 440
+#extension GL_GOOGLE_include_directive : enable
+
+// Zeroes a Fluid Volume's particle accumulation buffer (fluid_particle_accum.glsl) before a
+// step's splats (FluidSystem in engine/render/fluids.h).
+
+#include "fluid_particle_accum.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in; // FluidSystem::GroupSize
+
+layout(std140, binding = 0) uniform GridBuf {
+    uvec4 grid; // xyz = voxels along each axis
+};
+layout(std430, binding = 1) buffer Accum { int accum[]; };
+
+void main()
+{
+    uvec3 cell = gl_GlobalInvocationID;
+    if (any(greaterThanEqual(cell, grid.xyz)))
+        return;
+    uint voxel = (cell.z * grid.y + cell.y) * grid.x + cell.x;
+    for (uint c = 0u; c < PARTICLE_ACCUM_STRIDE; ++c)
+        accum[voxel * PARTICLE_ACCUM_STRIDE + c] = 0;
+}

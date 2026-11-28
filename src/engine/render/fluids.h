@@ -16,6 +16,7 @@
 #include "shadowmaps.h"
 
 class Scene;
+class ParticleSystem;
 
 // Gas simulated on grids: the Fluid Volume components of the scene (smoke, fire, dust), fed by
 // the Fluid Source components, drawn by ray marching.
@@ -75,6 +76,19 @@ class Scene;
 // marching through the density, over the scene with premultiplied alpha, before the particles;
 // it reads the scene's view depth (the Renderer's distance pass) to stop at surfaces.
 //
+// Particles (the To Smoke node of a particle graph, naming a volume): each live particle adds
+// smoke, heat and velocity to the voxels around it (fluid_particle_splat.comp, into the volume's
+// accumulation buffer, fixed point with atomics: fluid_particle_accum.glsl).
+//   Simulate   the particles are a source: their emitters are stepped by the volume, one step at
+//              a time between its own passes (ParticleSystem::stepDriven(), in lockstep: an
+//              emitter not at the volume's step starts both over), and before each step's source
+//              pass the buffer is cleared and splatted; fluid_source.comp reads it
+//              (particleSourceAt(), binding 7; FluidBuf.solver2.w = 1). No snapshots then (the
+//              particles have none to go back to); cached frames work as usual.
+//   Particles  no simulation: each frame the particles as they are are splatted, and
+//              fluid_particle_resolve.comp makes that the density field (and clears the buffer).
+// At most MaxSmokeEmitters emitters per volume.
+//
 // Shadows: each volume is also drawn into the shadow maps' translucency map, in every tile of
 // every shadowed light (fluid_shadow.vert: the box's faces toward the light; fluid_shadow.frag,
 // the author's: the light that gets through the volume, per channel, and the linear depth where
@@ -83,6 +97,8 @@ class FluidSystem
 {
 public:
     static constexpr int MaxSources = 8;          // per step; must match MAX_FLUID_SOURCES in fluid_*.comp
+    static constexpr int MaxSmokeEmitters = 4;    // To Smoke emitters feeding one volume
+    static constexpr float SmokeRadiusCap = 6.0f; // the most voxels a particle's smoke reaches
     static constexpr int GroupSize = 8;           // local size of fluid_*.comp, on each axis
     static constexpr int MaxStepsPerFrame = 120;
     // GPU work one frame may take, in voxel passes (voxels x passes of a step): catching up
@@ -112,8 +128,10 @@ public:
     void setCacheBudget(quint64 bytes);
 
     // Brings every enabled volume of `scene` to scene time `seconds`: a compute pass. Outside any
-    // render pass, before the scene pass.
-    void simulate(QRhiCommandBuffer *cb, const Scene *scene, float seconds);
+    // render pass, before the scene pass, after `particles` simulated (their To Smoke emitters
+    // feed the volumes; the driven ones are stepped here). `particles` may be null: no smoke from
+    // particles then.
+    void simulate(QRhiCommandBuffer *cb, const Scene *scene, float seconds, ParticleSystem *particles = nullptr);
     // The volumes' draw uniforms. `lightDirection`: where the main light shines (unit, world);
     // `lightColor`: its radiance, linear; `hasLight` false: none. `shadowLight`: its index in
     // mesh.frag's lights[] (for its shadows), -1 for none.
@@ -211,6 +229,13 @@ private:
         quint32 knownSlots = 0;           // the counter as last read back (it's at least this)
         bool smokeOnly = false;           // how the frames are kept (no emission: smoke only)
         quint64 generation = 0;           // bumped when the cache is dropped
+        // To Smoke particles: their sums per voxel (fluid_particle_accum.glsl; made when first
+        // fed), the splat passes' uniforms (one SplatBuf per emitter per step, dynamic offsets),
+        // the clear's binding set.
+        std::unique_ptr<QRhiBuffer> accum;
+        std::unique_ptr<QRhiBuffer> splatUniforms;
+        int splatBlocks = 0;
+        std::unique_ptr<QRhiShaderResourceBindings> accumClearSrb;
         std::unique_ptr<QRhiTexture> unpacked; // the cached frame being drawn, dense (RGBA16F)
         std::array<std::unique_ptr<QRhiTexture>, 2> unpackedRest; // and its rest fields
         int unpackedStep = -1;            // which (-1: none)
@@ -240,8 +265,9 @@ private:
     bool m_supported = false;
     std::array<std::unique_ptr<QRhiComputePipeline>, PassCount> m_pipes;
     std::unique_ptr<QRhiComputePipeline> m_clearPipe, m_copyPipe, m_copyRestPipe, m_packPipe, m_unpackPipe;
+    std::unique_ptr<QRhiComputePipeline> m_splatPipe, m_accumClearPipe, m_resolvePipe; // To Smoke particles
     std::unique_ptr<QRhiShaderResourceBindings> m_passLayout, m_clearLayout, m_copyLayout, m_copyRestLayout, m_packLayout,
-        m_unpackLayout, m_drawLayout, m_shadowLayout;
+        m_unpackLayout, m_drawLayout, m_shadowLayout, m_splatLayout, m_accumClearLayout, m_resolveLayout;
 
     std::unique_ptr<QRhiBuffer> m_layoutStorage; // for the pack/unpack layouts
     quint64 m_cacheBudget = DefaultCacheBudget;

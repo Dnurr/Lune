@@ -1,0 +1,99 @@
+#version 440
+#extension GL_GOOGLE_include_directive : enable
+
+// To Smoke particles into a Fluid Volume (FluidSystem in engine/render/fluids.h): one thread per
+// particle slot of an emitter; each live particle adds its smoke, heat and velocity to the voxels
+// around it, in the volume's accumulation buffer (fluid_particle_accum.glsl). Then, in a volume
+// that simulates, its source pass reads them (particleSourceAt() in fluid_particles.glsl); in a
+// Particles-mode volume they are the smoke (fluid_particle_resolve.comp).
+//
+//   main()             the driver (Claude): which voxels a particle reaches, the sums.
+//   splatWeight()      how a particle's smoke spreads over the voxels around it (Author).
+//   particleStrength() how much smoke a particle gives over its life (Author).
+
+#include "fluid_particle_accum.glsl"
+
+layout(local_size_x = 256) in;
+
+// The Particle of particles.comp (64 bytes).
+struct Particle
+{
+    vec4 position; // xyz = world position, w = age (seconds)
+    vec4 velocity; // xyz = world velocity (units / s), w = lifetime (seconds); dead when age >= lifetime
+    vec4 color;    // rgb, a = opacity
+    vec4 extra;    // x = size (world units), y = rotation, z = random 0..1, w = free
+};
+
+layout(std140, binding = 0) uniform SplatBuf {
+    mat4  toGrid;  // world -> grid coordinates (voxels; voxel (i, j, k) covers [i, i + 1) ...)
+    uvec4 grid;    // xyz = voxels along each axis, w = particle slots
+    vec4  amounts; // x = smoke, y = heat (per particle: To Smoke's density, temperature),
+                   // z = velocity share (0..1), w = radius (world units; 0: half the particle's size)
+    vec4  params;  // x = voxel size (world units), y = the most voxels a particle reaches (radius cap)
+};
+layout(std430, binding = 1) readonly buffer Particles { Particle particles[]; };
+layout(std430, binding = 2) buffer Accum { int accum[]; };
+
+// --- Author ---------------------------------------------------------------------------
+
+// How much of a particle's smoke goes to a voxel whose center is `offset` voxels from the
+// particle's center, for a particle reaching `radius` voxels: 0 at `radius` and beyond. The stub
+// gives nothing (no smoke).
+float splatWeight(vec3 offset, float radius)
+{
+    // TODO (Author): a smooth kernel, 1 at the center falling to 0 at `radius`.
+    return 0.0;
+}
+
+// How much of its smoke and heat particle `p` gives now (0..1), e.g. fading in after birth and
+// out before death. The stub: all of it, all its life.
+float particleStrength(Particle p)
+{
+    return 1.0;
+}
+
+// --- Driver (Claude) ------------------------------------------------------------------
+
+void add(uint voxel, uint channel, float value)
+{
+    atomicAdd(accum[voxel * PARTICLE_ACCUM_STRIDE + channel], int(round(value * PARTICLE_ACCUM_SCALE)));
+}
+
+void main()
+{
+    uint slot = gl_GlobalInvocationID.x;
+    if (slot >= grid.w)
+        return;
+    Particle p = particles[slot];
+    if (p.position.w >= p.velocity.w)
+        return; // dead
+    float strength = particleStrength(p);
+    if (strength <= 0.0)
+        return;
+    vec3 g = (toGrid * vec4(p.position.xyz, 1.0)).xyz;
+    float radiusWorld = amounts.w > 0.0 ? amounts.w : 0.5 * p.extra.x;
+    float radius = clamp(radiusWorld / params.x, 0.5, params.y); // voxels: at least the voxel it's in
+    ivec3 lo = max(ivec3(floor(g - radius)), ivec3(0));
+    ivec3 hi = min(ivec3(ceil(g + radius)), ivec3(grid.xyz) - 1);
+    if (any(greaterThan(lo, hi)))
+        return; // outside the box
+    vec3 velocity = mat3(toGrid) * p.velocity.xyz; // voxels / s, along the grid's axes
+    for (int z = lo.z; z <= hi.z; ++z)
+        for (int y = lo.y; y <= hi.y; ++y)
+            for (int x = lo.x; x <= hi.x; ++x) {
+                vec3 offset = vec3(x, y, z) + 0.5 - g;
+                float w = splatWeight(offset, radius) * strength;
+                if (w <= 0.0)
+                    continue;
+                uint voxel = (uint(z) * grid.y + uint(y)) * grid.x + uint(x);
+                add(voxel, 0u, amounts.x * w);
+                add(voxel, 1u, amounts.y * w);
+                float vw = w * amounts.z;
+                if (vw > 0.0) {
+                    add(voxel, 2u, vw);
+                    add(voxel, 3u, velocity.x * vw);
+                    add(voxel, 4u, velocity.y * vw);
+                    add(voxel, 5u, velocity.z * vw);
+                }
+            }
+}

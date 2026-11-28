@@ -1763,7 +1763,7 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
     m_stats.drawCalls += m_stats.emitters;
 
     // Fluids up to the scene time (compute), lit by the main light: the first directional one.
-    m_fluids.simulate(cb, particles ? scene : nullptr, m_seconds);
+    m_fluids.simulate(cb, particles ? scene : nullptr, m_seconds, &m_particles); // after the particles: To Smoke
     {
         // The scene's first directional light; with no lights at all, the default sun (as for
         // the meshes); point lights only: no main light.

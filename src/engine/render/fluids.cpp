@@ -13,6 +13,7 @@
 
 #include "engine/scene/animation.h"
 #include "engine/scene/scene.h"
+#include "particles.h"
 
 #ifdef Q_OS_WIN
 #include <QtGui/private/qrhid3d11_p.h>
@@ -58,6 +59,10 @@ constexpr int kFluidUbufSize = 5 * 16 + FluidSystem::MaxSources * 3 * 16;
 constexpr int kVolumeUbufSize = 3 * 64 + 12 * 16;
 // ShadowBuf in fluid_shadow.vert/.frag: mat4 lightViewProj, model, worldToBox, then 6 vec4.
 constexpr int kShadowUbufSize = 3 * 64 + 6 * 16;
+// SplatBuf in fluid_particle_splat.comp: mat4 toGrid, uvec4 grid, vec4 amounts, vec4 params.
+constexpr int kSplatUbufSize = 64 + 3 * 16;
+// fluid_particle_accum.glsl: ints per voxel.
+constexpr int kAccumStride = 6;
 
 // Detail: A's weight after `steps` steps (B's is 1 minus it). Each field weighs 0 when it's reset
 // (A at steps 0, P, 2P..., B half a period later) and 1 half a period after.
@@ -169,8 +174,8 @@ bool sameEntities(const std::vector<Entity> &a, const std::vector<Entity> &b)
     if (a.size() != b.size())
         return false;
     for (size_t i = 0; i < a.size(); ++i) {
-        if (a[i].id != b[i].id || a[i].fluidSource != b[i].fluidSource || a[i].transform != b[i].transform
-            || a[i].animation != b[i].animation)
+        if (a[i].id != b[i].id || a[i].fluidSource != b[i].fluidSource || a[i].emitter != b[i].emitter
+            || a[i].transform != b[i].transform || a[i].animation != b[i].animation)
             return false;
     }
     return true;
@@ -233,11 +238,15 @@ void FluidSystem::initialize(QRhi *rhi)
     using B = QRhiShaderResourceBinding;
     const auto cs = B::ComputeStage;
     QRhiTexture *t = m_layoutVolume.get();
+    // A storage buffer for the layouts, and for the passes of volumes no particles feed (binding 7).
+    m_layoutStorage.reset(m_rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::StorageBuffer, 64));
+    m_layoutStorage->create();
     m_passLayout.reset(m_rhi->newShaderResourceBindings());
     m_passLayout->setBindings({ B::uniformBufferWithDynamicOffset(0, cs, m_layoutUniforms.get(), kFluidUbufSize),
                                 B::sampledTexture(1, cs, t, m_linear.get()), B::sampledTexture(2, cs, t, m_linear.get()),
                                 B::sampledTexture(3, cs, t, m_linear.get()), B::sampledTexture(4, cs, t, m_linear.get()),
-                                B::imageStore(5, cs, t, 0), B::imageStore(6, cs, t, 0) });
+                                B::imageStore(5, cs, t, 0), B::imageStore(6, cs, t, 0),
+                                B::bufferLoad(7, cs, m_layoutStorage.get()) });
     m_passLayout->create();
     m_clearLayout.reset(m_rhi->newShaderResourceBindings());
     m_clearLayout->setBindings({ B::uniformBuffer(0, cs, m_layoutUniforms.get()), B::imageStore(1, cs, t, 0),
@@ -253,8 +262,6 @@ void FluidSystem::initialize(QRhi *rhi)
                                     B::sampledTexture(2, cs, t, m_linear.get()), B::imageStore(3, cs, t, 0),
                                     B::imageStore(4, cs, t, 0) });
     m_copyRestLayout->create();
-    m_layoutStorage.reset(m_rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::StorageBuffer, 64));
-    m_layoutStorage->create();
     m_packLayout.reset(m_rhi->newShaderResourceBindings());
     m_packLayout->setBindings({ B::uniformBuffer(0, cs, m_layoutUniforms.get()), B::sampledTexture(1, cs, t, m_linear.get()),
                                 B::bufferLoadStore(2, cs, m_layoutStorage.get()), B::bufferLoadStore(3, cs, m_layoutStorage.get()),
@@ -286,6 +293,20 @@ void FluidSystem::initialize(QRhi *rhi)
                                   B::sampledTexture(3, B::FragmentStage, t, m_linear.get()) });
     m_shadowLayout->create();
     m_shadowStride = quint32(m_rhi->ubufAligned(kShadowUbufSize));
+    // To Smoke particles: the splat (SplatBuf by dynamic offset, an emitter's particles, the sums),
+    // the sums' clear, and a Particles-mode volume's density from them.
+    m_splatLayout.reset(m_rhi->newShaderResourceBindings());
+    m_splatLayout->setBindings({ B::uniformBufferWithDynamicOffset(0, cs, m_layoutUniforms.get(), kSplatUbufSize),
+                                 B::bufferLoad(1, cs, m_layoutStorage.get()), B::bufferLoadStore(2, cs, m_layoutStorage.get()) });
+    m_splatLayout->create();
+    m_accumClearLayout.reset(m_rhi->newShaderResourceBindings());
+    m_accumClearLayout->setBindings({ B::uniformBuffer(0, cs, m_layoutUniforms.get()),
+                                      B::bufferLoadStore(1, cs, m_layoutStorage.get()) });
+    m_accumClearLayout->create();
+    m_resolveLayout.reset(m_rhi->newShaderResourceBindings());
+    m_resolveLayout->setBindings({ B::uniformBuffer(0, cs, m_layoutUniforms.get()),
+                                   B::bufferLoadStore(1, cs, m_layoutStorage.get()), B::imageStore(2, cs, t, 0) });
+    m_resolveLayout->create();
 
     auto compute = [&](const char *name, QRhiShaderResourceBindings *layout) {
         std::unique_ptr<QRhiComputePipeline> p(m_rhi->newComputePipeline());
@@ -311,6 +332,9 @@ void FluidSystem::initialize(QRhi *rhi)
     m_copyRestPipe = compute("fluid_copy_rest.comp", m_copyRestLayout.get());
     m_packPipe = compute("fluid_brick_pack.comp", m_packLayout.get());
     m_unpackPipe = compute("fluid_brick_unpack.comp", m_unpackLayout.get());
+    m_splatPipe = compute("fluid_particle_splat.comp", m_splatLayout.get());
+    m_accumClearPipe = compute("fluid_particle_clear.comp", m_accumClearLayout.get());
+    m_resolvePipe = compute("fluid_particle_resolve.comp", m_resolveLayout.get());
 }
 
 void FluidSystem::createPipelines(QRhiRenderPassDescriptor *sceneRp, int sampleCount)
@@ -387,6 +411,9 @@ void FluidSystem::release()
     m_copyRestPipe.reset();
     m_packPipe.reset();
     m_unpackPipe.reset();
+    m_splatPipe.reset();
+    m_accumClearPipe.reset();
+    m_resolvePipe.reset();
     m_readbacks.clear();
     m_passLayout.reset();
     m_clearLayout.reset();
@@ -394,6 +421,9 @@ void FluidSystem::release()
     m_copyRestLayout.reset();
     m_packLayout.reset();
     m_unpackLayout.reset();
+    m_splatLayout.reset();
+    m_accumClearLayout.reset();
+    m_resolveLayout.reset();
     m_layoutStorage.reset();
     m_drawLayout.reset();
     m_shadowLayout.reset();
@@ -463,6 +493,10 @@ void FluidSystem::retire(Volume &v)
     retire(v.stepUniforms);
     retire(v.clearUniforms);
     retire(v.drawUniforms);
+    retire(v.accum);
+    retire(v.splatUniforms);
+    v.splatBlocks = 0;
+    retire(v.accumClearSrb);
 }
 
 QRhiShaderResourceBindings *FluidSystem::passBindings(Volume &v, Pass pass)
@@ -512,7 +546,8 @@ QRhiShaderResourceBindings *FluidSystem::passBindings(Volume &v, Pass pass)
     srb->setBindings({ B::uniformBufferWithDynamicOffset(0, cs, v.stepUniforms.get(), kFluidUbufSize),
                        B::sampledTexture(1, cs, in[0], m_linear.get()), B::sampledTexture(2, cs, in[1], m_linear.get()),
                        B::sampledTexture(3, cs, in[2], m_linear.get()), B::sampledTexture(4, cs, in[3], m_linear.get()),
-                       B::imageStore(5, cs, out5, 0), B::imageStore(6, cs, out6, 0) });
+                       B::imageStore(5, cs, out5, 0), B::imageStore(6, cs, out6, 0),
+                       B::bufferLoad(7, cs, v.accum ? v.accum.get() : m_layoutStorage.get()) });
     srb->create();
     return v.srbs.emplace(key, std::move(srb)).first->second.get();
 }
@@ -645,7 +680,7 @@ QList<QPair<int, int>> FluidSystem::cachedFrames() const
     return ranges;
 }
 
-void FluidSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float seconds)
+void FluidSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float seconds, ParticleSystem *particles)
 {
     m_pending = false;
     m_stepsLastFrame = 0;
@@ -723,6 +758,9 @@ void FluidSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float seco
     double budget = FrameBudget;
     for (auto &[id, v] : m_volumes)
         v.seen = false;
+    // The To Smoke emitters (their particles as simulated this frame, before this).
+    const std::vector<ParticleSystem::SmokeEmitter> smokes = particles ? particles->smokes() : std::vector<ParticleSystem::SmokeEmitter>();
+    const quint32 splatStride = quint32(m_rhi->ubufAligned(kSplatUbufSize));
 
     for (const Entity &entity : scene->entities()) {
         if (!entity.fluid || !entity.fluid->enabled)
@@ -782,11 +820,114 @@ void FluidSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float seco
         m_voxels += quint64(nx) * quint64(ny) * quint64(nz);
         ++m_drawn;
 
+        // To Smoke emitters feeding this volume: their sums per voxel (made when first fed; the
+        // passes bind it, so their binding sets are made again), cleared by a pass at first.
+        std::vector<ParticleSystem::SmokeEmitter> feeding;
+        for (const ParticleSystem::SmokeEmitter &s : smokes)
+            if (s.smoke.volume == entity.id && int(feeding.size()) < MaxSmokeEmitters)
+                feeding.push_back(s);
+        if (!feeding.empty() && !v.accum && m_splatPipe && m_accumClearPipe && m_resolvePipe) {
+            v.accum.reset(m_rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::StorageBuffer,
+                                           quint32(quint64(nx) * quint64(ny) * quint64(nz) * kAccumStride * 4)));
+            if (v.accum->create()) {
+                for (auto &[key, s] : v.srbs)
+                    retire(s);
+                v.srbs.clear();
+                using B = QRhiShaderResourceBinding;
+                v.accumClearSrb.reset(m_rhi->newShaderResourceBindings());
+                v.accumClearSrb->setBindings({ B::uniformBuffer(0, B::ComputeStage, v.clearUniforms.get()),
+                                               B::bufferLoadStore(1, B::ComputeStage, v.accum.get()) });
+                v.accumClearSrb->create();
+                dispatches.push_back({ m_accumClearPipe.get(), v.accumClearSrb.get(), ~0u, groups(nx), groups(ny), groups(nz) });
+            } else {
+                retire(v.accum);
+            }
+        }
+        // The splat passes: SplatBufs (one per emitter and step, written into `splatData`, uploaded
+        // after), and a dispatch per emitter over its particles into the sums.
+        QByteArray splatData;
+        auto splatBlocks = [&](int blocks) {
+            if (blocks > v.splatBlocks) {
+                retire(v.splatUniforms);
+                v.splatBlocks = qMax(blocks, v.splatBlocks * 2);
+                v.splatUniforms.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer,
+                                                       quint32(v.splatBlocks) * splatStride));
+                v.splatUniforms->create();
+            }
+            splatData = QByteArray(qsizetype(blocks) * splatStride, '\0');
+        };
+        auto splat = [&](int block, const ParticleSystem::SmokeEmitter &s, const Transform &boxTransform, const QVector3D &size) {
+            // World -> grid: into the box's frame, then voxels from its corner.
+            QMatrix4x4 toGrid;
+            toGrid.scale(1.0f / voxel);
+            toGrid.translate(size * 0.5f);
+            toGrid *= boxFrame(boxTransform).inverted();
+            float *u = reinterpret_cast<float *>(splatData.data() + qsizetype(block) * splatStride);
+            std::memcpy(u, toGrid.constData(), 64);
+            const quint32 grid[4] = { quint32(nx), quint32(ny), quint32(nz), quint32(s.capacity) };
+            std::memcpy(u + 16, grid, sizeof(grid));
+            u[20] = s.smoke.density; // amounts: smoke, heat, velocity share, radius
+            u[21] = s.smoke.temperature;
+            u[22] = s.smoke.velocity;
+            u[23] = s.smoke.radius;
+            u[24] = voxel; // params: voxel size, radius cap (voxels)
+            u[25] = SmokeRadiusCap;
+            using B = QRhiShaderResourceBinding;
+            const auto cs = B::ComputeStage;
+            std::unique_ptr<QRhiShaderResourceBindings> srb(m_rhi->newShaderResourceBindings());
+            srb->setBindings({ B::uniformBufferWithDynamicOffset(0, cs, v.splatUniforms.get(), kSplatUbufSize),
+                               B::bufferLoad(1, cs, s.particles), B::bufferLoadStore(2, cs, v.accum.get()) });
+            srb->create();
+            dispatches.push_back({ m_splatPipe.get(), srb.get(), quint32(block) * splatStride, (s.capacity + 255) / 256, 1, 1 });
+            retire(srb); // lives until the frames using it are done
+        };
+
+        // Particles mode: no simulation; the particles as they are now are the smoke.
+        if (f.mode == FluidVolume::Particles) {
+            v.settings.detail = 0.0f; // no rest coordinates without a simulation
+            v.shown = false;
+            if (!v.snapshots.empty() || !v.frames.empty())
+                dropSnapshots(v);
+            v.stepsDone = 0;        // drawn (the fields are this frame's)
+            v.reference = Entity(); // back to Simulate: from cleared fields
+            const quint32 grid[4] = { quint32(nx), quint32(ny), quint32(nz), 0 };
+            rub->updateDynamicBuffer(v.clearUniforms.get(), 0, 16, grid);
+            if (feeding.empty() || !v.accum) {
+                dispatches.push_back({ m_clearPipe.get(), v.clearSrbs[size_t(v.d)].get(), ~0u, groups(nx), groups(ny), groups(nz) });
+                continue;
+            }
+            splatBlocks(int(feeding.size()));
+            for (size_t i = 0; i < feeding.size(); ++i)
+                splat(int(i), feeding[i], entity.transform, f.size);
+            rub->updateDynamicBuffer(v.splatUniforms.get(), 0, quint32(splatData.size()), splatData.constData());
+            using B = QRhiShaderResourceBinding;
+            const auto cs = B::ComputeStage;
+            std::unique_ptr<QRhiShaderResourceBindings> srb(m_rhi->newShaderResourceBindings());
+            srb->setBindings({ B::uniformBuffer(0, cs, v.clearUniforms.get()), B::bufferLoadStore(1, cs, v.accum.get()),
+                               B::imageStore(2, cs, v.density[size_t(v.d)].get(), 0) });
+            srb->create();
+            dispatches.push_back({ m_resolvePipe.get(), srb.get(), ~0u, groups(nx), groups(ny), groups(nz) });
+            retire(srb);
+            continue;
+        }
+
+        // Simulate: the emitters it steps (ParticleSystem::stepDriven()), in lockstep with it: one
+        // that isn't at the volume's step (edited, or the volume went back) starts both over.
+        std::vector<ParticleSystem::SmokeEmitter> driven;
+        for (const ParticleSystem::SmokeEmitter &s : feeding)
+            if (s.driven)
+                driven.push_back(s);
+        const bool stepsParticles = !driven.empty() && v.accum && particles;
+        std::vector<Entity> volumeSources = sourceReference; // the sources, and the emitters it steps
+        for (const ParticleSystem::SmokeEmitter &s : driven)
+            if (const Entity *e = scene->entity(s.id))
+                volumeSources.push_back(at(*e, timeline.start));
+
         const Entity reference = at(entity, timeline.start);
         if (!v.reference.fluid || !reference.fluid->sameSimulation(*v.reference.fluid) || reference.transform != v.reference.transform
-            || reference.animation != v.reference.animation || !sameEntities(sourceReference, v.sourceReference)) {
+            || reference.animation != v.reference.animation || !sameEntities(volumeSources, v.sourceReference)) {
             v.reference = reference;
-            v.sourceReference = sourceReference;
+            v.sourceReference = volumeSources;
             v.stepsDone = -1;
             dropSnapshots(v);
         }
@@ -861,8 +1002,14 @@ void FluidSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float seco
 
         // The cache: back in time (or before any step), or ahead past a snapshot, start from the
         // nearest snapshot at or before the frame; back in time without one, from the start.
+        // Stepping particles: no snapshots (they have none), and in lockstep with each emitter.
+        if (stepsParticles) {
+            for (const ParticleSystem::SmokeEmitter &s : driven)
+                if (s.stepsDone != qMax(v.stepsDone, 0))
+                    v.stepsDone = -1;
+        }
         auto best = v.snapshots.upper_bound(target); // the first after the frame
-        const int snapshotStep = best == v.snapshots.begin() ? -1 : std::prev(best)->first;
+        const int snapshotStep = best == v.snapshots.begin() || stepsParticles ? -1 : std::prev(best)->first;
         if (target < v.stepsDone && snapshotStep < 0)
             v.stepsDone = -1;
         else if (snapshotStep > 0 && (target < v.stepsDone || snapshotStep > v.stepsDone)) {
@@ -923,6 +1070,15 @@ void FluidSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float seco
             }
         }
 
+        // The emitters' steps, one dispatch each, to put between the volume's.
+        std::vector<std::vector<ParticleSystem::StepDispatch>> particleSteps(driven.size());
+        if (stepsParticles) {
+            for (size_t e = 0; e < driven.size(); ++e)
+                if (!particles->stepDriven(rub, driven[e].id, v.stepsDone, count, &particleSteps[e]))
+                    particleSteps[e].clear();
+            splatBlocks(count * int(driven.size()));
+        }
+
         QByteArray data(qsizetype(count) * stride, '\0');
         bool packed = false; // a frame went to the cache: read the pool counter back after
         for (int i = 0; i < count; ++i) {
@@ -972,6 +1128,21 @@ void FluidSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float seco
             u[13] = bf.ambientLapse * voxel;        // per voxel of height
             u[14] = -u[13] * lowest;
             u[16] = up.x(); u[17] = up.y(); u[18] = up.z(); // up, in grid axes
+
+            // The particles first: each emitter's step, then their sums for the source pass.
+            if (stepsParticles) {
+                for (size_t e = 0; e < driven.size(); ++e) {
+                    if (particleSteps[e].size() != size_t(count))
+                        continue;
+                    const ParticleSystem::StepDispatch &d = particleSteps[e][size_t(i)];
+                    dispatches.push_back({ d.pipeline, d.srb, d.offset, d.groups, 1, 1 });
+                }
+                dispatches.push_back({ m_accumClearPipe.get(), v.accumClearSrb.get(), ~0u, gx, gy, gz });
+                for (size_t e = 0; e < driven.size(); ++e)
+                    if (particleSteps[e].size() == size_t(count))
+                        splat(i * int(driven.size()) + int(e), driven[e], box.transform, bf.size);
+                u[15] = 1.0f; // solver2.w: particleSourceAt() reads the sums
+            }
 
             // The step's passes, swapping each pair after its output is written.
             const quint32 offset = quint32(i) * stride;
@@ -1070,7 +1241,7 @@ void FluidSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float seco
             }
 
             // A snapshot of the fields after this step, if it's one of the cache's.
-            if (done % interval == 0 && !v.snapshots.count(done) && m_copyPipe) {
+            if (done % interval == 0 && !v.snapshots.count(done) && m_copyPipe && !stepsParticles) {
                 Snapshot snapshot;
                 const auto flags = QRhiTexture::ThreeDimensional | QRhiTexture::UsedWithLoadStore;
                 const QRhiTexture::Format formats[3] = { QRhiTexture::RGBA16F, QRhiTexture::RGBA16F, QRhiTexture::R32F };
@@ -1102,6 +1273,8 @@ void FluidSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float seco
             }
         }
         rub->updateDynamicBuffer(v.stepUniforms.get(), 0, quint32(data.size()), data.constData());
+        if (!splatData.isEmpty())
+            rub->updateDynamicBuffer(v.splatUniforms.get(), 0, quint32(splatData.size()), splatData.constData());
         v.stepsDone += count;
         m_stepsLastFrame += count;
         if (packed) {

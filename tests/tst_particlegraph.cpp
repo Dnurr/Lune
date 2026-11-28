@@ -118,6 +118,28 @@ private slots:
         QVERIFY2(bakeError(c).isEmpty(), qPrintable(bakeError(c)));
     }
 
+    void toSmokeKeepsItsSettings()
+    {
+        // Scene Forces -> To Smoke -> Output: the acceleration passes through, the settings stay on the CPU.
+        const NodeLibrary lib(readSource("particle_nodes.glsl"), NodeLibrary::Kind::Particle);
+        NodeGraph g = ParticleGraph::defaultGraph();
+        const int smoke = g.addNode("to_smoke", {});
+        QVERIFY(g.connect(1, "result", smoke, "acceleration"));
+        QVERIFY(g.connect(smoke, "result", 2, "acceleration"));
+        GraphNode *n = g.node(smoke);
+        n->values["volume"] = 9.0;
+        n->values["density"] = 2.5;
+        n->values["velocity"] = 3.0; // clamped to 1
+        const ParticleGraph::Compiled c = ParticleGraph::compile(g, lib);
+        QVERIFY2(c.ok(), qPrintable(c.error));
+        QVERIFY(c.smoke.enabled);
+        QCOMPARE(c.smoke.volume, quint64(9));
+        QCOMPARE(c.smoke.density, 2.5f);
+        QCOMPARE(c.smoke.velocity, 1.0f);
+        QVERIFY(!c.liquid.enabled);
+        QVERIFY2(bakeError(c).isEmpty(), qPrintable(bakeError(c)));
+    }
+
     void withoutOutputFails()
     {
         const NodeLibrary lib(readSource("particle_nodes.glsl"), NodeLibrary::Kind::Particle);

@@ -141,6 +141,32 @@ NodeType curveNode()
     return t;
 }
 
+// The particles as smoke (FluidSystem): in the chain like a force, the acceleration passes
+// through; its settings say which Fluid Volume gets the smoke and how much. A volume that
+// simulates takes it as a source (per second, while the particles move through it); one in
+// Particles mode is the particles' smoke itself, each frame. The particles aren't drawn as sprites.
+NodeType toSmokeNode()
+{
+    NodeType t;
+    t.id = QStringLiteral("to_smoke");
+    t.title = QStringLiteral("To Smoke");
+    t.category = QStringLiteral("Smoke");
+    t.builtin = true;
+    PortDesc volume { QStringLiteral("volume"), PortType::Entity, false, false, 0.0 };
+    // smoke a particle gives (per second into a simulation; as density in Particles mode)
+    PortDesc density { QStringLiteral("density"), PortType::Float, false, false, 1.0f, 0.0, 20.0, true };
+    // heat a particle gives, the same way (fire, buoyancy)
+    PortDesc temperature { QStringLiteral("temperature"), PortType::Float, false, false, 0.0f, 0.0, 20.0, true };
+    // how much of its own velocity a particle gives the gas (0..1; simulations only)
+    PortDesc velocity { QStringLiteral("velocity"), PortType::Float, false, false, 0.5f, 0.0, 1.0, true };
+    // the reach of a particle's smoke (world units); 0: half its size
+    PortDesc radius { QStringLiteral("radius"), PortType::Float, false, false, 0.0f, 0.0, 2.0, true };
+    t.inputs = { { QStringLiteral("acceleration"), PortType::Vec3, false, true, QVector3D() }, volume, density, temperature,
+                 velocity, radius };
+    t.outputs = { { QStringLiteral("result"), PortType::Vec3, false, true, QVector3D() } };
+    return t;
+}
+
 // The particles as a liquid (LiquidRenderer): in the chain like a force, the acceleration
 // passes through unchanged; its settings say how the particles are drawn: as one smooth
 // surface of drops instead of sprites, with a material of the scene on it (water and glass are
@@ -360,6 +386,7 @@ NodeLibrary::NodeLibrary(const QString &glslSource, Kind kind)
         m_types.push_back(objectNode());
         m_types.push_back(curveNode());
         m_types.push_back(toLiquidNode());
+        m_types.push_back(toSmokeNode());
         m_types.push_back(particleOutputNode());
     } else {
         m_types.push_back(outputNode());

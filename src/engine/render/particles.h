@@ -3,6 +3,7 @@
 #include <QHash>
 #include <QMatrix4x4>
 #include <QVector3D>
+#include <functional>
 #include <memory>
 #include <rhi/qrhi.h>
 #include <unordered_map>
@@ -104,6 +105,32 @@ public:
         ParticleGraph::Liquid liquid;
     };
     std::vector<LiquidEmitter> liquids() const;
+    // The emitters whose graph has a To Smoke node (after simulate()). `driven`: its Fluid Volume
+    // simulates, and steps it with stepDriven(); `stepsDone`: the steps in its buffer.
+    struct SmokeEmitter
+    {
+        EntityId id;
+        QRhiBuffer *particles = nullptr; // capacity * ParticleSize
+        int capacity = 0;
+        ParticleGraph::Smoke smoke;
+        bool driven = false;
+        int stepsDone = 0;
+    };
+    std::vector<SmokeEmitter> smokes() const;
+    // One step of a driven smoke emitter, for the volume to record between its own passes: the
+    // pipeline, binding set and SimBuf dynamic offset (binding 0) of a dispatch over its slots.
+    struct StepDispatch
+    {
+        QRhiComputePipeline *pipeline = nullptr;
+        QRhiShaderResourceBindings *srb = nullptr;
+        quint32 offset = 0;
+        int groups = 0;
+    };
+    // Prepares `count` steps of driven smoke emitter `emitter` from step `from` (0: from the
+    // start, clearing its particles), uploads in `rub`, and appends one dispatch per step. False
+    // (nothing done) if it isn't a driven smoke emitter of this frame, or isn't at `from`: then
+    // the volume starts over. Call after simulate(), in the same frame.
+    bool stepDriven(QRhiResourceUpdateBatch *rub, EntityId emitter, int from, int count, std::vector<StepDispatch> *out);
     // The scene's view depth per pixel (Renderer's distance pass), sampled by particle.frag for
     // soft particles; null where the depth can't be sampled (a stand-in is bound, DrawBuf.soft.x = 0).
     void setSceneDistance(QRhiTexture *texture);
@@ -152,7 +179,12 @@ private:
         quint64 sdfGeneration = 0;                 // the m_sdf simSrb binds
         std::unique_ptr<QRhiBuffer> curveSamples;  // the graph's curves as polylines, grows when needed
         QByteArray curveData;                      // what's in it
-        std::unique_ptr<QRhiBuffer> simUniforms;
+        std::unique_ptr<QRhiBuffer> simUniforms;   // simBlocks SimBufs (dynamic offsets: one per step when driven)
+        int simBlocks = 0;
+        bool driven = false;                       // a smoke emitter its Fluid Volume steps (stepDriven())
+        // Writes the steps' data and SimBufs for `count` steps from stepsDone (made each frame by
+        // simulate(), with what it gathered: valid until the next simulate()).
+        std::function<void(QRhiResourceUpdateBatch *, int count, bool perStep)> buildSteps;
         std::unique_ptr<QRhiShaderResourceBindings> simSrb;
         std::unique_ptr<QRhiBuffer> drawUniforms;  // DrawBuf: the camera, and this emitter's softness
         std::unique_ptr<QRhiShaderResourceBindings> drawSrb;

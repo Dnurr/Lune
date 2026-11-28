@@ -274,6 +274,14 @@ struct FluidVolume
         SemiLagrangian,
         MacCormack
     };
+    // What fills the box: the gas simulation (fed by Fluid Sources and by particles whose graph
+    // has a To Smoke node naming this volume), or, without simulating, the To Smoke particles
+    // themselves, drawn as smoke where they are each frame.
+    enum Mode
+    {
+        Simulate,
+        Particles
+    };
 
     bool enabled = true;
     QVector3D size { 4.0f, 4.0f, 4.0f };
@@ -287,6 +295,7 @@ struct FluidVolume
     float vorticity = 0.3f;     // vorticity confinement: how strongly small swirls are kept
     int pressureIterations = 20; // Jacobi iterations of the pressure solve, per step
     Advection advection = SemiLagrangian;
+    Mode mode = Simulate;
     float ambientLapse = 0.0f;  // stratified air: how much warmer it gets per world unit of
                                 // height above the box's lowest point (0: the same everywhere);
                                 // hot gas rises until it's no warmer than the air around it

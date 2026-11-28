@@ -97,7 +97,8 @@ vec3 graphAcceleration(Particle p, Step s, float time);
 #define MAX_GRAPH_PARAMS 32 // ParticleGraph::MaxParams
 
 layout(std140, binding = 0) uniform SimBuf {
-    uvec4 counts; // x = slots (max particles), y = steps in this dispatch, z = seed
+    uvec4 counts; // x = slots (max particles), y = steps in this dispatch, z = seed, w = the first of
+                  // them in steps[] (a driven smoke emitter: one dispatch per step)
     vec4 params;  // x = dt (seconds per step)
     vec4 graphParams[MAX_GRAPH_PARAMS]; // the graph's unlinked input values
 };
@@ -483,7 +484,7 @@ void main()
         return;
     Particle p = particles[slot];
     for (uint k = 0u; k < counts.y; ++k) {
-        Step s = steps[k];
+        Step s = steps[counts.w + k];
         float t0 = s.time.x, t1 = s.time.y;
         uint n0 = s.spawn.x, n1 = s.spawn.y;
         // The newest particle born in this step that lands in this slot (particle n lives in

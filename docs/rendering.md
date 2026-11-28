@@ -1032,6 +1032,29 @@ simulated on a grid, fed by entities with a **Fluid Source** (`FluidSource`); `F
   shows when the camera is in it), over the scene with premultiplied alpha in the particles'
   pass, before them, without depth testing: `fluid_volume.frag` marches through the density
   and stops at the scene's view depth. It gets the main light (the first directional one).
+- **Smoke from particles.** A particle graph's **To Smoke** node names a Fluid Volume and
+  says how much smoke and heat each particle gives, how much of its velocity, and how far it
+  reaches. Its particles aren't drawn as sprites; each live one adds to the voxels around it
+  (`fluid_particle_splat.comp`: the driver finds the voxels within its radius, at most
+  `SmokeRadiusCap`, and sums smoke, heat, a weight and velocity × weight with `atomicAdd`,
+  fixed point, into the volume's accumulation buffer, `fluid_particle_accum.glsl`; how the
+  smoke spreads, `splatWeight()`, and how much a particle gives over its life,
+  `particleStrength()`, are the author's). The volume's `mode` says what that's for:
+  - *simulate*: a source. The volume steps its To Smoke emitters itself, one step at a time
+    between its own passes (`ParticleSystem::stepDriven()`: the emitter's steps go to the
+    simulation shader one dispatch each, `SimBuf.counts.w` saying which step), so the
+    particles and the gas stay in lockstep; before each step's source pass the buffer is
+    cleared and splatted, and `fluid_source.comp` reads it with `particleSourceAt()`
+    (`fluid_particles.glsl`, binding 7; `FluidBuf.solver2.w` = 1). An emitter that isn't at
+    the volume's step (it was edited, the volume went back) starts both over; such a volume
+    keeps no snapshots (the particles have none), its cached frames work as usual.
+  - *particles*: no simulation. Each frame the particles as they are are splatted and
+    `fluid_particle_resolve.comp` turns the sums into the density field (smoke, heat), clearing
+    the buffer: smoke exactly where the particles are, shaped by their forces, curves and
+    colliders. No detail (no rest coordinates without a simulation).
+
+  Up to `MaxSmokeEmitters` (4) emitters per volume; the buffer is 24 bytes a voxel, made when
+  particles first feed the volume.
 - **Shaders.** The solver passes and the march are the author's; they start as copies (the
   fields don't change) and a transparent march.
 

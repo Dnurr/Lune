@@ -506,6 +506,8 @@ ComponentDesc fluidVolumeComponent()
     };
     PropertyDesc advection = prop("advection", "solver", PropertyType::Enum);
     advection.options = { QStringLiteral("semi-Lagrangian"), QStringLiteral("MacCormack") };
+    PropertyDesc mode = prop("mode", "", PropertyType::Enum);
+    mode.options = { QStringLiteral("simulate"), QStringLiteral("particles") };
     ComponentDesc c;
     c.name = QStringLiteral("Fluid Volume");
     c.properties = {
@@ -529,6 +531,7 @@ ComponentDesc fluidVolumeComponent()
         prop("amount", "detail", PropertyType::Float, 0.005, 0.0, 10.0),
         prop("scale", "detail", PropertyType::Float, 0.001, 0.001, 100.0),
         prop("period", "detail", PropertyType::Float, 0.2, 4.0, 1000.0),
+        mode,
     };
     c.present = [](const Entity &e) { return e.fluid.has_value(); };
     c.get = [](const Entity &e, int i) -> QVariant {
@@ -556,6 +559,7 @@ ComponentDesc fluidVolumeComponent()
         case 17: return double(f.detail);
         case 18: return double(f.detailScale);
         case 19: return double(f.detailPeriod);
+        case 20: return int(f.mode);
         }
         return {};
     };
@@ -590,6 +594,7 @@ ComponentDesc fluidVolumeComponent()
         case 17: f.detail = clamp(0.0, 10.0); break;
         case 18: f.detailScale = clamp(0.001, 100.0); break;
         case 19: f.detailPeriod = int(std::lround(qBound(4.0, x, 1000.0))); break;
+        case 20: f.mode = FluidVolume::Mode(qBound(0, v.toInt(), 1)); break;
         }
     };
     c.add = [](Entity &e) {

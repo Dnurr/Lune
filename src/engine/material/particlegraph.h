@@ -25,6 +25,9 @@
 //   Curve          a curve entity, followed like an Object: per particle, the curve's nearest
 //                  point, the direction along it there, how far along (0..1) and how far away
 //                  (curveNearest() in particles.comp, over the curve's samples)
+//   To Smoke       in the chain like a force: the particles feed a Fluid Volume's smoke (as a
+//                  source of its simulation, or as the smoke itself in Particles mode, see
+//                  FluidSystem); settings, not inputs (Smoke below)
 //   To Liquid      in the chain like a force (the acceleration passes through): the particles
 //                  are drawn as a liquid, one smooth surface of drops (LiquidRenderer) with a
 //                  material of the scene on it, as a mesh would have (Liquid below). Settings,
@@ -64,6 +67,19 @@ struct Liquid
     bool operator==(const Liquid &) const = default;
 };
 
+// How a smoke emitter's particles feed a Fluid Volume (the To Smoke node's settings).
+struct Smoke
+{
+    bool enabled = false;       // the graph has a To Smoke node in its chain
+    quint64 volume = 0;         // the Fluid Volume entity (0: none)
+    float density = 1.0f;       // smoke per particle (per second when simulated)
+    float temperature = 0.0f;   // heat per particle, the same way
+    float velocity = 0.5f;      // share of the particle's velocity given to the gas (0..1)
+    float radius = 0.0f;        // reach of a particle's smoke (world units); 0: half its size
+
+    bool operator==(const Smoke &) const = default;
+};
+
 struct Compiled
 {
     QString code;                       // replaces the default graphAcceleration(); empty on error
@@ -71,6 +87,7 @@ struct Compiled
     std::vector<quint64> objects;       // object slot i <- this entity (0: none, identity)
     std::vector<quint64> curves;        // curve slot i <- this curve entity (0: none, no samples)
     Liquid liquid;                      // To Liquid's settings (enabled: there is one)
+    Smoke smoke;                        // To Smoke's settings (enabled: there is one)
     QString error;
 
     bool ok() const { return error.isEmpty(); }

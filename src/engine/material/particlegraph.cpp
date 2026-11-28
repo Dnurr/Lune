@@ -10,6 +10,7 @@ Compiled compile(const NodeGraph &graph, const NodeLibrary &library)
     std::vector<quint64> objects;
     std::vector<quint64> curves;
     Liquid liquid;
+    Smoke smoke;
     // Built-in nodes: their statements.
     const BuiltinNode builtin = [&](const GraphNode &node, const NodeType &type,
                                     const std::function<QString(const PortDesc &)> &input) -> QString {
@@ -47,6 +48,21 @@ Compiled compile(const NodeGraph &graph, const NodeLibrary &library)
                 .arg(m)
                 .arg(slot)
                 .arg(var("position"), var("axis"), var("forward"), var("right"));
+        }
+        if (type.id == QLatin1String("to_smoke")) {
+            // its settings stay on the CPU (FluidSystem); the acceleration passes through
+            auto value = [&](const char *port) {
+                return MaterialCompiler::inputValue(node, *type.input(QString::fromLatin1(port)));
+            };
+            smoke.enabled = true;
+            const double volume = value("volume").toDouble();
+            smoke.volume = volume > 0.0 ? quint64(std::llround(volume)) : 0;
+            smoke.density = qMax(0.0f, value("density").toFloat());
+            smoke.temperature = qMax(0.0f, value("temperature").toFloat());
+            smoke.velocity = qBound(0.0f, value("velocity").toFloat(), 1.0f);
+            smoke.radius = qMax(0.0f, value("radius").toFloat());
+            return QStringLiteral("    vec3 %1 = %2;\n")
+                .arg(var("result"), input(*type.input(QStringLiteral("acceleration"))));
         }
         if (type.id == QLatin1String("curve")) {
             const int slot = int(curves.size());
@@ -87,6 +103,7 @@ Compiled compile(const NodeGraph &graph, const NodeLibrary &library)
     result.objects = objects;
     result.curves = curves;
     result.liquid = liquid;
+    result.smoke = smoke;
     result.code = QStringLiteral("// Generated from the emitter's node graph.\n") + library.source()
         + QStringLiteral("\nvec3 graphAcceleration(Particle p, Step s, float time)\n{\n") + g.body
         + QStringLiteral("    return %1;\n}\n").arg(g.outputInputs.at(QStringLiteral("acceleration")));

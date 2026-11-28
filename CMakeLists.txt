@@ -241,6 +241,9 @@ qt6_add_shaders(Lune "compute_shaders"
         src/engine/render/shaders/fluid_divergence.comp
         src/engine/render/shaders/fluid_pressure.comp
         src/engine/render/shaders/fluid_project.comp
+        src/engine/render/shaders/fluid_particle_splat.comp
+        src/engine/render/shaders/fluid_particle_clear.comp
+        src/engine/render/shaders/fluid_particle_resolve.comp
         src/engine/render/shaders/caustic_trace.comp
         src/engine/render/shaders/glass_shadow.comp
         src/engine/render/shaders/glass_shadow_upsample.comp
