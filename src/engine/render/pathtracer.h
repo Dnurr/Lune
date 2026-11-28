@@ -76,6 +76,9 @@ public:
     void setProgressiveDenoise(bool on) { m_progressiveDenoise = on; }
     // Whether a denoised image is shown (the stats, tests).
     bool showingDenoised() const { return m_showDenoised; }
+    // Why the progressive denoise failed (OIDN missing, or its error), empty while it works: it
+    // isn't tried again, and the viewport tells the user (Viewport::warning()).
+    QString denoiseError() const { return m_denoiseError; }
     // The caustic photon map made before each sample (photons.glsl).
     const PhotonMap &photonMap() const { return m_photonMap; }
 
@@ -130,6 +133,7 @@ private:
     // The progressive denoise.
     bool m_progressiveDenoise = false;
     bool m_denoiseFailed = false;  // OIDN missing or failing: not tried again
+    QString m_denoiseError;        // why
     bool m_showDenoised = false;
     int m_denoisedAt = 0;          // the samples of the denoise shown or under way (0: none)
     quint64 m_startCount = 0;      // how many times the accumulation started over

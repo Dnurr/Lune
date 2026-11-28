@@ -34,6 +34,7 @@ struct PathTracer::DenoiseJob
     QRhiReadbackResult results[3]; // accumulation, albedo guide, normal guide
     int completed = 0;
     std::future<std::vector<float>> denoised; // averages, alpha 1; empty if it failed
+    QString error; // why it failed (written by the denoise's thread, read once `denoised` is ready)
     bool launched = false;
 };
 
@@ -279,10 +280,11 @@ void PathTracer::denoiseStep(QRhiCommandBuffer *cb)
                         image[i][p + 3] = 1.0f;
                     }
                 }
-                QString error;
                 if (!Denoiser::denoise(image[0].data(), image[1].data(), image[2].data(), size.width(), size.height(),
-                                       &error)) {
-                    qWarning("Traced viewport: not denoised (%s)", qPrintable(error));
+                                       &keep->error)) {
+                    qWarning("Traced viewport: not denoised (%s)", qPrintable(keep->error));
+                    if (keep->error.isEmpty())
+                        keep->error = QStringLiteral("Open Image Denoise failed.");
                     return std::vector<float>();
                 }
                 return std::move(image[0]);
@@ -293,6 +295,7 @@ void PathTracer::denoiseStep(QRhiCommandBuffer *cb)
             const bool current = job.start == m_startCount && job.results[0].pixelSize == m_size;
             if (image.empty()) {
                 m_denoiseFailed = true;
+                m_denoiseError = job.error.isEmpty() ? QStringLiteral("The image couldn't be read back.") : job.error;
             } else if (current) {
                 QRhiResourceUpdateBatch *rub = m_rhi->nextResourceUpdateBatch();
                 const QByteArray bytes(reinterpret_cast<const char *>(image.data()), qsizetype(image.size() * sizeof(float)));

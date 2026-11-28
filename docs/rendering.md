@@ -680,6 +680,13 @@ is denoised progressively with the same setting.
   asking for frames until the last denoise is picked up. The first one waits for CUDA to start
   (about a hundred samples on the RT cores), the next ones arrive some 25 samples after their
   readback.
+- **When it can't** (the DLLs missing, OIDN failing, or a Lune built while `third_party/oidn-*`
+  had no headers: `__has_include` then leaves OIDN out, and ninja won't recompile `denoiser.cpp`
+  when they come back, so touch it), the image stays noisy and the user is told:
+  `ImageRenderSession::warnings()`, shown after Render Image (a warning over the result) and
+  Render Video (in the summary) and printed by the command line ("Warning: ..."); in the
+  viewport, `PathTracer::denoiseError()`, which `Viewport::warning()` reports once in a message
+  box.
 - `demos/materials.lune`, 32 samples: the RMS difference from a 1024-sample render falls from
   0.017 to 0.005; about 0.7 s for the denoise at 1080p, starting CUDA included.
 

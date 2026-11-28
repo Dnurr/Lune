@@ -141,6 +141,9 @@ signals:
     void cameraViewChanged(bool on);
     // The frames the fluid volumes show without simulating changed (Renderer::fluidCachedFrames()).
     void fluidCacheChanged(const QList<QPair<int, int>> &frames);
+    // Something the user should know that doesn't stop the viewport (the traced view's denoise
+    // failing: OIDN missing or its error), each problem once.
+    void warning(const QString &text);
 
 protected:
     bool event(QEvent *event) override;
@@ -211,5 +214,6 @@ private:
     QSet<int> m_flyKeys;     // movement keys held
     QElapsedTimer m_frameClock; // time between animated frames
     QList<QPair<int, int>> m_fluidCache; // last fluidCacheChanged()
+    QString m_denoiseWarning;            // the last denoise error warning() reported
     bool m_animating = false;   // the previous frame asked for another one
 };

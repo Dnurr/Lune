@@ -299,6 +299,10 @@ void Viewport::render(QRhiCommandBuffer *cb)
         m_fluidCache = cache;
         emit fluidCacheChanged(m_fluidCache);
     }
+    if (const QString denoise = m_renderer.pathTracer().denoiseError(); !denoise.isEmpty() && denoise != m_denoiseWarning) {
+        m_denoiseWarning = denoise;
+        emit warning(QStringLiteral("The traced view can't be denoised, so it stays noisy: %1").arg(denoise));
+    }
 
     if (m_stats->isVisible()) {
         // CPU time to prepare and record this frame (the GPU work happens later).

@@ -234,6 +234,9 @@ void Editor::createMenus()
         }
     });
     connect(m_viewport, &Viewport::cameraViewChanged, cameraView, &QAction::setChecked);
+    // Queued: the viewport reports it while it renders a frame.
+    connect(m_viewport, &Viewport::warning, this,
+            [this](const QString &text) { QMessageBox::warning(this, "Viewport", text); }, Qt::QueuedConnection);
     auto *alignCamera = new QAction("Align Camera to View", this);
     alignCamera->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::KeypadModifier | Qt::Key_0));
     connect(alignCamera, &QAction::triggered, this, &Editor::alignCameraToView);
@@ -891,6 +894,7 @@ void Editor::renderVideo()
         progress.setValue(done);
         QCoreApplication::processEvents();
     }
+    const QStringList warnings = session.warnings();
     session.end();
     progress.reset();
 
@@ -929,6 +933,8 @@ void Editor::renderVideo()
     text += QStringLiteral("\n\nFrames: %1").arg(QDir::toNativeSeparators(folder));
     if (!video.isEmpty())
         text += QStringLiteral("\nVideo: %1").arg(QDir::toNativeSeparators(video));
+    if (!warnings.isEmpty())
+        text += QStringLiteral("\n\nSome problems while rendering:\n") + warnings.join('\n');
     box.setText(text + encodeNote);
     QPushButton *open = box.addButton(video.isEmpty() ? QStringLiteral("Open Folder") : QStringLiteral("Play Video"),
                                       QMessageBox::ActionRole);
@@ -987,8 +993,9 @@ void Editor::renderImages(bool allPasses)
     OrbitCamera camera = m_viewport->camera();
     if (const Entity *cam = m_scene->sceneCamera())
         camera = OrbitCamera::fromSceneCamera(cam->transform, *cam->camera);
+    QStringList warnings;
     const std::vector<QImage> images = ::renderImages(m_viewport->rhiBackend(), window()->windowHandle(), *m_scene,
-                                                      camera, request, &error);
+                                                      camera, request, &error, &warnings);
     QApplication::restoreOverrideCursor();
     if (images.size() != passes.size()) {
         QMessageBox::warning(this, "Render", error.isEmpty() ? QStringLiteral("Rendering failed.") : error);
@@ -1014,6 +1021,8 @@ void Editor::renderImages(bool allPasses)
     }
     auto *result = new RenderResultDialog(images, titles, paths, this);
     result->show();
+    if (!warnings.isEmpty())
+        QMessageBox::warning(result, "Render", "The image was rendered with some problems:\n\n" + warnings.join('\n'));
 }
 
 void Editor::closeEvent(QCloseEvent *event)

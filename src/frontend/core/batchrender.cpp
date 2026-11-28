@@ -175,6 +175,8 @@ int renderFromCommandLine(const QStringList &arguments)
             print(stderr, error.isEmpty() ? QStringLiteral("Rendering failed.") : error);
             return 1;
         }
+        for (const QString &w : session.warnings())
+            print(stderr, QStringLiteral("Warning: ") + w);
         session.frameMilliseconds(s.scene, s.camera, 5); // warm-up
         double gpuMs = -1.0;
         const double ms = session.frameMilliseconds(s.scene, s.camera, 30, &gpuMs);
@@ -199,11 +201,15 @@ int renderFromCommandLine(const QStringList &arguments)
     request.seconds = seconds;
     request.views.push_back(traced(imagePasses().front().view)); // the final image
 
-    const std::vector<QImage> images = renderImages(AppSettings::backend(), nullptr, s.scene, s.camera, request, &error);
+    QStringList warnings;
+    const std::vector<QImage> images =
+        renderImages(AppSettings::backend(), nullptr, s.scene, s.camera, request, &error, &warnings);
     if (images.size() != 1) {
         print(stderr, error.isEmpty() ? QStringLiteral("Rendering failed.") : error);
         return 1;
     }
+    for (const QString &w : warnings)
+        print(stderr, QStringLiteral("Warning: ") + w);
     if (!images.front().save(out)) {
         print(stderr, QStringLiteral("Can't write ") + QDir::toNativeSeparators(out));
         return 1;

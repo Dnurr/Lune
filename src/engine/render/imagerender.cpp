@@ -224,6 +224,13 @@ struct ImageRenderSession::Impl
     // The traced render, its samples in: read back the accumulation and the guides, denoise,
     // and put the result back in the accumulation (as a sum, with its count), which the next
     // frame's resolve then shows. Nothing changes if it can't (logged).
+    QStringList warnings;
+    void warn(const QString &text)
+    {
+        if (!warnings.contains(text))
+            warnings.append(text);
+    }
+
     void denoiseTraced(const Scene &scene, const OrbitCamera &camera)
     {
         const PathTracer &pt = renderer.pathTracer();
@@ -233,20 +240,21 @@ struct ImageRenderSession::Impl
         QElapsedTimer timer;
         timer.start();
         QRhiReadbackResult results[3];
+        const QString unread = QStringLiteral("The traced image wasn't denoised: it couldn't be read back.");
         QRhiCommandBuffer *cb = nullptr;
         if (rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess)
-            return;
+            return warn(unread);
         QRhiResourceUpdateBatch *rub = rhi->nextResourceUpdateBatch();
         for (int i = 0; i < 3; ++i)
             rub->readBackTexture({ textures[i] }, &results[i]);
         cb->resourceUpdate(rub);
         if (rhi->endOffscreenFrame() != QRhi::FrameOpSuccess)
-            return;
+            return warn(unread);
         const QSize size = results[0].pixelSize;
         const qsizetype floats = qsizetype(size.width()) * size.height() * 4;
         for (const QRhiReadbackResult &r : results)
             if (r.pixelSize != size || r.data.size() < floats * qsizetype(sizeof(float)))
-                return;
+                return warn(unread);
         // The sums into averages (each pixel's count is in its alpha).
         std::vector<float> image[3];
         for (int i = 0; i < 3; ++i) {
@@ -263,6 +271,8 @@ struct ImageRenderSession::Impl
         if (!Denoiser::denoise(image[0].data(), image[1].data(), image[2].data(), size.width(), size.height(), &error,
                                &device)) {
             qWarning("Traced render: not denoised (%s)", qPrintable(error));
+            warn(QStringLiteral("The traced image wasn't denoised: %1")
+                     .arg(error.isEmpty() ? QStringLiteral("Open Image Denoise failed.") : error));
             return;
         }
         // Back to sums: the resolve divides by the count again.
@@ -416,8 +426,13 @@ bool ImageRenderSession::hardwareRayTracing() const
     return d && d->rtDevice.valid();
 }
 
+QStringList ImageRenderSession::warnings() const
+{
+    return d ? d->warnings : QStringList();
+}
+
 std::vector<QImage> renderImages(QRhi::Implementation backend, QWindow *window, const Scene &scene, OrbitCamera camera,
-                                 const ImageRenderRequest &request, QString *error)
+                                 const ImageRenderRequest &request, QString *error, QStringList *warnings)
 {
     ImageRenderSession session;
     session.preferHardwareRayTracing(std::any_of(request.views.begin(), request.views.end(),
@@ -434,5 +449,7 @@ std::vector<QImage> renderImages(QRhi::Implementation backend, QWindow *window, 
             return {};
         images.push_back(image);
     }
+    if (warnings)
+        *warnings = session.warnings();
     return images;
 }

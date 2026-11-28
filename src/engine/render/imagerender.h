@@ -3,6 +3,7 @@
 #include <QImage>
 #include <QSize>
 #include <QString>
+#include <QStringList>
 #include <memory>
 #include <rhi/qrhi.h>
 #include <vector>
@@ -50,8 +51,9 @@ struct ImageRenderRequest
 // centered). `backend`: usually the viewport's (QRhi::backend()). `window`: where a Vulkan
 // instance can be found (the viewport's window); may be null. Blocks until done. Returns one
 // image per view, or none and `error` set.
+// `warnings`: ImageRenderSession::warnings(), may be null.
 std::vector<QImage> renderImages(QRhi::Implementation backend, QWindow *window, const Scene &scene, OrbitCamera camera,
-                                 const ImageRenderRequest &request, QString *error);
+                                 const ImageRenderRequest &request, QString *error, QStringList *warnings = nullptr);
 
 // The device, target and Renderer of an image render, kept for many images of one size: a
 // video renders every frame on the same session, so textures, environment maps and pipelines
@@ -78,6 +80,9 @@ public:
     // One image of `scene` from `camera` (lens shift ignored) at scene time `seconds`; a null
     // image (and `error`) on failure. Waits for textures still loading (up to 30 seconds).
     QImage render(const Scene &scene, OrbitCamera camera, const ViewSettings &view, float seconds, QString *error);
+    // What went wrong without stopping the renders so far, each once (a traced image that couldn't
+    // be denoised: OIDN missing or failing, the image left noisy), for the user to see.
+    QStringList warnings() const;
     // The average time of `frames` frames of the last render()'s view (CPU and GPU, each frame
     // waited for, nothing read back), in milliseconds; < 0 on failure. `gpuMs`: the GPU's own
     // time per frame (timestamps), < 0 where the backend doesn't report it.
