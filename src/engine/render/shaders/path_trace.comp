@@ -47,6 +47,7 @@ layout(binding = 4) uniform samplerCube environmentMap; // the sky (its full-res
 #include "spectral.glsl" // spectralCoefficients(), spectralEval(), spectralCieAt() (bindings 25..27)
 #define PHOTONS_READ_ONLY
 #include "photons.glsl"  // this sample's caustic photon map: photonsOn(), photonFirst(), photonAt(), ... (bindings 13, 14)
+#include "dispersion.glsl"
 
 // ---------------------------------------------------------------------------------------------
 // Lookups (Claude)
@@ -164,6 +165,7 @@ vec3 radiance(Ray ray, inout uint rng)
     float prevPdf = -1.0;
     bool diffused = false;
     bool causticByPhotons = false;
+    float lambda = 0.0;
 
     for (int bounce = 0; bounce < frame.w; ++bounce)
     {
@@ -204,6 +206,17 @@ vec3 radiance(Ray ray, inout uint rng)
         if (inst.material1.x > 0.0) // transmission: on
         {
             float ior = inst.material0.a;
+            float dis = inst.material1.z;
+            if (dis > 0.0)
+            {
+                if (lambda == 0.0)
+                {
+                    lambda = spectralSampleWavelength(random(rng));
+                    throughput *= spectralWavelengthWeight(lambda);
+                }
+
+                ior = Cauchy(ior, dis, lambda);
+            }
 
             vec3 n    = h.entering ? h.normal : -h.normal;
             float eta = h.entering ? 1.0 / ior : ior;
@@ -219,8 +232,15 @@ vec3 radiance(Ray ray, inout uint rng)
 
             if (!h.entering)
             {
-                vec3 sigma = -log(max(inst.material0.rgb, vec3(1e-4))) / inst.material1.y;
-                throughput *= exp(-sigma * h.t);
+                if (lambda > 0.0)
+                {
+                    float c     = spectralEval(spectralCoefficients(inst.material0.rgb), lambda);
+                    float sigma = -log(max(c, 1e-4)) / inst.material1.y;
+                    throughput *= exp(-sigma * h.t);
+                } else {
+                    vec3 sigma = -log(max(inst.material0.rgb, vec3(1e-4))) / inst.material1.y;
+                    throughput *= exp(-sigma * h.t);
+                }
             }
 
             prevPdf = -1.0;

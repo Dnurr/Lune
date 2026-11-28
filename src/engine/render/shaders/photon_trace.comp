@@ -28,6 +28,7 @@ layout(std140, binding = 2) uniform lightsBuf {
 #include "raytrace.glsl" // traceGlass() against the whole scene (bindings 8..11)
 #include "photons.glsl"  // storePhoton(), photonTarget (bindings 13, 14)
 #include "spectral.glsl" // for dispersion, later (bindings 25..27)
+#include "dispersion.glsl"
 
 // ---------------------------------------------------------------------------------------------
 // Lookups (Claude): the path tracer's random numbers.
@@ -109,6 +110,7 @@ void tracePhoton(uint index, inout uint rng)
 
     Ray ray           = Ray(o, dir);
     bool throughGlass = false;
+    float lambda      = 0.0;
     float startPower  = max(pwr.r, max(pwr.g, pwr.b));
 
     for (int bounce = 0; bounce < 16; ++bounce)
@@ -121,6 +123,20 @@ void tracePhoton(uint index, inout uint rng)
         if (inst.material1.x > 0.0) // transmission: on
         {
             float ior = inst.material0.a;
+            float dis = inst.material1.z;
+
+            if (dis > 0.0)
+            {
+                if (lambda == 0.0)
+                {
+                    lambda = spectralSampleWavelength(random(rng));
+                    pwr *= spectralWavelengthWeight(lambda);
+                    startPower = max(pwr.r, max(pwr.g, pwr.b));
+                }
+
+                ior = Cauchy(ior, dis, lambda);
+            }
+
             vec3 n    = h.entering ? h.normal : -h.normal;
             float eta = h.entering ? 1.0 / ior : ior;
             vec3 t    = refract(ray.dir, n, eta);
@@ -136,8 +152,15 @@ void tracePhoton(uint index, inout uint rng)
 
             if (!h.entering)
             {
-                vec3 sigma = -log(max(inst.material0.rgb, vec3(1e-4))) / inst.material1.y;
-                pwr *= exp(-sigma * h.t);
+                if (lambda > 0.0)
+                {
+                    float c     = spectralEval(spectralCoefficients(inst.material0.rgb), lambda);
+                    float sigma = -log(max(c, 1e-4)) / inst.material1.y;
+                    pwr *= exp(-sigma * h.t);
+                } else {
+                    vec3 sigma = -log(max(inst.material0.rgb, vec3(1e-4))) / inst.material1.y;
+                    pwr *= exp(-sigma * h.t);
+                }
             }
 
             ray = Ray(h.position, (tir || random(rng) < F) ? reflect(ray.dir, n) : t);
