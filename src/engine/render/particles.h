@@ -12,6 +12,10 @@
 #include "engine/scene/entity.h"
 
 class Scene;
+namespace MeshSdf
+{
+struct Grid;
+}
 
 // GPU particles: the Particle Emitter components of the scene, simulated by a compute shader
 // (shaders/particles.comp) and drawn as instanced quads (shaders/particle.vert/.frag).
@@ -44,6 +48,13 @@ class Scene;
 // SimBuf.graphParams, and the transforms of its Object nodes, per step, after the step's
 // forces (Step.objects). A graph that doesn't compile leaves that emitter on the default
 // shader (the scene's forces), with the reason in error().
+//
+// Colliders: every enabled Collider component of the scene acts on every emitter, graph or
+// not. Its mesh's signed distance field (MeshSdf: made on the CPU the first time, then kept)
+// goes into one buffer shared by the emitters (m_sdf); each step lists its colliders, where
+// they are at the step's end and start, in the emitter's colliders buffer (Step.colliders).
+// After each step the shader's collide() hands every live particle to each collider's
+// collideParticle(). Editing a collider, or its mesh, simulates again.
 class ParticleSystem
 {
 public:
@@ -55,6 +66,7 @@ public:
     // (a "device lost" after about two seconds).
     static constexpr double FrameBudget = 4.0e6;
     static constexpr double NoiseForceCost = 10.0;
+    static constexpr double ColliderCost = 4.0; // a collider's distance field: 7 trilinear lookups
 
     void initialize(QRhi *rhi);
     // Pipelines for drawing into the scene pass.
@@ -129,6 +141,9 @@ private:
         std::unique_ptr<QRhiBuffer> steps;         // MaxStepsPerFrame steps, made once
         std::unique_ptr<QRhiBuffer> forces;        // forceCapacity force records, grows when needed
         int forceCapacity = 0;
+        std::unique_ptr<QRhiBuffer> colliders;     // colliderCapacity collider records, grows when needed
+        int colliderCapacity = 0;
+        quint64 sdfGeneration = 0;                 // the m_sdf simSrb binds
         std::unique_ptr<QRhiBuffer> simUniforms;
         std::unique_ptr<QRhiShaderResourceBindings> simSrb;
         std::unique_ptr<QRhiBuffer> drawUniforms;  // DrawBuf: the camera, and this emitter's softness
@@ -175,6 +190,11 @@ private:
     std::unique_ptr<QRhiBuffer> m_sortLayoutUniforms;
     std::unique_ptr<QRhiShaderResourceBindings> m_simLayout;
     std::unique_ptr<QRhiBuffer> m_layoutUniforms, m_layoutStorage; // for the layout SRB only
+    // The colliders' distance fields, one after the other (Collider.size.w: where each starts),
+    // shared by every emitter; replaced when the set of fields changes (m_sdfGeneration counts).
+    std::unique_ptr<QRhiBuffer> m_sdf;
+    std::vector<std::shared_ptr<const MeshSdf::Grid>> m_sdfGrids;
+    quint64 m_sdfGeneration = 0;
     std::unique_ptr<QRhiBuffer> m_drawUniforms;            // for the layout SRB only
     std::unique_ptr<QRhiShaderResourceBindings> m_drawSrb; // layout of the emitters' draw SRBs
     QRhiTexture *m_sceneDistance = nullptr;                // not owned; null: m_distanceStandIn

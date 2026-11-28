@@ -75,6 +75,7 @@ add_library(lune_engine STATIC
     src/engine/render/spectraltables.cpp
     src/engine/render/causticmaps.cpp
     src/engine/render/bvh.cpp
+    src/engine/render/meshsdf.cpp
     src/engine/render/rayscene.cpp
 )
 # Includes are relative to src/: "engine/scene/scene.h", "frontend/core/selection.h"

@@ -128,6 +128,8 @@ Legend: `[x]` done, `[ ]` to do, `[~]` in progress.
 - [x] Particle graphs: a node graph per emitter in the node editor, compiled into the simulation shader at runtime; Scene Forces and Object (follow an entity) built in; values edited without compiling again (Claude)
 - [x] `updateParticle()` takes the acceleration from `graphAcceleration()`; force node functions in `particle_nodes.glsl` (Author)
 - [ ] More graph outputs: color, size and opacity over life, emission (shape, velocity), kill and collision nodes (Claude: outputs and codegen, Author: nodes)
+- [x] Collider components: mesh signed distance fields (`MeshSdf`, BVH nearest-triangle search, kept per mesh and resolution), per-step collider records with the motion, `colliderDistance()` / `colliderVelocity()` in `particles.comp` (Claude)
+- [ ] `collideParticle()` in `particles.comp`: bounce (restitution, friction, relative to a moving collider), stick, kill; catching fast particles crossing thin colliders (Author)
 - [x] Soft particles: the scene's view depth for `particle.frag` (split scene pass, distance pass), per-emitter softness (Claude)
 - [x] Soft particles: the fade near surfaces in `particle.frag` (Author)
 - [x] Sorting for alpha-blended particles: GPU bitonic sort by view depth, drawn far to near from a sorted copy (Claude)

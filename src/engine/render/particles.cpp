@@ -10,16 +10,21 @@
 #include <cstring>
 
 #include "engine/material/materialcompiler.h"
+#include "engine/render/meshsdf.h"
 #include "engine/scene/animation.h"
 #include "engine/scene/scene.h"
 
 namespace
 {
 // Step in particles.comp (std430): mat4 emitter, vec4 time, uvec4 spawn, vec4 shape,
-// vec4 velocity, vec4 life, vec4 startColor, vec4 endColor, uvec4 forces, uvec4 objects.
-constexpr int kStepSize = 64 + 9 * 16;
+// vec4 velocity, vec4 life, vec4 startColor, vec4 endColor, uvec4 forces, uvec4 objects,
+// uvec4 colliders.
+constexpr int kStepSize = 64 + 10 * 16;
 // Force in particles.comp (std430): mat4 transform, vec4 params0, params1, params2.
 constexpr int kForceSize = 64 + 3 * 16;
+// Collider in particles.comp (std430): mat4 toLocal, toWorld, toWorldBefore, vec4 grid,
+// uvec4 size, vec4 response.
+constexpr int kColliderSize = 3 * 64 + 3 * 16;
 // SortBuf in particle_sort.comp: uvec4 pass, uvec4 sizes, vec4 eye, vec4 forward.
 constexpr int kSortUbufSize = 64;
 // SimBuf: uvec4 counts, vec4 params, vec4 graphParams[MAX_GRAPH_PARAMS].
@@ -82,8 +87,8 @@ bool sameForces(const std::vector<Entity> &a, const std::vector<Entity> &b)
     if (a.size() != b.size())
         return false;
     for (size_t i = 0; i < a.size(); ++i) {
-        if (a[i].id != b[i].id || a[i].force != b[i].force || a[i].transform != b[i].transform
-            || a[i].animation != b[i].animation)
+        if (a[i].id != b[i].id || a[i].force != b[i].force || a[i].collider != b[i].collider
+            || a[i].mesh != b[i].mesh || a[i].transform != b[i].transform || a[i].animation != b[i].animation)
             return false;
     }
     return true;
@@ -104,6 +109,30 @@ void putForce(float *v, const Entity &e)
     v[23] = f.noise;
     v[24] = f.pull;        // params2: pull, lift
     v[25] = f.lift;
+}
+
+// One Collider record (see kColliderSize): `now` and `before` are the collider at the step's
+// end and start; `sdfOffset`, where its grid starts in the Sdf buffer.
+void putCollider(char *base, const Entity &now, const Entity &before, const MeshSdf::Grid &grid, quint32 sdfOffset)
+{
+    float *v = reinterpret_cast<float *>(base);
+    const QMatrix4x4 toWorld = now.transform.matrix();
+    bool invertible = false;
+    const QMatrix4x4 toLocal = toWorld.inverted(&invertible);
+    std::memcpy(v, (invertible ? toLocal : QMatrix4x4()).constData(), 64);
+    std::memcpy(v + 16, toWorld.constData(), 64);
+    std::memcpy(v + 32, before.transform.matrix().constData(), 64);
+    v[48] = grid.origin[0]; // grid: origin, spacing
+    v[49] = grid.origin[1];
+    v[50] = grid.origin[2];
+    v[51] = grid.voxel;
+    const quint32 size[4] = { quint32(grid.size[0]), quint32(grid.size[1]), quint32(grid.size[2]), sdfOffset };
+    std::memcpy(v + 52, size, sizeof(size));
+    const ParticleCollider &c = *now.collider;
+    v[56] = c.bounce; // response: bounce, friction, thickness, on hit
+    v[57] = c.friction;
+    v[58] = c.thickness;
+    v[59] = float(c.onHit);
 }
 } // namespace
 
@@ -134,13 +163,20 @@ void ParticleSystem::initialize(QRhi *rhi)
 
     m_layoutUniforms.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, kSimUbufSize));
     m_layoutUniforms->create();
-    m_layoutStorage.reset(m_rhi->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer, kStepSize + kForceSize));
+    m_layoutStorage.reset(m_rhi->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer, kStepSize + kColliderSize));
     m_layoutStorage->create();
+    // The colliders' distances: a stand-in until there are colliders (never read then).
+    m_sdf.reset(m_rhi->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer, 16));
+    m_sdf->create();
+    m_sdfGrids.clear();
+    ++m_sdfGeneration;
     m_simLayout.reset(m_rhi->newShaderResourceBindings());
     m_simLayout->setBindings({ B::uniformBuffer(0, B::ComputeStage, m_layoutUniforms.get()),
                                B::bufferLoadStore(1, B::ComputeStage, m_layoutStorage.get()),
                                B::bufferLoad(2, B::ComputeStage, m_layoutStorage.get()),
-                               B::bufferLoad(3, B::ComputeStage, m_layoutStorage.get()) });
+                               B::bufferLoad(3, B::ComputeStage, m_layoutStorage.get()),
+                               B::bufferLoad(4, B::ComputeStage, m_layoutStorage.get()),
+                               B::bufferLoad(5, B::ComputeStage, m_layoutStorage.get()) });
     m_simLayout->create();
     m_simPipe.reset(m_rhi->newComputePipeline());
     m_simPipe->setShaderStage({ QRhiShaderStage::Compute, loadShader(QStringLiteral("particles.comp")) });
@@ -222,6 +258,8 @@ void ParticleSystem::release()
     m_sortLayoutUniforms.reset();
     m_layoutUniforms.reset();
     m_layoutStorage.reset();
+    m_sdf.reset();
+    m_sdfGrids.clear();
     m_drawSrb.reset();
     m_drawUniforms.reset();
     if (m_pendingUpload) {
@@ -318,6 +356,7 @@ void ParticleSystem::retire(Emitter &e)
     retire(e.particles);
     retire(e.steps);
     retire(e.forces);
+    retire(e.colliders);
     retire(e.simUniforms);
     retire(e.drawSrb);
     retire(e.drawUniforms);
@@ -351,12 +390,15 @@ void ParticleSystem::rebuildBindings(Emitter &e)
 {
     retire(e.simSrb);
     e.srbPipeline = e.pipeline ? e.pipeline : m_simPipe.get();
+    e.sdfGeneration = m_sdfGeneration;
     using B = QRhiShaderResourceBinding;
     e.simSrb.reset(m_rhi->newShaderResourceBindings());
     e.simSrb->setBindings({ B::uniformBuffer(0, B::ComputeStage, e.simUniforms.get()),
                             B::bufferLoadStore(1, B::ComputeStage, e.particles.get()),
                             B::bufferLoad(2, B::ComputeStage, e.steps.get()),
-                            B::bufferLoad(3, B::ComputeStage, e.forces.get()) });
+                            B::bufferLoad(3, B::ComputeStage, e.forces.get()),
+                            B::bufferLoad(4, B::ComputeStage, e.colliders.get()),
+                            B::bufferLoad(5, B::ComputeStage, m_sdf.get()) });
     e.simSrb->create();
 }
 
@@ -400,6 +442,38 @@ void ParticleSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float s
             }
         }
     }
+    // The scene's colliders (meshes with a Collider component), their distance fields (made
+    // now the first time: MeshSdf keeps them), and where each field starts in the Sdf buffer.
+    struct SceneCollider
+    {
+        const Entity *entity;
+        std::shared_ptr<const MeshSdf::Grid> grid;
+        quint32 offset = 0;
+    };
+    std::vector<SceneCollider> colliders;
+    std::vector<std::shared_ptr<const MeshSdf::Grid>> grids; // each once, in Sdf buffer order
+    std::vector<quint32> gridOffsets;
+    quint32 sdfValues = 0;
+    for (const Entity &entity : scene->entities()) {
+        if (!entity.collider || !entity.mesh)
+            continue;
+        const Entity reference = at(entity, timeline.start);
+        forceReference.push_back(reference);
+        std::shared_ptr<const MeshSdf::Grid> grid = MeshSdf::get(entity.mesh, reference.collider->resolution);
+        if (!grid)
+            continue; // no triangles
+        size_t g = 0;
+        while (g < grids.size() && grids[g] != grid)
+            ++g;
+        if (g == grids.size()) {
+            grids.push_back(grid);
+            gridOffsets.push_back(sdfValues);
+            sdfValues += quint32(grid->distance.size());
+        }
+        colliders.push_back({ &entity, grid, gridOffsets[g] });
+        if (entity.collider->enabled)
+            stepCost += ColliderCost;
+    }
     double budget = FrameBudget; // shared by the emitters, in weighted particle steps
 
     QRhiResourceUpdateBatch *rub = m_rhi->nextResourceUpdateBatch();
@@ -407,6 +481,19 @@ void ParticleSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float s
         rub->merge(m_pendingUpload);
         m_pendingUpload->release();
         m_pendingUpload = nullptr;
+    }
+    // The fields in one buffer, uploaded again when the set changes (a new buffer: the emitters'
+    // binding sets follow m_sdfGeneration).
+    if (grids != m_sdfGrids) {
+        m_sdfGrids = grids;
+        retire(m_sdf);
+        const quint32 bytes = qMax(sdfValues, 4u) * quint32(sizeof(float));
+        m_sdf.reset(m_rhi->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer, bytes));
+        m_sdf->create();
+        for (size_t g = 0; g < grids.size(); ++g)
+            rub->uploadStaticBuffer(m_sdf.get(), gridOffsets[g] * quint32(sizeof(float)),
+                                    quint32(grids[g]->distance.size() * sizeof(float)), grids[g]->distance.data());
+        ++m_sdfGeneration;
     }
     struct Dispatch
     {
@@ -471,7 +558,13 @@ void ParticleSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float s
                                             quint32(e.forceCapacity) * kForceSize));
             e.forces->create();
         }
-        if (!e.simSrb || e.srbPipeline != (e.pipeline ? e.pipeline : m_simPipe.get()))
+        if (!e.colliders) {
+            e.colliderCapacity = 16;
+            e.colliders.reset(m_rhi->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer,
+                                               quint32(e.colliderCapacity) * kColliderSize));
+            e.colliders->create();
+        }
+        if (!e.simSrb || e.srbPipeline != (e.pipeline ? e.pipeline : m_simPipe.get()) || e.sdfGeneration != m_sdfGeneration)
             rebuildBindings(e);
         if (!sameSimulation(reference, e.reference) || !sameForces(linkedReference, e.forceReference)
             || target < e.stepsDone) {
@@ -506,6 +599,8 @@ void ParticleSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float s
             QByteArray steps(qsizetype(count) * kStepSize, '\0');
             QByteArray forces;
             int forceCount = 0; // records in `forces`
+            QByteArray colliderRecords;
+            int colliderCount = 0; // records in `colliderRecords`
             for (int i = 0; i < count; ++i) {
                 const int k = e.stepsDone + i;
                 const Entity s = at(entity, timeline.start + k); // the emitter during this step
@@ -555,6 +650,20 @@ void ParticleSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float s
                 }
                 const quint32 objectRange[4] = { firstObject, quint32(forceCount) - firstObject, 0, 0 };
                 std::memcpy(v + 48, objectRange, sizeof(objectRange));
+                // The colliders: where they are when the step ends (the frame that shows its
+                // result), and where they were when it began.
+                const quint32 firstCollider = quint32(colliderCount);
+                for (const SceneCollider &c : colliders) {
+                    const Entity now = at(*c.entity, timeline.start + k + 1);
+                    if (!now.collider->enabled)
+                        continue;
+                    const Entity before = at(*c.entity, timeline.start + k);
+                    colliderRecords.resize(qsizetype(colliderCount + 1) * kColliderSize, '\0');
+                    putCollider(colliderRecords.data() + qsizetype(colliderCount) * kColliderSize, now, before, *c.grid, c.offset);
+                    ++colliderCount;
+                }
+                const quint32 colliderRange[4] = { firstCollider, quint32(colliderCount) - firstCollider, 0, 0 };
+                std::memcpy(v + 52, colliderRange, sizeof(colliderRange));
             }
             rub->uploadStaticBuffer(e.steps.get(), 0, quint32(steps.size()), steps.constData());
             if (forceCount > e.forceCapacity) {
@@ -567,6 +676,16 @@ void ParticleSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float s
             }
             if (forceCount > 0)
                 rub->uploadStaticBuffer(e.forces.get(), 0, quint32(forces.size()), forces.constData());
+            if (colliderCount > e.colliderCapacity) {
+                retire(e.colliders);
+                e.colliderCapacity = qMax(colliderCount, e.colliderCapacity * 2);
+                e.colliders.reset(m_rhi->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer,
+                                                   quint32(e.colliderCapacity) * kColliderSize));
+                e.colliders->create();
+                rebuildBindings(e);
+            }
+            if (colliderCount > 0)
+                rub->uploadStaticBuffer(e.colliders.get(), 0, quint32(colliderRecords.size()), colliderRecords.constData());
 
             const quint32 counts[4] = { quint32(capacity), quint32(count), quint32(entity.emitter->seed), 0 };
             float sim[kSimUbufSize / 4] = {};

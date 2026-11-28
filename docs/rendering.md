@@ -833,6 +833,26 @@ Entities with a **Particle Emitter** component (`ParticleEmitter` in `entity.h`)
   `particles.comp`: transform, type and settings), and `Step.forces` gives its range; editing
   a force simulates again like editing the emitter. What each type does is
   `forceAcceleration()`, the author's.
+- **Colliders.** Meshes with a **Collider** component (`ParticleCollider` in `entity.h`:
+  bounce, friction, thickness, on hit = bounce / stick / kill, resolution) act on every
+  emitter, graph or not. `MeshSdf` (`engine/render/meshsdf.h`) turns the mesh into a signed
+  distance field in its own space: `resolution` grid points along its longest side plus 4
+  all around, each the distance to the nearest triangle (a BVH searched nearest first), with
+  the sign of that triangle's facing (where several are about as near, the one faced most
+  squarely decides). It's made on the CPU on every core the first time a mesh and
+  resolution are needed (a primitive at 64: well under a second; a big mesh at 256 can
+  take seconds, once) and kept while the mesh exists. The fields go one after another
+  into one storage buffer shared by the emitters (`Sdf`, binding 5); each step lists its
+  colliders in the emitter's colliders buffer (`Collider` in `particles.comp`: world to
+  mesh space at the step's end, mesh to world at its end and start, the grid, the settings;
+  `Step.colliders` gives the range), placed where the collider is at the frame that shows
+  the step's result. After each step `collide()` gives every live particle to
+  `collideParticle()` (the author's) once per collider, with where the step started.
+  `colliderDistance()` reads the field (trilinear, the gradient by central differences
+  turned into a world normal, the distance scaled to world units; `FAR_FROM_COLLIDER`
+  outside the grid) and `colliderVelocity()` how fast the collider's surface moves there.
+  Open meshes (a plane) are solid behind their faces, within the grid. Editing a collider,
+  or its mesh, simulates again.
 - **Graphs.** An emitter can have a node graph (`ParticleEmitter::graph`, edited in the node
   editor with the emitter selected) that decides what acts on its particles: force nodes
   chained into a **Particle Output** (the acceleration). `ParticleGraph`

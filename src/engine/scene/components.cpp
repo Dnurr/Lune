@@ -650,6 +650,58 @@ ComponentDesc fluidSourceComponent()
     c.canAdd = [](const Entity &e) { return !e.light && !e.environment && !e.camera && !e.fluid; };
     return c;
 }
+ComponentDesc colliderComponent()
+{
+    PropertyDesc hit { QStringLiteral("on hit"), PropertyType::Enum };
+    hit.options = { QStringLiteral("bounce"), QStringLiteral("stick"), QStringLiteral("kill") };
+    ComponentDesc c;
+    c.name = QStringLiteral("Collider");
+    c.properties = {
+        { QStringLiteral("enabled"), PropertyType::Bool },
+        { QStringLiteral("bounce"), PropertyType::Float, 0.005, 0.0, 1.0 },
+        { QStringLiteral("friction"), PropertyType::Float, 0.005, 0.0, 1.0 },
+        { QStringLiteral("thickness"), PropertyType::Float, 0.001, 0.0, 1e3 },
+        hit,
+        { QStringLiteral("resolution"), PropertyType::Float, 0.5, 8.0, 256.0 },
+    };
+    c.present = [](const Entity &e) { return e.collider.has_value(); };
+    c.get = [](const Entity &e, int i) -> QVariant {
+        if (!e.collider)
+            return {};
+        const ParticleCollider &k = *e.collider;
+        switch (i) {
+        case 0: return k.enabled;
+        case 1: return double(k.bounce);
+        case 2: return double(k.friction);
+        case 3: return double(k.thickness);
+        case 4: return int(k.onHit);
+        case 5: return double(k.resolution);
+        }
+        return {};
+    };
+    c.set = [](Entity &e, int i, const QVariant &v) {
+        if (!e.collider)
+            return;
+        ParticleCollider &k = *e.collider;
+        const double x = v.toDouble();
+        switch (i) {
+        case 0: k.enabled = v.toBool(); break;
+        case 1: k.bounce = float(qBound(0.0, x, 1.0)); break;
+        case 2: k.friction = float(qBound(0.0, x, 1.0)); break;
+        case 3: k.thickness = float(qBound(0.0, x, 1e3)); break;
+        case 4: k.onHit = ParticleCollider::Hit(qBound(0, v.toInt(), 2)); break;
+        case 5: k.resolution = int(std::lround(qBound(8.0, x, 256.0))); break;
+        }
+    };
+    c.add = [](Entity &e) {
+        if (!e.collider)
+            e.collider = ParticleCollider {};
+    };
+    c.remove = [](Entity &e) { e.collider.reset(); };
+    // A collider is its mesh's surface.
+    c.canAdd = [](const Entity &e) { return e.mesh != nullptr; };
+    return c;
+}
 } // namespace
 
 const std::vector<ComponentDesc> &components()
@@ -657,6 +709,6 @@ const std::vector<ComponentDesc> &components()
     static const std::vector<ComponentDesc> all = { transformComponent(), meshComponent(), materialComponent(), lightComponent(),
                                                     environmentComponent(), cameraComponent(), postProcessComponent(),
                                                     emitterComponent(), forceComponent(), fluidVolumeComponent(),
-                                                    fluidSourceComponent() };
+                                                    fluidSourceComponent(), colliderComponent() };
     return all;
 }

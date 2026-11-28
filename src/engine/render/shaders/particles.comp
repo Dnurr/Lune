@@ -12,6 +12,9 @@
 //   updateParticle()  one step of a live particle (Author): motion, forces, color and size
 //                     over its life.
 //   forceAcceleration()  what one Force component does to a particle (Author).
+//   collideParticle()  what a hit on a Collider component does to a particle (Author), after
+//                     each step; colliderDistance() and colliderVelocity() (Claude) read the
+//                     collider's distance field.
 //   graphAcceleration()  the emitter's particle graph (generated, see the end of the file):
 //                     the acceleration from its force nodes; without a graph, the scene's forces.
 //
@@ -44,6 +47,7 @@ struct Step
     vec4  endColor;   // the same at death
     uvec4 forces;     // this step's records in forces[]: x = first, y = count
     uvec4 objects;    // the transforms of the graph's Object nodes in forces[]: x = first, y = count
+    uvec4 colliders;  // this step's records in colliders[]: x = first, y = count
 };
 layout(std430, binding = 2) readonly buffer Steps { Step steps[]; };
 
@@ -61,6 +65,30 @@ struct Force
     vec4 params2;   // x = pull (vortex, toward the axis), y = lift (vortex, along the axis)
 };
 layout(std430, binding = 3) readonly buffer Forces { Force forces[]; };
+
+// A Collider component during one step (ParticleCollider in engine/scene/entity.h): its mesh's
+// signed distance field (engine/render/meshsdf.h), a grid of distances in the mesh's own space
+// stored in sdf[], and where the mesh is. Read it through colliderDistance() and
+// colliderVelocity() below. Every enabled collider acts on every emitter: after each step the
+// driver calls collideParticle() once per collider (collide()).
+struct Collider
+{
+    mat4  toLocal;       // world -> mesh space, at the step's end
+    mat4  toWorld;       // mesh space -> world, at the step's end
+    mat4  toWorldBefore; // mesh space -> world, at the step's start (how the collider moved)
+    vec4  grid;          // xyz = mesh-space position of grid point (0, 0, 0), w = the points' spacing
+    uvec4 size;          // xyz = grid points per axis, w = index of its first value in sdf[]
+    vec4  response;      // x = bounce (0..1), y = friction (0..1), z = thickness (world units),
+                         // w = on hit: 0 bounce, 1 stick, 2 kill
+};
+layout(std430, binding = 4) readonly buffer Colliders { Collider colliders[]; };
+layout(std430, binding = 5) readonly buffer Sdf { float sdf[]; }; // every collider's grid, x fastest
+
+// colliderDistance() where a point is outside the collider's grid: nowhere near it.
+const float FAR_FROM_COLLIDER = 1e30;
+// Defined in the Colliders part, after the Author's code that uses them.
+float colliderDistance(Collider c, vec3 x, out vec3 normal);
+vec3 colliderVelocity(Collider c, vec3 x, float dt);
 
 // The emitter's particle graph, defined between the graph markers at the end of the file.
 vec3 graphAcceleration(Particle p, Step s, float time);
@@ -266,6 +294,91 @@ void updateParticle(inout Particle p, Step s, float dt, float time)
     p.extra.x = mix(s.life.z, s.life.w, t);
 }
 
+// What a hit on collider `c` does to particle `p`, after a step of `dt` seconds that moved it
+// from `previous` (world) to p.position.xyz. Called for every live particle and every
+// collider, whether it's near or not. The stub does nothing: particles fly through.
+void collideParticle(inout Particle p, vec3 previous, Collider c, float dt)
+{
+    // TODO (Author):
+    //   vec3 n; float d = colliderDistance(c, p.position.xyz, n);   // world distance, outward normal
+    //   in contact when d < thickness (c.response.z); FAR_FROM_COLLIDER: not near this one.
+    //   Thin colliders: a fast particle can cross one in a single step; compare the sign of
+    //   colliderDistance(c, previous, ...) to catch that.
+    //   Then by c.response.w:
+    //     bounce: push the particle out to the thickness along n; split its velocity relative to
+    //       the collider (colliderVelocity) into normal and tangential parts; only if it moves
+    //       into the surface: flip the normal part times bounce, scale the tangential part by
+    //       (1 - friction); add the collider's velocity back.
+    //     stick:  out to the surface, and the collider's velocity.
+    //     kill:   p.position.w = p.velocity.w (age = lifetime: the driver recycles the slot).
+}
+
+// --- Colliders (Claude) --------------------------------------------------------------
+
+// The distance (mesh space) at grid coordinates g (in grid points), clamped to the grid.
+float sdfGrid(Collider c, vec3 g)
+{
+    ivec3 n = ivec3(c.size.xyz);
+    g = clamp(g, vec3(0.0), vec3(n - 1));
+    ivec3 i = min(ivec3(g), n - 2);
+    vec3 f = g - vec3(i);
+    uint base = c.size.w;
+    uint sx = uint(n.x), sxy = uint(n.x * n.y);
+    uint o = base + uint(i.z) * sxy + uint(i.y) * sx + uint(i.x);
+    float v000 = sdf[o],             v100 = sdf[o + 1u];
+    float v010 = sdf[o + sx],        v110 = sdf[o + sx + 1u];
+    float v001 = sdf[o + sxy],       v101 = sdf[o + sxy + 1u];
+    float v011 = sdf[o + sxy + sx],  v111 = sdf[o + sxy + sx + 1u];
+    float y0 = mix(mix(v000, v100, f.x), mix(v010, v110, f.x), f.y);
+    float y1 = mix(mix(v001, v101, f.x), mix(v011, v111, f.x), f.y);
+    return mix(y0, y1, f.z);
+}
+
+// The signed distance (world units; negative inside) from world point `x` to collider `c`'s
+// surface, and the surface's outward normal there (world, unit length). FAR_FROM_COLLIDER (and
+// normal +Y) outside its grid, which reaches MeshSdf::Padding grid points past the mesh.
+// The mesh's scale is accounted for exactly when uniform, closely otherwise.
+float colliderDistance(Collider c, vec3 x, out vec3 normal)
+{
+    normal = vec3(0.0, 1.0, 0.0);
+    vec3 q = (c.toLocal * vec4(x, 1.0)).xyz;
+    vec3 g = (q - c.grid.xyz) / c.grid.w;
+    if (any(lessThan(g, vec3(0.0))) || any(greaterThan(g, vec3(c.size.xyz) - 1.0)))
+        return FAR_FROM_COLLIDER;
+    float d = sdfGrid(c, g);
+    // The gradient, by central differences half a grid spacing apart (mesh space)...
+    const float h = 0.5;
+    vec3 grad = vec3(sdfGrid(c, g + vec3(h, 0.0, 0.0)) - sdfGrid(c, g - vec3(h, 0.0, 0.0)),
+                     sdfGrid(c, g + vec3(0.0, h, 0.0)) - sdfGrid(c, g - vec3(0.0, h, 0.0)),
+                     sdfGrid(c, g + vec3(0.0, 0.0, h)) - sdfGrid(c, g - vec3(0.0, 0.0, h))) / (2.0 * h * c.grid.w);
+    // ...turned to world space (a gradient goes through the transpose of world -> local).
+    vec3 worldGrad = transpose(mat3(c.toLocal)) * grad;
+    float lenLocal = length(grad), lenWorld = length(worldGrad);
+    if (lenWorld < 1e-12 || lenLocal < 1e-12)
+        return d / max(length(c.toLocal[0].xyz), 1e-12); // flat spot: the X axis's scale
+    normal = worldGrad / lenWorld;
+    return d * lenLocal / lenWorld; // mesh-space distance to world units
+}
+
+// The velocity (world units / s) of collider `c`'s material at world point `x` during the
+// step of `dt` seconds: where that point of the mesh was at the step's start, to where it is.
+vec3 colliderVelocity(Collider c, vec3 x, float dt)
+{
+    vec3 q = (c.toLocal * vec4(x, 1.0)).xyz;
+    vec3 before = (c.toWorldBefore * vec4(q, 1.0)).xyz;
+    return (x - before) / max(dt, 1e-6);
+}
+
+// Every collider of step `s` on a live particle that `dt` seconds of motion took from `previous`.
+void collide(inout Particle p, vec3 previous, Step s, float dt)
+{
+    for (uint i = s.colliders.x; i < s.colliders.x + s.colliders.y; ++i) {
+        if (p.position.w >= p.velocity.w)
+            return; // killed by an earlier one
+        collideParticle(p, previous, colliders[i], dt);
+    }
+}
+
 // --- Particle graph (Claude) ---------------------------------------------------------
 // Replaced by the emitter's graph when it has one (ParticleGraph in
 // engine/material/particlegraph.h): the node functions of particle_nodes.glsl, then a
@@ -304,13 +417,17 @@ void main()
                 float born = mix(t0, t1, (float(index - n0) + 0.5) / float(n1 - n0));
                 p = Particle(vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0));
                 emitParticle(p, s, index, born);
+                vec3 start = p.position.xyz;
                 updateParticle(p, s, t1 - born, t1);
+                collide(p, start, s, t1 - born);
                 p.position.w += t1 - born;
                 continue;
             }
         }
         if (p.position.w < p.velocity.w) {
+            vec3 previous = p.position.xyz;
             updateParticle(p, s, t1 - t0, t1);
+            collide(p, previous, s, t1 - t0);
             p.position.w += t1 - t0;
         }
     }

@@ -206,6 +206,37 @@ struct ParticleForce
     bool operator==(const ParticleForce &) const = default;
 };
 
+// A mesh the scene's particles collide with (engine/render/particles.h). The mesh is turned
+// into a signed distance field once (engine/render/meshsdf.h: a grid of `resolution` voxels
+// along the mesh's longest side, in its own space), which follows the entity as it moves and
+// turns; every enabled collider acts on every emitter.
+//
+//   bounce     the part of the speed into the surface given back (0 = none, 1 = all)
+//   friction   how much of the speed along the surface a hit takes away (0..1)
+//   thickness  world units: particles are kept this far out of the surface (their radius)
+//   onHit      what a hit does: bounce off, stick (move with the collider), or die
+//
+// Closed meshes have an inside (negative distances); open ones (a plane) are solid behind their
+// faces, near them.
+struct ParticleCollider
+{
+    enum Hit
+    {
+        Bounce = 0,
+        Stick = 1,
+        Kill = 2,
+    };
+
+    bool enabled = true;
+    float bounce = 0.3f;
+    float friction = 0.1f;
+    float thickness = 0.01f;
+    Hit onHit = Bounce;
+    int resolution = 64; // voxels along the mesh's longest side, 8..256
+
+    bool operator==(const ParticleCollider &) const = default;
+};
+
 // A box of gas simulated on a grid (engine/render/fluids.h): smoke, fire, dust. The box is
 // centered on the entity and `size` world units along its local axes (it turns with the
 // entity; the entity's scale is ignored). The grid has `resolution` voxels along the box's
@@ -326,6 +357,7 @@ struct Entity
     std::optional<ParticleForce> force;     // set = this entity pushes particles around
     std::optional<FluidVolume> fluid;       // set = this entity is a box of simulated gas
     std::optional<FluidSource> fluidSource; // set = this entity adds gas to the volumes it's in
+    std::optional<ParticleCollider> collider; // set = particles bounce off this entity's mesh
 
     // Keyframes of its properties (engine/scene/animation.h), one track per animated property.
     std::vector<AnimationTrack> animation;
