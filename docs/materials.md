@@ -948,6 +948,44 @@ the albedo `color.rgb`; for a colored one either track one channel and weight th
 (spectral tracking), or use the average as the probability and `sigma / avg(sigma)` in the
 weight. A cap on the iterations (a few hundred) keeps a dense volume from stalling the GPU.
 
+#### 1b. The majorant grid: a DDA through the cells
+One majorant for the whole box makes every ray pay for the densest voxel. `volumeBrickMax(i, c)`
+is the majorant of cell `c` alone (cells of `VOLUME_BRICK`^3 = 8^3 voxels): walk the cells the
+ray crosses (Amanatides-Woo) and track each with its own, from its entry to its exit.
+Exponential free flights are memoryless, so restarting at each cell boundary is exact.
+
+```glsl
+vec3 o, d; volumeGridRay(i, ray, o, d);    // grid coordinates, the same t as the world ray
+float B = float(VOLUME_BRICK);
+vec3 p  = o + d * t0;
+ivec3 c = clamp(ivec3(floor(p / B)), ivec3(0), volumeBrickCount(i) - 1);
+ivec3 st = ivec3(sign(d));
+bvec3 still = equal(d, vec3(0.0));        // a ray along a plane never crosses that axis
+vec3 tN = mix(vec3(t0) + ((vec3(c) + step(vec3(0.0), d)) * B - p) / d, vec3(1e30), still);
+vec3 tD = mix(B / abs(d), vec3(1e30), still);
+float tt = t0;
+for (int n = 0; n < 128; ++n) {
+    float tc  = min(min(min(tN.x, tN.y), tN.z), t1);          // where this cell ends
+    float maj = volumeBrickMax(i, c) * look.x * max(extinction);
+    if (maj > 0.0) {
+        for (;;) {                                           // as before, inside the cell
+            tt -= log(1.0 - random(rng)) / maj;
+            if (tt >= tc) break;
+            // ... collision with this maj ...
+        }
+    }
+    tt = tc;                                                 // empty cell: skipped at once
+    if (tc >= t1) break;
+    vec3 mk = vec3(lessThanEqual(tN, min(tN.yzx, tN.zxy))); // the axis crossed first
+    c += ivec3(mk) * st; tN += mk * tD;
+    if (any(lessThan(c, ivec3(0))) || any(greaterThanEqual(c, volumeBrickCount(i)))) break;
+}
+```
+
+The same walk for both functions (a helper returning the next cell keeps it in one place).
+Write it with vector operations, as here: fxc (Direct3D) refuses loops that index vectors with a
+variable (`tN[k]`) when it has to unroll them, and `flat` is a GLSL keyword.
+
 #### 2. `volumeTransmittance(ray, tMax, rng)`: ratio tracking
 The same collisions, but never stopping: `T *= 1.0 - sigma / maj` at each one (per channel),
 until past `t1`; the product over the volumes. Unbiased, and smooth where delta tracking would

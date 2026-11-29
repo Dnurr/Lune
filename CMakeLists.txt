@@ -251,6 +251,7 @@ qt6_add_shaders(Lune "compute_shaders"
         src/engine/render/shaders/path_trace.comp
         src/engine/render/shaders/trace_volume_columns.comp
         src/engine/render/shaders/trace_volume_max.comp
+        src/engine/render/shaders/trace_volume_bricks.comp
         src/engine/render/shaders/photon_clear.comp
         src/engine/render/shaders/photon_trace.comp
         src/engine/render/shaders/photon_grid.comp

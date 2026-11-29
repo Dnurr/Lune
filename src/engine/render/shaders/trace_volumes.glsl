@@ -3,9 +3,10 @@
 // largest smoke density of each grid (a majorant for delta tracking). Lookups (Claude); the
 // integration is path_trace.comp's (Author).
 //
-// Bindings 15..20 (path_trace.comp's other bindings are 0..14 and 25..27).
+// Bindings 15..21 (path_trace.comp's other bindings are 0..14 and 25..27).
 
 #define MAX_TRACE_VOLUMES 4 // PathTracer::MaxVolumes
+#define VOLUME_BRICK 8      // voxels per side of a majorant grid cell (PathTracer::BrickSize)
 
 struct TraceVolume
 {
@@ -17,6 +18,8 @@ struct TraceVolume
     vec4 color;          // rgb: scattering color (linear): the albedo of a scattering event
     vec4 extinction;     // rgb: extinction per channel, relative to look.x (linear; white = grey)
     vec4 emissionColor;  // rgb: fire color (linear)
+    vec4 bricks;         // xyz = majorant grid cells per axis (voxels / VOLUME_BRICK, rounded up),
+                         // w = the volume's first row in volumeBricks
 };
 layout(std140, binding = 15) uniform TraceVolumesBuf {
     ivec4 volumeInfo;    // x = volumes in use (0..MAX_TRACE_VOLUMES)
@@ -33,6 +36,10 @@ layout(binding = 19) uniform sampler3D volumeDensity3;
 // x = the volume's index. A texture, not a buffer: path_trace.comp is at Direct3D 11's limit of
 // storage resources (8).
 layout(binding = 20) uniform sampler2D volumeMaxima;
+// The majorant grids (trace_volume_bricks.comp): the largest smoke of each cell of VOLUME_BRICK^3
+// voxels, the voxel around it included (what linear filtering reads from inside it), every
+// volume's in rows of its own: cell (x, y, z) of volume i at (x + y * bricks.x, bricks.w + z).
+layout(binding = 21) uniform sampler2D volumeBricks;
 
 int volumeCount()
 {
@@ -77,6 +84,33 @@ vec2 volumeFields(int i, vec3 world)
 float volumeMaxSmoke(int i)
 {
     return texelFetch(volumeMaxima, ivec2(i, 0), 0).x;
+}
+
+// Volume `i`'s majorant grid: its cells per axis. Cell c covers grid coordinates
+// [c * VOLUME_BRICK, (c + 1) * VOLUME_BRICK) on each axis (see volumeGridRay()).
+ivec3 volumeBrickCount(int i)
+{
+    return ivec3(volumes[i].bricks.xyz);
+}
+
+// The largest smoke in cell `c` of volume `i`'s majorant grid (0 outside it): what
+// volumeFields().x never exceeds at a point whose grid coordinates are in that cell.
+float volumeBrickMax(int i, ivec3 c)
+{
+    if (any(lessThan(c, ivec3(0))) || any(greaterThanEqual(c, volumeBrickCount(i))))
+        return 0.0;
+    ivec2 texel = ivec2(c.x + c.y * int(volumes[i].bricks.x), int(volumes[i].bricks.w) + c.z);
+    return texelFetch(volumeBricks, texel, 0).x;
+}
+
+// `ray` in volume `i`'s grid coordinates (voxels from the box's corner: 0 .. grid.xyz, a point's
+// cell is floor(p / VOLUME_BRICK)): origin `o` and direction `d` (not unit), with the same t as
+// the world ray (p(t) = o + d * t), for a DDA through the cells.
+void volumeGridRay(int i, Ray ray, out vec3 o, out vec3 d)
+{
+    vec3 n = volumes[i].grid.xyz;
+    o = ((volumes[i].worldToBox * vec4(ray.origin, 1.0)).xyz + 0.5) * n;
+    d = (mat3(volumes[i].worldToBox) * ray.dir) * n;
 }
 
 // Volume `i`'s extinction coefficient (per world unit, per channel) for `smoke`: as fluid_volume.frag.

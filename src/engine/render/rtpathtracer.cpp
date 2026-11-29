@@ -26,7 +26,7 @@ constexpr int kSlots = 2; // QRhi's frames in flight (QVK_FRAMES_IN_FLIGHT)
 constexpr uint32_t kTraceBuf = 0, kAccumulation = 1, kLights = 2, kEnvironment = 3, kEnvironmentMap = 4,
                    kAlbedoGuide = 5, kNormalGuide = 6, kNodes = 8,
                    kVertices = 9, kTriangles = 10, kInstances = 11, kTlas = 12, kPhotonBuf = 13, kPhotonData = 14,
-                   kVolumes = 15, kVolumeFields = 16, kVolumeMax = 20, kSpectralCie = 25, kSpectralTable = 26,
+                   kVolumes = 15, kVolumeFields = 16, kVolumeMax = 20, kVolumeBricks = 21, kSpectralCie = 25, kSpectralTable = 26,
                    kSpectralSampler = 27;
 
 struct NBuffer
@@ -272,6 +272,7 @@ bool RtPathTracer::Impl::createPipeline()
         { kVolumeFields + 2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, cs, nullptr },
         { kVolumeFields + 3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, cs, nullptr },
         { kVolumeMax, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, cs, nullptr },
+        { kVolumeBricks, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, cs, nullptr },
         { kSpectralCie, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, cs, nullptr },
         { kSpectralTable, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, cs, nullptr },
         { kSpectralSampler, VK_DESCRIPTOR_TYPE_SAMPLER, 1, cs, nullptr },
@@ -296,7 +297,7 @@ bool RtPathTracer::Impl::createPipeline()
         { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 3 * kSlots },
         { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 2 * kSlots },
         { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 3 * kSlots },
-        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 6 * kSlots },
+        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 7 * kSlots },
         { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 5 * kSlots },
         { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1 * kSlots },
         { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2 * kSlots },
@@ -654,7 +655,7 @@ bool RtPathTracer::begin(QRhiCommandBuffer *cb, const Resources &r)
     if (d)
         d->current = nullptr;
     if (!d ||!r.rays || !r.trace || !r.accumulation || !r.albedoGuide || !r.normalGuide || !r.lights || !r.environment || !r.environmentMap || !r.spectralCie
-        || !r.spectralTable || !r.rays->nodes() || !r.photonUniforms || !r.photonData || !r.volumeUniforms || !r.volumeMaxima)
+        || !r.spectralTable || !r.rays->nodes() || !r.photonUniforms || !r.photonData || !r.volumeUniforms || !r.volumeMaxima || !r.volumeBricks)
         return false;
     for (QRhiTexture *t : r.volumeFields)
         if (!t)
@@ -689,7 +690,8 @@ bool RtPathTracer::begin(QRhiCommandBuffer *cb, const Resources &r)
         if (!(volumeViews[i] = D.view(slot, r.volumeFields[i], VK_IMAGE_VIEW_TYPE_3D)))
             return false;
     const VkImageView maximaView = D.view(slot, r.volumeMaxima, VK_IMAGE_VIEW_TYPE_2D);
-    if (!maximaView)
+    const VkImageView bricksView = D.view(slot, r.volumeBricks, VK_IMAGE_VIEW_TYPE_2D);
+    if (!maximaView || !bricksView)
         return false;
 
     cb->beginExternal();
@@ -710,6 +712,7 @@ bool RtPathTracer::begin(QRhiCommandBuffer *cb, const Resources &r)
             if (std::find(r.volumeFields, r.volumeFields + i, r.volumeFields[i]) == r.volumeFields + i)
                 D.toLayout(vcb, r.volumeFields[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT);
         D.toLayout(vcb, r.volumeMaxima, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT);
+        D.toLayout(vcb, r.volumeBricks, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT);
 
         // The descriptor set of this slot. nativeBuffer() also applies a dynamic buffer's
         // pending writes (QRhi defers them until a buffer is used).
@@ -729,6 +732,7 @@ bool RtPathTracer::begin(QRhiCommandBuffer *cb, const Resources &r)
         const VkDescriptorBufferInfo photonDataInfo { vkBuffer(r.photonData), 0, VK_WHOLE_SIZE };
         const VkDescriptorBufferInfo volumesInfo { vkBuffer(r.volumeUniforms), 0, VK_WHOLE_SIZE };
         const VkDescriptorImageInfo volumeMaxInfo { D.nearestSampler, maximaView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+        const VkDescriptorImageInfo volumeBricksInfo { D.nearestSampler, bricksView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
         VkDescriptorImageInfo volumeFieldInfo[4];
         for (int i = 0; i < 4; ++i)
             volumeFieldInfo[i] = { D.cubeSampler, volumeViews[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
@@ -772,6 +776,7 @@ bool RtPathTracer::begin(QRhiCommandBuffer *cb, const Resources &r)
         for (uint32_t i = 0; i < 4; ++i)
             write(kVolumeFields + i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).pImageInfo = &volumeFieldInfo[i];
         write(kVolumeMax, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).pImageInfo = &volumeMaxInfo;
+        write(kVolumeBricks, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).pImageInfo = &volumeBricksInfo;
         write(kSpectralCie, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE).pImageInfo = &cieInfo;
         write(kSpectralTable, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE).pImageInfo = &tableInfo;
         write(kSpectralSampler, VK_DESCRIPTOR_TYPE_SAMPLER).pImageInfo = &samplerInfo;

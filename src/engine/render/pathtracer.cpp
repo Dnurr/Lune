@@ -16,8 +16,16 @@
 namespace
 {
 constexpr quint32 kTraceUbufSize = 112; // path_trace.comp's binding 0: one sample's
-// trace_volumes.glsl's TraceVolumesBuf: volumeInfo, then per volume 2 mat4 and 5 vec4.
-constexpr quint32 kVolumeRecordSize = 2 * 64 + 5 * 16;
+// trace_volumes.glsl's TraceVolumesBuf: volumeInfo, then per volume 2 mat4 and 6 vec4.
+constexpr quint32 kVolumeRecordSize = 2 * 64 + 6 * 16;
+// MaxBuf of trace_volume_columns/max/bricks.comp: ivec4 grid, ivec4 bricks.
+constexpr quint32 kMaxUbufSize = 32;
+
+// A volume's majorant grid cells along an axis of `voxels`.
+int brickCount(int voxels)
+{
+    return (voxels + PathTracer::BrickSize - 1) / PathTracer::BrickSize;
+}
 constexpr quint32 kVolumeUbufSize = 16 + PathTracer::MaxVolumes * kVolumeRecordSize;
 
 QShader loadShader(const QString &name)
@@ -106,7 +114,7 @@ void PathTracer::initialize(QRhi *rhi, const RayScene *rays)
     m_maximaDirty = false;
     m_volumeUbuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, kVolumeUbufSize));
     m_volumeUbuf->create();
-    m_maxStride = quint32(m_rhi->ubufAligned(16));
+    m_maxStride = quint32(m_rhi->ubufAligned(kMaxUbufSize));
     m_maxUbuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, m_maxStride * MaxVolumes));
     m_maxUbuf->create();
     m_volumeStandIn.reset(m_rhi->newTexture(QRhiTexture::RGBA16F, 1, 1, 1, 1, QRhiTexture::ThreeDimensional));
@@ -115,6 +123,10 @@ void PathTracer::initialize(QRhi *rhi, const RayScene *rays)
     m_volumeMaxima.reset(m_rhi->newTexture(QRhiTexture::R32F, QSize(MaxVolumes, 1), 1, QRhiTexture::UsedWithLoadStore));
     m_volumeMaxima->setName("Traced render volume maxima");
     m_volumeMaxima->create();
+    m_volumeBricks.reset(m_rhi->newTexture(QRhiTexture::R32F, QSize(MaxBrickAxis * MaxBrickAxis, MaxBrickAxis * MaxVolumes), 1,
+                                           QRhiTexture::UsedWithLoadStore));
+    m_volumeBricks->setName("Traced render volume majorant grids");
+    m_volumeBricks->create();
     m_volumeUploads = false;
     m_linear.reset(m_rhi->newSampler(QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::None,
                                      QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
@@ -123,10 +135,12 @@ void PathTracer::initialize(QRhi *rhi, const RayScene *rays)
         m_columns[i].reset();
         m_columnSrbs[i].reset();
         m_maxSrbs[i].reset();
+        m_brickSrbs[i].reset();
         m_columnSrbFields[i] = nullptr;
     }
     m_columnPipe.reset();
     m_maxPipe.reset();
+    m_brickPipe.reset();
 }
 
 void PathTracer::createPipelines(QRhiRenderPassDescriptor *sceneRp)
@@ -150,9 +164,11 @@ void PathTracer::release()
     m_job.reset();
     m_columnPipe.reset();
     m_maxPipe.reset();
+    m_brickPipe.reset();
     for (int i = 0; i < MaxVolumes; ++i) {
         m_columnSrbs[i].reset();
         m_maxSrbs[i].reset();
+        m_brickSrbs[i].reset();
         m_columns[i].reset();
         m_columnSrbFields[i] = nullptr;
     }
@@ -161,6 +177,7 @@ void PathTracer::release()
     m_maxUbuf.reset();
     m_volumeStandIn.reset();
     m_volumeMaxima.reset();
+    m_volumeBricks.reset();
     m_linear.reset();
     m_denoisedSrb.reset();
     m_denoised.reset();
@@ -226,6 +243,7 @@ void PathTracer::rebuildBindings()
                               B::sampledTexture(18, cs, volumeFields(2), m_linear.get()),
                               B::sampledTexture(19, cs, volumeFields(3), m_linear.get()),
                               B::sampledTexture(20, cs, m_volumeMaxima.get(), m_nearest.get()),
+                              B::sampledTexture(21, cs, m_volumeBricks.get(), m_nearest.get()),
                               B::texture(25, cs, in.spectralCie),
                               B::texture(26, cs, in.spectralTable),
                               B::sampler(27, cs, in.spectralSampler) });
@@ -324,6 +342,8 @@ void PathTracer::setVolumes(QRhiResourceUpdateBatch *rub, const std::vector<Volu
         x[40] = v.color.x(); x[41] = v.color.y(); x[42] = v.color.z();
         x[44] = v.extinction.x(); x[45] = v.extinction.y(); x[46] = v.extinction.z();
         x[48] = v.emissionColor.x(); x[49] = v.emissionColor.y(); x[50] = v.emissionColor.z();
+        x[52] = float(brickCount(v.nx)); x[53] = float(brickCount(v.ny)); x[54] = float(brickCount(v.nz));
+        x[55] = float(int(i) * MaxBrickAxis); // the volume's first row of the bricks atlas
     }
     rub->updateDynamicBuffer(m_volumeUbuf.get(), 0, kVolumeUbufSize, data);
     // What starts the image over: the block, and each volume's fields.
@@ -370,18 +390,22 @@ void PathTracer::volumeMaxima(QRhiCommandBuffer *cb)
     };
     // Layouts: any textures of the right kinds.
     makePipe(m_columnPipe, "trace_volume_columns.comp",
-             { B::uniformBufferWithDynamicOffset(0, cs, m_maxUbuf.get(), 16),
+             { B::uniformBufferWithDynamicOffset(0, cs, m_maxUbuf.get(), kMaxUbufSize),
                B::sampledTexture(1, cs, m_volumeStandIn.get(), m_nearest.get()), B::imageStore(2, cs, m_volumeMaxima.get(), 0) });
+    makePipe(m_brickPipe, "trace_volume_bricks.comp",
+             { B::uniformBufferWithDynamicOffset(0, cs, m_maxUbuf.get(), kMaxUbufSize),
+               B::sampledTexture(1, cs, m_volumeStandIn.get(), m_nearest.get()), B::imageStore(2, cs, m_volumeBricks.get(), 0) });
     makePipe(m_maxPipe, "trace_volume_max.comp",
-             { B::uniformBufferWithDynamicOffset(0, cs, m_maxUbuf.get(), 16),
+             { B::uniformBufferWithDynamicOffset(0, cs, m_maxUbuf.get(), kMaxUbufSize),
                B::sampledTexture(1, cs, m_volumeMaxima.get(), m_nearest.get()), B::imageLoadStore(2, cs, m_volumeMaxima.get(), 0) });
     QRhiResourceUpdateBatch *rub = m_rhi->nextResourceUpdateBatch();
     for (size_t i = 0; i < m_volumes.size(); ++i) {
         const Volume &v = m_volumes[i];
-        const qint32 grid[4] = { v.nx, v.ny, v.nz, qint32(i) };
+        const qint32 grid[8] = { v.nx, v.ny, v.nz, qint32(i),
+                                 brickCount(v.nx), brickCount(v.ny), brickCount(v.nz), qint32(i) * MaxBrickAxis };
         rub->updateDynamicBuffer(m_maxUbuf.get(), quint32(i) * m_maxStride, sizeof(grid), grid);
     }
-    if (!m_columnPipe || !m_maxPipe) {
+    if (!m_columnPipe || !m_maxPipe || !m_brickPipe) {
         cb->resourceUpdate(rub); // the maxima stay 0: no smoke for delta tracking
         return;
     }
@@ -408,15 +432,21 @@ void PathTracer::volumeMaxima(QRhiCommandBuffer *cb)
         if (!m_columnSrbs[i] || m_columnSrbFields[i] != v.fields) {
             if (!m_columnSrbs[i])
                 m_columnSrbs[i].reset(m_rhi->newShaderResourceBindings());
-            m_columnSrbs[i]->setBindings({ B::uniformBufferWithDynamicOffset(0, cs, m_maxUbuf.get(), 16),
+            m_columnSrbs[i]->setBindings({ B::uniformBufferWithDynamicOffset(0, cs, m_maxUbuf.get(), kMaxUbufSize),
                                            B::sampledTexture(1, cs, v.fields, m_nearest.get()),
                                            B::imageStore(2, cs, columns.get(), 0) });
             m_columnSrbs[i]->create();
+            if (!m_brickSrbs[i])
+                m_brickSrbs[i].reset(m_rhi->newShaderResourceBindings());
+            m_brickSrbs[i]->setBindings({ B::uniformBufferWithDynamicOffset(0, cs, m_maxUbuf.get(), kMaxUbufSize),
+                                          B::sampledTexture(1, cs, v.fields, m_nearest.get()),
+                                          B::imageStore(2, cs, m_volumeBricks.get(), 0) });
+            m_brickSrbs[i]->create();
             m_columnSrbFields[i] = v.fields;
         }
         if (!m_maxSrbs[i]) {
             m_maxSrbs[i].reset(m_rhi->newShaderResourceBindings());
-            m_maxSrbs[i]->setBindings({ B::uniformBufferWithDynamicOffset(0, cs, m_maxUbuf.get(), 16),
+            m_maxSrbs[i]->setBindings({ B::uniformBufferWithDynamicOffset(0, cs, m_maxUbuf.get(), kMaxUbufSize),
                                         B::sampledTexture(1, cs, columns.get(), m_nearest.get()),
                                         B::imageLoadStore(2, cs, m_volumeMaxima.get(), 0) });
             m_maxSrbs[i]->create();
@@ -433,6 +463,12 @@ void PathTracer::volumeMaxima(QRhiCommandBuffer *cb)
         cb->setComputePipeline(m_maxPipe.get());
         cb->setShaderResources(m_maxSrbs[i].get(), 1, &offset);
         cb->dispatch(1, 1, 1);
+        cb->endComputePass();
+        // The majorant grid.
+        cb->beginComputePass();
+        cb->setComputePipeline(m_brickPipe.get());
+        cb->setShaderResources(m_brickSrbs[i].get(), 1, &offset);
+        cb->dispatch((brickCount(v.nx) + 3) / 4, (brickCount(v.ny) + 3) / 4, (brickCount(v.nz) + 3) / 4);
         cb->endComputePass();
     }
     if (rub)
@@ -573,6 +609,7 @@ void PathTracer::traceSamples(QRhiCommandBuffer *cb)
             r.volumeFields[i] = i < int(m_volumes.size()) && m_volumes[size_t(i)].fields ? m_volumes[size_t(i)].fields
                                                                                          : m_volumeStandIn.get();
         r.volumeMaxima = m_volumeMaxima.get();
+        r.volumeBricks = m_volumeBricks.get();
         if (m_rt->begin(cb, r)) {
             // Each sample's photons before its paths gather them: on the RT cores too where the
             // ray query photon shader is there (between the map's clear and grid passes).

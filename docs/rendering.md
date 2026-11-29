@@ -1068,12 +1068,13 @@ shading but Wireframe); the path tracer reads their fields directly, without a m
   (the volumes with fields this frame, by entity id, at most 4) goes to
   `PathTracer::setVolumes()`: each one's density texture (the simulation's current one, or the
   cached frame unpacked), its box, grid and look (density, colors linear, emission).
-- **In `path_trace.comp`** (`trace_volumes.glsl`, bindings 15..20): a block with the volumes'
+- **In `path_trace.comp`** (`trace_volumes.glsl`, bindings 15..21): a block with the volumes'
   matrices and look (15), their fields (16..19, one `sampler3D` each, linear: separate bindings
   because a path picks its volume per pixel; a 1x1x1 texture of zeros for the unused ones) and
   their largest smoke (20). Lookups: `volumeCount()`, `volumeRange(i, ray, tMin, tMax, t0, t1)`
   (the box's slab test, in world t), `volumeFields(i, world)` (smoke, temperature),
-  `volumeMaxSmoke(i)`, `volumeSigmaT(i, smoke)`. The integration, `volumeScatter()` and
+  `volumeMaxSmoke(i)`, `volumeSigmaT(i, smoke)`, and the majorant grid's `volumeBrickCount(i)`,
+  `volumeBrickMax(i, cell)`, `volumeGridRay(i, ray, o, d)`. The integration, `volumeScatter()` and
   `volumeTransmittance()`, is the Author's (materials.md, "Smoke in the traced render").
 - **The majorant:** delta tracking needs the largest extinction along a ray; the largest smoke
   of each grid is found on the GPU when the fields change, before the samples:
@@ -1082,6 +1083,16 @@ shading but Wireframe); the path tracer reads their fields directly, without a m
   4 x 1 R32F texture). A texture rather than an atomic buffer: `path_trace.comp` already has 8
   storage images and buffers, Direct3D 11's limit for a compute shader (`tst_material`'s
   `pathTraceFitsDirect3D11` checks it).
+- **The majorant grid:** one majorant for the whole box makes every ray pay for the densest
+  voxel, wherever it goes: in `demos/liquid_vortex.lune` the smoke's peak grew from 0.1 to 2.2
+  over the first 60 frames and the samples' GPU time with it, though most of the box stays thin.
+  `trace_volume_bricks.comp` (in the same passes) also keeps the largest smoke of each cell of
+  `PathTracer::BrickSize`^3 = 8^3 voxels, counting the voxel around it (what linear filtering
+  reads from inside the cell), in an R32F atlas (binding 21): a volume's cells x * y along a row,
+  one row per z, 32 rows per volume (256 voxels a side at most). A DDA through the cells
+  (the Author's) tracks each with its own majorant. The same scene at frame 60 (grid 256, 64
+  samples at 1080p): 1270 ms of GPU per frame with the global majorant, 154 ms with the cells
+  (a check implementation), the image the same.
 - **Starting over:** on a hash of the block and each volume's texture, step and
   `revision` (FluidSystem bumps it whenever a pass writes the fields; in Particles mode, which
   splats every frame, only when the time, the emitters or their steps changed). `setVolumes()`

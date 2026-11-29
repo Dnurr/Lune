@@ -1,0 +1,32 @@
+#version 440
+
+// The majorant grid of one Fluid Volume, for the traced render (trace_volumes.glsl's
+// volumeBrickMax()): the largest smoke in each brick of 8^3 voxels, counting the voxel around it
+// on every side (what linear filtering reads from inside the brick), written into the volume's
+// rows of the bricks atlas: brick (x, y, z) at texel (x + y * bricks.x, bricks.w + z). PathTracer
+// runs it with trace_volume_columns.comp and trace_volume_max.comp when a volume's fields change.
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+
+#define BRICK 8 // trace_volumes.glsl's VOLUME_BRICK
+
+layout(std140, binding = 0) uniform MaxBuf {
+    ivec4 grid;   // xyz = voxels, w = the volume's slot
+    ivec4 bricks; // xyz = bricks per axis, w = the volume's first row in the atlas
+};
+layout(binding = 1) uniform sampler3D density; // x = smoke
+layout(binding = 2, r32f) uniform writeonly image2D atlas;
+
+void main()
+{
+    ivec3 b = ivec3(gl_GlobalInvocationID);
+    if (any(greaterThanEqual(b, bricks.xyz)))
+        return;
+    ivec3 lo = max(b * BRICK - 1, ivec3(0));
+    ivec3 hi = min(b * BRICK + BRICK, grid.xyz - 1);
+    float m = 0.0;
+    for (int z = lo.z; z <= hi.z; ++z)
+        for (int y = lo.y; y <= hi.y; ++y)
+            for (int x = lo.x; x <= hi.x; ++x)
+                m = max(m, texelFetch(density, ivec3(x, y, z), 0).x);
+    imageStore(atlas, ivec2(b.x + b.y * bricks.x, bricks.w + b.z), vec4(m));
+}

@@ -52,6 +52,7 @@ public:
         QRhiBuffer *volumeUniforms = nullptr;  // binding 15 (uniform: the Fluid Volumes)
         QRhiTexture *volumeFields[4] = {};     // bindings 16..19 (3D, linear: PathTracer::MaxVolumes)
         QRhiTexture *volumeMaxima = nullptr;   // binding 20 (2D R32F, nearest)
+        QRhiTexture *volumeBricks = nullptr;   // binding 21 (2D R32F, nearest: the majorant grids)
     };
 
     RtPathTracer();

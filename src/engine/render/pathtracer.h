@@ -39,6 +39,11 @@ public:
     static constexpr int MaxSamplesPerFrame = PhotonMap::MaxBlocks;
     // The most Fluid Volumes traced (trace_volumes.glsl's MAX_TRACE_VOLUMES).
     static constexpr int MaxVolumes = 4;
+    // The majorant grid's cells: this many voxels per side (trace_volumes.glsl's VOLUME_BRICK).
+    // The bricks atlas: a volume's cells x * y along a row, one row per z, MaxBrickAxis rows per
+    // volume (a grid has at most 256 voxels a side: FluidVolume::resolution).
+    static constexpr int BrickSize = 8;
+    static constexpr int MaxBrickAxis = 256 / BrickSize;
 
     // A Fluid Volume as traced (from FluidSystem::tracedVolumes()): its fields and its look.
     struct Volume
@@ -174,12 +179,12 @@ private:
     quint64 m_volumeKey = 0;
     bool m_maximaDirty = false;
     std::unique_ptr<QRhiBuffer> m_volumeUbuf, m_maxUbuf;
-    std::unique_ptr<QRhiTexture> m_volumeStandIn, m_volumeMaxima;
+    std::unique_ptr<QRhiTexture> m_volumeStandIn, m_volumeMaxima, m_volumeBricks;
     std::unique_ptr<QRhiTexture> m_columns[MaxVolumes];
     std::unique_ptr<QRhiSampler> m_linear;
-    std::unique_ptr<QRhiShaderResourceBindings> m_columnSrbs[MaxVolumes], m_maxSrbs[MaxVolumes];
+    std::unique_ptr<QRhiShaderResourceBindings> m_columnSrbs[MaxVolumes], m_maxSrbs[MaxVolumes], m_brickSrbs[MaxVolumes];
     QRhiTexture *m_columnSrbFields[MaxVolumes] = {}; // the fields each column binding set reads
-    std::unique_ptr<QRhiComputePipeline> m_columnPipe, m_maxPipe;
+    std::unique_ptr<QRhiComputePipeline> m_columnPipe, m_maxPipe, m_brickPipe;
     quint32 m_maxStride = 256;
     bool m_volumeUploads = false; // the stand-in's and the maxima's zeros
 
