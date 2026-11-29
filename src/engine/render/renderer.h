@@ -401,6 +401,7 @@ private:
 
     SpectralTables m_spectral; // CIE functions and RGB to spectrum table, bindings 25..27
     IblMaps m_ibl; // environment cubemaps and BRDF LUT, bindings 3..5 of every mesh SRB
+    quint64 m_iblGeneration = 0; // bumped whenever the maps are made again (the traced render starts over)
 
     PostProcessor m_post; // post-processing targets and passes
     ParticleSystem m_particles; // emitters' buffers, simulation and draws

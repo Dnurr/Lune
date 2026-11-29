@@ -1050,6 +1050,8 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
     const DebugView debugView = view;
     // Recomputes the maps (before anything samples them) only when the source changed.
     const int iblPasses = m_ibl.update(cb, { environment.image, environment.skyColor, environment.groundColor });
+    if (iblPasses > 0)
+        ++m_iblGeneration;
 
     QRhiResourceUpdateBatch *rub = m_rhi->nextResourceUpdateBatch();
     m_textures.beginFrame(rub); // images decoded since the last frame
@@ -1154,7 +1156,8 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
         v[2] = environment.blur;
         v[3] = showBackground ? 1.0f : 0.0f;
         rub->updateDynamicBuffer(m_envUbuf.get(), 0, kEnvUbufSize, data);
-        tracedHash ^= qHashBits(data, sizeof(data), 0x85ebca6bu) ^ qHash(environment.image);
+        // The sky's cube too: made again when the image or the gradient's colors change.
+        tracedHash ^= qHashBits(data, sizeof(data), 0x85ebca6bu) ^ qHash(m_iblGeneration, 0x27d4eb2du);
 
         float bg[kBackgroundUbufSize / 4] = {};
         v = putMat4(bg, viewProj.inverted());
