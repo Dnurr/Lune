@@ -2,15 +2,15 @@
     "editor": {
         "camera": {
             "distance": 8,
-            "flySpeed": 1.5407060384750366,
+            "flySpeed": 2.6623401641845703,
             "mode": "free",
-            "pitch": 89,
+            "pitch": 4.000033855438232,
             "target": [
-                0.11419062316417694,
-                0.7146505117416382,
-                -0.10084518045186996
+                0.03718575835227966,
+                1.691382646560669,
+                -0.11909169703722
             ],
-            "yaw": 184.00015258789062
+            "yaw": 484.9988098144531
         },
         "display": {
             "exposure": 0,
@@ -35,13 +35,13 @@
             "width": 1920
         },
         "shading": {
-            "mode": "rendered",
+            "mode": "traced",
             "post": true,
             "skybox": true,
             "tracedShadows": true
         },
         "timeline": {
-            "frame": 1
+            "frame": 240
         }
     },
     "entities": [
@@ -210,7 +210,7 @@
                 },
                 "Mesh": {
                     "color": "#b9bbc4",
-                    "visible": true
+                    "visible": false
                 },
                 "Transform": {
                     "position": [
@@ -243,7 +243,7 @@
                 },
                 "Mesh": {
                     "color": "#b9bbc4",
-                    "visible": true
+                    "visible": false
                 },
                 "Transform": {
                     "position": [
@@ -284,7 +284,7 @@
                 },
                 "Mesh": {
                     "color": "#b9bbc4",
-                    "visible": true
+                    "visible": false
                 },
                 "Transform": {
                     "position": [
@@ -459,7 +459,7 @@
                 },
                 "Mesh": {
                     "color": "#b9bbc4",
-                    "visible": true
+                    "visible": false
                 },
                 "Transform": {
                     "position": [
@@ -490,18 +490,18 @@
                     "detail.period": 48,
                     "detail.scale": 0.1,
                     "enabled": true,
-                    "grid.resolution": 128,
+                    "grid.resolution": 256,
                     "grid.size": [
-                        4,
-                        4,
-                        4
+                        10,
+                        10,
+                        10
                     ],
                     "look.color": "#d0d0d8",
-                    "look.density": 4,
+                    "look.density": 15,
                     "look.emission": 0,
                     "look.emission color": "#ff7828",
                     "look.extinction": "#ffffff",
-                    "look.samples": 96,
+                    "look.samples": 8,
                     "mode": "simulate",
                     "solver.advection": "semi-Lagrangian",
                     "solver.ambient lapse": 0,
@@ -633,6 +633,7 @@
                         ],
                         "type": "vortex",
                         "values": {
+                            "frequency": 5.099999904632568,
                             "lift": 0,
                             "noise": 5,
                             "pull": 1,

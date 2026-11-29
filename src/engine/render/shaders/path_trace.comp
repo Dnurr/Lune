@@ -101,9 +101,96 @@ void firstSurface(Ray ray, out vec3 albedo, out vec3 normal)
 // How much light gets through the volumes along `ray` from its origin to tMax, per channel: for
 // the shadow rays (next event estimation) and anything else that crosses smoke without stopping
 // in it. Stand-in: all of it (the smoke casts no shadows).
+void VolumeDDA(Ray ray, float tMax, bool isScatter, inout uint rng, out vec3 transmitted, out float t, out int volume, out vec3 weight, out vec3 emitted)
+{
+    transmitted  = vec3(1.0);
+    t       = tMax;
+    volume  = -1;
+    weight  = vec3(1.0);
+    emitted = vec3(0.0);
+
+    for (int i = 0; i < volumeCount(); ++i) {
+        float t0, t1;
+        if (!volumeRange(i, ray, 1e-4, t, t0, t1)) continue;
+
+        vec3 ext  = volumes[i].extinction.rgb;
+        float scale = volumes[i].look.x * max(ext.r, max(ext.g, ext.b));
+        
+        vec3 o, d; volumeGridRay(i, ray, o, d);
+        float B     = float(VOLUME_BRICK);
+        vec3 p      = o + d * t0;
+        ivec3 c     = clamp(ivec3(floor(p / B)), ivec3(0), volumeBrickCount(i) - 1);
+        ivec3 st    = ivec3(sign(d));
+        bvec3 still = equal(d, vec3(0.0));
+        vec3 tN     = mix(vec3(t0) + ((vec3(c) + step(vec3(0.0), d)) * B - p) / d, vec3(1e30), still);
+        vec3 tD     = mix(B / abs(d), vec3(1e30), still);
+
+        float tt = t0;
+
+        for (int j = 0; j < 128; ++j) {
+            float tc       = min(min(min(tN.x, tN.y), tN.z), t1);   // where this cell ends
+            float maj      = volumeBrickMax(i, c) * scale;
+            bool scattered = false;
+
+            if (maj > 0.0)
+            {
+                for (int k = 0; k < 256; ++k)
+                {
+                    tt -= log(1.0 - random(rng)) / maj;
+                    if (tt >= tc) break;
+
+                    if (isScatter)
+                    {
+                        vec2 f      = volumeFields(i, ray.origin + ray.dir * tt);
+                        vec3 sigma  = volumeSigmaT(i, f.x);
+                        float avg   = dot(sigma, vec3(1.0 / 3.0));
+                        emitted    += volumes[i].emissionColor.rgb * volumes[i].look.y * f.y / maj;
+
+                        if (random(rng) < avg / maj)
+                        {
+                            t      = tt;
+                            volume = i;
+                            weight = volumes[i].color.rgb * sigma / avg;
+                            scattered = true;
+                            break;
+                        }
+                    } else {
+                        float fx     = volumeFields(i, ray.origin + ray.dir * tt).x;
+                        transmitted *= 1.0 - volumeSigmaT(i, fx) / maj;
+                        float m  = max(transmitted.r, max(transmitted.g, transmitted.b));
+                        
+                        if (m < 0.1)
+                        {
+                            if (random(rng) > m) { transmitted = vec3(0.0); return; }
+                            transmitted /= m;
+                        }
+                    }
+                }
+            }
+
+            if (scattered) break;
+            
+            tt = tc;
+            if (tc >= t1) break;
+            vec3 mk = vec3(lessThanEqual(tN, min(tN.yzx, tN.zxy)));
+            c      += ivec3(mk) * st;
+            tN     += mk * tD;
+            if (any(lessThan(c, ivec3(0))) || any(greaterThanEqual(c, volumeBrickCount(i)))) break;
+        }
+    }
+}
+
 vec3 volumeTransmittance(Ray ray, float tMax, inout uint rng)
 {
-    return vec3(1.0);
+    vec3 T       = vec3(1.0);
+    float t      = tMax;
+    int volume   = -1;
+    vec3 weight  = vec3(1.0);
+    vec3 emitted = vec3(0.0);
+
+    VolumeDDA(ray, tMax, false, rng, T, t, volume, weight, emitted);
+
+    return T;
 }
 
 // Free flight through the volumes along `ray`, up to tMax (the nearest surface, or 1e30): true
@@ -114,11 +201,15 @@ vec3 volumeTransmittance(Ray ray, float tMax, inout uint rng)
 // L times the throughput before `weight`. Stand-in: the volumes aren't there.
 bool volumeScatter(Ray ray, float tMax, inout uint rng, out float t, out int volume, out vec3 weight, out vec3 emitted)
 {
-    t = tMax;
-    volume = -1;
-    weight = vec3(1.0);
+    vec3 T  = vec3(1.0);
+    t       = tMax;
+    volume  = -1;
+    weight  = vec3(1.0);
     emitted = vec3(0.0);
-    return false;
+    
+    VolumeDDA(ray, tMax, true, rng, T, t, volume, weight, emitted);
+
+    return volume >= 0;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -187,6 +278,28 @@ vec3 clampPath(vec3 c, int bounce)
     return m > options.x ? c * (options.x / m) : c;
 }
 
+float phaseHG(float cosT, float g)
+{
+    float d = 1.0 + g * g - 2.0 * g * cosT;
+    return (1.0 - g * g) / (4.0 * PI * d * sqrt(d));
+}
+
+vec3 samplePhaseHG(vec3 dir, float g, inout uint rng)
+{
+    float u1 = random(rng), u2 = random(rng);
+    float cosT;
+
+    if (abs(g) < 1e-3) cosT = 1.0 - 2.0 * u1;
+    else {
+        float s = (1.0 - g * g) / (1.0 - g + 2.0 * g * u1);
+        cosT    = (1.0 + g * g - s * s) / (2.0 * g);
+    }
+
+    float sinT = sqrt(max(0.0, 1.0 - cosT * cosT)), phi = 2.0 * PI * u2;
+    vec3 T, B; basis(dir, T, B);
+    return normalize(T * (sinT * cos(phi)) + B * (sinT * sin(phi)) + dir * cosT);
+}
+
 vec3 radiance(Ray ray, inout uint rng)
 {
     vec3 L = vec3(0.0), throughput = vec3(1.0);
@@ -201,6 +314,13 @@ vec3 radiance(Ray ray, inout uint rng)
         bool hit = traceGlass(ray, 1e-4, 1e30, h);
         float tHit = hit ? h.t : 1e30;
 
+        float tv; int vi; vec3 vw, ve;
+        bool scattered = volumeScatter(ray, tHit, rng, tv, vi, vw, ve);
+
+        L += clampPath(throughput * ve, bounce);
+
+        if (scattered) tHit = tv;
+
         if (bounce > 0)
         {
             for (int i = 0; i < lightCount.x; i++) {
@@ -211,7 +331,7 @@ vec3 radiance(Ray ray, inout uint rng)
                 if (lights[i].position.w > 0.5) {
                     float tLight = sphereDistance(ray, lights[i].position.xyz, lights[i].direction.w);
                     if (tLight >= tHit) continue;
-                } else if (hit) continue;
+                } else if (hit || scattered) continue;
                 float w = 1.0;
                 if (prevPdf >= 0.0) {
                     float pL = 1.0 / omega;
@@ -222,7 +342,56 @@ vec3 radiance(Ray ray, inout uint rng)
                 L += clampPath(throughput * Le * w, bounce);
             }
         }
-        if (!hit) { L += clampPath(throughput * environment(ray.dir), bounce); break; }
+        if (!hit && !scattered) { L += clampPath(throughput * environment(ray.dir), bounce); break; }
+
+        if (scattered)
+        {
+            vec3 P = ray.origin + ray.dir * tv;
+            throughput *= vw;
+
+            for (int i = 0; i < lightCount.x; i++) {
+                vec3 axis, Le; float cosMax;
+                
+                float omega = lightCone(i, P, axis, cosMax, Le);
+                vec3 lDir   = axis;
+
+                if (omega > 0.0)
+                {
+                    float cosT = 1.0 - random(rng) * (1.0 - cosMax);
+                    float sinT = sqrt(max(1.0 - cosT * cosT, 0.0));
+                    float phi  = 2.0 * PI * random(rng);
+                    vec3 T, B; basis(axis, T, B);
+                    lDir = normalize(T * (sinT * cos(phi)) + B * (sinT * sin(phi)) + axis * cosT);
+                }
+
+                float dist = lights[i].position.w > 0.0 ? length(lights[i].position.xyz - P) : 1e30;
+                Hit sh;
+                if (traceGlass(Ray(P, lDir), 1e-3, dist - 1e-3, sh)) continue;
+
+                vec3 Tr  = volumeTransmittance(Ray(P, lDir), dist, rng);
+                float ph = phaseHG(dot(ray.dir, lDir), 0.0); // G (0.0): anisotropy
+                
+                if (omega == 0.0) L += clampPath(throughput * ph * Le * Tr, bounce);
+                else {
+                    float pL = 1.0 / omega;
+                    float w  = pL * pL / (pL * pL + ph * ph);
+                    L       += clampPath(throughput * ph * Le * Tr / pL * w, bounce);
+                }
+            }
+
+            vec3 next = samplePhaseHG(ray.dir, 0.0, rng); // G (0.0): anisotropy
+            prevPdf   = phaseHG(dot(ray.dir, next), 0.0); // G (0.0): anisotropy
+            diffused  = true;
+            ray       = Ray(P, next);
+
+            if (bounce >= 3)
+            {
+                float q = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.05, 1.0);
+                if (random(rng) > q) break;
+                throughput /= q;
+            }
+            continue;
+        }
 
         RayInstance inst = rayInstances[h.instance];
         // the material: inst.material2.rgb base color, .a metallic; material1.w roughness,
@@ -350,17 +519,19 @@ vec3 radiance(Ray ray, inout uint rng)
 
                 Hit shadow;
                 if (traceGlass(Ray(P, lDir), 1e-3, dist - 1e-3, shadow)) continue;
+                
+                vec3 Tr = volumeTransmittance(Ray(P, lDir), dist, rng);
 
                 vec3 f = EvalBRDFk(N, V, lDir, baseColor, metallic, roughness, roughness * roughness * 0.5);
 
                 if (omega == 0.0)
                 {
-                    L += clampPath(throughput * f * Le * NdotL, bounce);
+                    L += clampPath(throughput * f * Le * NdotL * Tr, bounce);
                 } else {
                     float pL = 1.0 / omega;
                     float pB = brdfPdf(N, V, lDir, roughness, pSpec);
                     float w  = pL * pL / (pL * pL + pB * pB);
-                    L += clampPath(throughput * f * Le * NdotL / pL * w, bounce);
+                    L += clampPath(throughput * f * Le * NdotL * Tr / pL * w, bounce);
                 }
             }
 
