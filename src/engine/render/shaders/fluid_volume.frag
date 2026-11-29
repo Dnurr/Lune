@@ -251,7 +251,12 @@ void main()
 
         if (max(T.r, max(T.g, T.b)) < 0.01) break;
         vec3 world = (model * vec4(p, 1.0)).xyz;
-        L += T * (1.0 - stepT) * scatteredLight * shadow * sunShadow(world);
+        
+        float cosT  = dot(normalize(v_world - eye.xyz), -lightDir.xyz);
+        float d     = 1.0 + params.w * params.w - 2.0 * params.w * cosT;
+        float phase = (1.0 - params.w * params.w) / (d * sqrt(d));
+
+        L += T * (1.0 - stepT) * scatteredLight * shadow * sunShadow(world) * phase;
         L += T * emissionColor.rgb * s.y * look.z * ds;
         T *= stepT;
     }

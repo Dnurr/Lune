@@ -4,13 +4,13 @@
             "distance": 8,
             "flySpeed": 2.6623401641845703,
             "mode": "free",
-            "pitch": 4.000033855438232,
+            "pitch": -3.7999815940856934,
             "target": [
-                0.03718575835227966,
-                1.691382646560669,
-                -0.11909169703722
+                1.3142526149749756,
+                2.7342376708984375,
+                -0.2917812168598175
             ],
-            "yaw": 484.9988098144531
+            "yaw": 459.79986572265625
         },
         "display": {
             "exposure": 0,
@@ -41,7 +41,7 @@
             "tracedShadows": true
         },
         "timeline": {
-            "frame": 240
+            "frame": 1
         }
     },
     "entities": [
@@ -94,7 +94,7 @@
                     "ground": "#595550",
                     "image": "",
                     "intensity": 1,
-                    "sky": "#95a2b3"
+                    "sky": "#565e68"
                 },
                 "Transform": {
                     "position": [
@@ -122,7 +122,7 @@
             "components": {
                 "Light": {
                     "color": "#ffffff",
-                    "enabled": true,
+                    "enabled": false,
                     "intensity": 283,
                     "shadows": true,
                     "size": 0.1,
@@ -496,7 +496,8 @@
                         10,
                         10
                     ],
-                    "look.color": "#d0d0d8",
+                    "look.anisotropy": 0.1,
+                    "look.color": "#828287",
                     "look.density": 15,
                     "look.emission": 0,
                     "look.emission color": "#ff7828",
@@ -670,6 +671,234 @@
                     }
                 ]
             }
+        },
+        {
+            "animation": [
+                {
+                    "component": "Light",
+                    "keys": [
+                        {
+                            "frame": 1,
+                            "interpolation": "bezier",
+                            "value": "#000000"
+                        },
+                        {
+                            "frame": 240,
+                            "interpolation": "bezier",
+                            "value": "#000000"
+                        },
+                        {
+                            "frame": 241,
+                            "interpolation": "bezier",
+                            "value": "#a5c8ff"
+                        },
+                        {
+                            "frame": 242,
+                            "interpolation": "bezier",
+                            "value": "#000000"
+                        },
+                        {
+                            "frame": 243,
+                            "interpolation": "bezier",
+                            "value": "#a5c8ff"
+                        },
+                        {
+                            "frame": 250,
+                            "interpolation": "bezier",
+                            "value": "#000000"
+                        },
+                        {
+                            "frame": 271,
+                            "interpolation": "bezier",
+                            "value": "#000000"
+                        },
+                        {
+                            "frame": 282,
+                            "interpolation": "bezier",
+                            "value": "#a5c8ff"
+                        },
+                        {
+                            "frame": 288,
+                            "interpolation": "bezier",
+                            "value": "#000000"
+                        },
+                        {
+                            "frame": 294,
+                            "interpolation": "bezier",
+                            "value": "#a5c8ff"
+                        },
+                        {
+                            "frame": 296,
+                            "interpolation": "bezier",
+                            "value": "#000000"
+                        }
+                    ],
+                    "property": "color"
+                }
+            ],
+            "components": {
+                "Light": {
+                    "color": "#000000",
+                    "enabled": true,
+                    "intensity": 283,
+                    "shadows": true,
+                    "size": 0.1,
+                    "softness": 1,
+                    "type": "point"
+                },
+                "Transform": {
+                    "position": [
+                        0.9800171,
+                        3.028153,
+                        0.04383424
+                    ],
+                    "rotation": [
+                        0,
+                        0,
+                        0
+                    ],
+                    "scale": [
+                        1,
+                        1,
+                        1
+                    ]
+                }
+            },
+            "id": 27,
+            "mesh": null,
+            "name": "Point Light 2"
+        },
+        {
+            "animation": [
+                {
+                    "component": "Light",
+                    "keys": [
+                        {
+                            "frame": 1,
+                            "interpolation": "bezier",
+                            "value": "#000000"
+                        },
+                        {
+                            "frame": 343,
+                            "interpolation": "bezier",
+                            "value": "#000000"
+                        },
+                        {
+                            "frame": 346,
+                            "interpolation": "bezier",
+                            "value": "#a5c8ff"
+                        },
+                        {
+                            "frame": 349,
+                            "interpolation": "bezier",
+                            "value": "#000000"
+                        }
+                    ],
+                    "property": "color"
+                }
+            ],
+            "components": {
+                "Light": {
+                    "color": "#000000",
+                    "enabled": true,
+                    "intensity": 283,
+                    "shadows": true,
+                    "size": 0.1,
+                    "softness": 1,
+                    "type": "point"
+                },
+                "Transform": {
+                    "position": [
+                        -1.10534,
+                        4.272945,
+                        0.1725181
+                    ],
+                    "rotation": [
+                        0,
+                        0,
+                        0
+                    ],
+                    "scale": [
+                        1,
+                        1,
+                        1
+                    ]
+                }
+            },
+            "id": 28,
+            "mesh": null,
+            "name": "Point Light 2 2"
+        },
+        {
+            "animation": [
+                {
+                    "component": "Light",
+                    "keys": [
+                        {
+                            "frame": 1,
+                            "interpolation": "bezier",
+                            "value": "#000000"
+                        },
+                        {
+                            "frame": 360,
+                            "interpolation": "bezier",
+                            "value": "#000000"
+                        },
+                        {
+                            "frame": 369,
+                            "interpolation": "bezier",
+                            "value": "#a5c8ff"
+                        },
+                        {
+                            "frame": 375,
+                            "interpolation": "bezier",
+                            "value": "#000000"
+                        },
+                        {
+                            "frame": 378,
+                            "interpolation": "bezier",
+                            "value": "#a5c8ff"
+                        },
+                        {
+                            "frame": 382,
+                            "interpolation": "bezier",
+                            "value": "#000000"
+                        }
+                    ],
+                    "property": "color"
+                }
+            ],
+            "components": {
+                "Light": {
+                    "color": "#000000",
+                    "enabled": true,
+                    "intensity": 283,
+                    "shadows": true,
+                    "size": 0.1,
+                    "softness": 1,
+                    "type": "point"
+                },
+                "Transform": {
+                    "position": [
+                        -0.02960956,
+                        3.5,
+                        -0.9795961
+                    ],
+                    "rotation": [
+                        0,
+                        0,
+                        0
+                    ],
+                    "scale": [
+                        1,
+                        1,
+                        1
+                    ]
+                }
+            },
+            "id": 29,
+            "mesh": null,
+            "name": "Point Light 2 2 2"
         }
     ],
     "format": "lune-scene",
@@ -796,7 +1025,7 @@
         }
     ],
     "timeline": {
-        "end": 240,
+        "end": 480,
         "fps": 60,
         "start": 1
     },
