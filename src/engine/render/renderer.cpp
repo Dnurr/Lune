@@ -1809,6 +1809,7 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
             v.voxelSize = t.voxelSize;
             v.density = t.settings.density;
             v.emission = t.settings.emission;
+            v.anisotropy = t.settings.anisotropy;
             v.color = t.color;
             v.extinction = t.extinction;
             v.emissionColor = t.emissionColor;

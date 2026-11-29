@@ -309,6 +309,9 @@ struct FluidVolume
     QColor emissionColor { 0xFF, 0x78, 0x28 };  // fire: the color of hot gas (sRGB)
     float emission = 0.0f;                       // fire: brightness per unit of temperature
     int samples = 96;                            // ray marching steps across the box
+    float anisotropy = 0.0f;                     // the phase function's g (Henyey-Greenstein):
+                                                 // 0 scatters light evenly, > 0 forward (smoke
+                                                 // glows against the light), < 0 back; -0.95..0.95
 
     // Detail (fluid_volume.frag, fluid_shadow.frag): a noise finer than the grid, carried by the
     // fluid through rest coordinates (FluidSystem: two half-resolution fields, reset in turn)
@@ -325,7 +328,7 @@ struct FluidVolume
         FluidVolume a = *this, b = o;
         for (FluidVolume *f : { &a, &b }) {
             f->color = f->extinction = f->emissionColor = QColor();
-            f->density = f->emission = f->detailScale = 0.0f;
+            f->density = f->emission = f->detailScale = f->anisotropy = 0.0f;
             f->samples = 0;
             f->detail = f->detail > 0.0f ? 1.0f : 0.0f;
         }

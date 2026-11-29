@@ -54,6 +54,7 @@ public:
         float voxelSize = 1.0f;
         float density = 1.0f;          // extinction per unit of smoke per world unit
         float emission = 0.0f;         // brightness per unit of temperature
+        float anisotropy = 0.0f;       // the phase function's g (Henyey-Greenstein)
         QVector3D color, extinction, emissionColor; // linear
         quint64 revision = 0;          // changes whenever the fields do (FluidSystem)
         int step = 0;

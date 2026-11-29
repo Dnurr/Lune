@@ -169,7 +169,7 @@ Smoke, fire, dust and other gas simulations on a 3D grid (Eulerian), rendered by
 - [ ] Jitter of the march start against banding (Author)
 - [x] Traced smoke: the volumes' fields, look and majorants in the path tracer, a majorant grid of 8^3 cells; RT cores too (Claude)
 - [x] Delta tracking and ratio tracking through the majorant grid (DDA), scattering with next event estimation, Henyey-Greenstein phase, the smoke's shadows on surfaces (Author)
-- [ ] An anisotropy setting on the Fluid Volume for the phase function (Claude: setting and uniforms)
+- [x] An anisotropy setting on the Fluid Volume for the phase function (Claude: setting and uniforms)
 - [ ] Detail noise in the traced smoke (both)
 - [ ] Deep shadow maps: the volumes' transmittance at several depths, for objects inside the smoke (both)
 - [ ] Particles advected by the fluid's velocity field (both)

@@ -30,7 +30,8 @@ layout(std140, binding = 0) uniform VolumeBuf {
     vec4 color;          // rgb: scattering color (linear)
     vec4 emissionColor;  // rgb: fire color (linear)
     vec4 grid;           // xyz = voxels, w = voxel size (world units)
-    vec4 params;         // xy = viewport size in pixels, z = scene time (seconds)
+    vec4 params;         // xy = viewport size in pixels, z = scene time (seconds), w = anisotropy
+                         // (the phase function's g, -0.95..0.95: FluidVolume::anisotropy)
     vec4 extinction;     // rgb: extinction per channel, relative to look.x (linear; white = grey)
     vec4 shadowLight;    // x = the main light's index in shadowBuf.lightShadow (-1: no shadows)
     vec4 detail;         // x = detail amount, y = rest field A's weight (B's: 1 - y), z = 1 when the

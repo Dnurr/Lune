@@ -220,6 +220,7 @@ private slots:
         box.fluid->detailPeriod = 30;
         box.fluid->emissionColor = QColor(255, 90, 10);
         box.fluid->extinction = QColor(180, 220, 255);
+        box.fluid->anisotropy = 0.6f;
         scene.createEntity(box);
         Entity source;
         source.name = QStringLiteral("Vent");
@@ -233,6 +234,10 @@ private slots:
         QVERIFY2(SceneIO::save(scene, path, {}, &error), qPrintable(error));
         const QJsonObject json = readJson(path)["entities"].toArray()[0].toObject()["components"].toObject()["Fluid Volume"].toObject();
         QCOMPARE(json["solver.pressure iterations"].toDouble(), 40.0);
+        QCOMPARE(json["look.anisotropy"].toDouble(), 0.6);
+        FluidVolume drawnOtherwise = *box.fluid; // only the look: the same simulation
+        drawnOtherwise.anisotropy = -0.3f;
+        QVERIFY(drawnOtherwise.sameSimulation(*box.fluid));
         Scene loaded;
         QStringList warnings;
         QVERIFY2(SceneIO::load(loaded, path, nullptr, &warnings, &error), qPrintable(error));

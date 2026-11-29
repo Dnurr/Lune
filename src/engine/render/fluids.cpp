@@ -1417,6 +1417,7 @@ void FluidSystem::prepareDraw(QRhiResourceUpdateBatch *rub, const QMatrix4x4 &cl
         x[28] = float(viewportPixels.width());
         x[29] = float(viewportPixels.height());
         x[30] = seconds;
+        x[31] = v.settings.anisotropy; // params.w
         putColor(x + 32, v.settings.extinction);
         x[36] = m_shadowMaps && hasLight ? float(shadowLight) : -1.0f; // shadow
         const bool rest = v.shown ? bool(v.unpackedRest[0]) : bool(v.restA[0]);

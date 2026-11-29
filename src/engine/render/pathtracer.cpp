@@ -338,7 +338,7 @@ void PathTracer::setVolumes(QRhiResourceUpdateBatch *rub, const std::vector<Volu
         std::memcpy(x, v.model.inverted().constData(), 64);
         std::memcpy(x + 16, v.model.constData(), 64);
         x[32] = float(v.nx); x[33] = float(v.ny); x[34] = float(v.nz); x[35] = v.voxelSize;
-        x[36] = v.density; x[37] = v.emission;
+        x[36] = v.density; x[37] = v.emission; x[38] = v.anisotropy;
         x[40] = v.color.x(); x[41] = v.color.y(); x[42] = v.color.z();
         x[44] = v.extinction.x(); x[45] = v.extinction.y(); x[46] = v.extinction.z();
         x[48] = v.emissionColor.x(); x[49] = v.emissionColor.y(); x[50] = v.emissionColor.z();

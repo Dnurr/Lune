@@ -14,7 +14,8 @@ struct TraceVolume
     mat4 boxToWorld;     // box space -> world
     vec4 grid;           // xyz = voxels, w = voxel size (world units)
     vec4 look;           // x = density (extinction per unit of smoke per world unit, like
-                         // fluid_volume.frag's look.x), y = emission (brightness per unit of temperature)
+                         // fluid_volume.frag's look.x), y = emission (brightness per unit of temperature),
+                         // z = anisotropy (the phase function's g, -0.95..0.95: 0 even, > 0 forward)
     vec4 color;          // rgb: scattering color (linear): the albedo of a scattering event
     vec4 extinction;     // rgb: extinction per channel, relative to look.x (linear; white = grey)
     vec4 emissionColor;  // rgb: fire color (linear)

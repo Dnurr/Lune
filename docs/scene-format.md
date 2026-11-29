@@ -130,6 +130,7 @@ like the triangle count, are derived). Current components:
 | | `film grain.enabled`, `.intensity`, `.size`, `.response` | boolean; numbers (default 0.1, 1 pixel, 0.25: how far from the midtones the grain reaches) |
 | | `fxaa.enabled` | boolean |
 | `Fluid Volume` | `mode` | `"simulate"` (default: the gas simulation, fed by Fluid Sources and To Smoke particles) or `"particles"` (no simulation: the To Smoke particles drawn as smoke) |
+| | `look.anisotropy` | number, -0.95..0.95 (default 0): the smoke's phase function (Henyey-Greenstein g): 0 scatters evenly, > 0 forward (bright against the light), < 0 back. Read by the traced render (`trace_volumes.glsl`, `look.z`) and by `fluid_volume.frag` (`params.w`) |
 | `Curve` | `type` | `"smooth"` (centripetal Catmull-Rom through the points, default) or `"polyline"` |
 | | `closed` | boolean (default false): the last point joins the first |
 
