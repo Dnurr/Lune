@@ -1,11 +1,7 @@
-// The Fluid Volumes' detail noise, one copy for every shader that reads it: the traced render
-// (trace_volumes.glsl includes it) and, once moved here, fluid_volume.frag and fluid_shadow.frag
-// (#include "fluid_noise.glsl" after #extension GL_GOOGLE_include_directive : require; the
-// OpenGL rebuild of fluid_volume.frag expands it, FluidSystem's volumeVariant()).
-//
-// Author: move the noise here from fluid_volume.frag (PCG3D, Hash31, ValueNoise3D, FBM) and
-// drop the copies in fluid_volume.frag and fluid_shadow.frag. Until then FBM() is a constant,
-// so the traced smoke shows no detail (a factor of 1).
+// The Fluid Volumes' detail noise (Author), one copy for every shader that reads it: the traced
+// render (trace_volumes.glsl includes it), fluid_volume.frag and fluid_shadow.frag (the OpenGL
+// rebuild of fluid_volume.frag expands the include, FluidSystem's volumeVariant()).
+// FBM(p, octaves): fractal value noise, cells of 1 unit, 0..1.
 
 #ifndef FLUID_NOISE_GLSL
 #define FLUID_NOISE_GLSL
