@@ -17,7 +17,7 @@ namespace
 {
 constexpr quint32 kTraceUbufSize = 112; // path_trace.comp's binding 0: one sample's
 // trace_volumes.glsl's TraceVolumesBuf: volumeInfo, then per volume 2 mat4 and 6 vec4.
-constexpr quint32 kVolumeRecordSize = 2 * 64 + 6 * 16;
+constexpr quint32 kVolumeRecordSize = 2 * 64 + 8 * 16;
 // MaxBuf of trace_volume_columns/max/bricks.comp: ivec4 grid, ivec4 bricks.
 constexpr quint32 kMaxUbufSize = 32;
 
@@ -219,6 +219,9 @@ void PathTracer::rebuildBindings()
     auto volumeFields = [this](int i) {
         return i < int(m_volumes.size()) && m_volumes[size_t(i)].fields ? m_volumes[size_t(i)].fields : m_volumeStandIn.get();
     };
+    auto volumeRest = [this](int i, int k) {
+        return i < int(m_volumes.size()) && m_volumes[size_t(i)].rest[k] ? m_volumes[size_t(i)].rest[k] : m_volumeStandIn.get();
+    };
     m_generation = generation;
     m_photonGeneration = m_photonMap.generation();
     m_bindingsDirty = false;
@@ -246,7 +249,16 @@ void PathTracer::rebuildBindings()
                               B::sampledTexture(21, cs, m_volumeBricks.get(), m_nearest.get()),
                               B::texture(25, cs, in.spectralCie),
                               B::texture(26, cs, in.spectralTable),
-                              B::sampler(27, cs, in.spectralSampler) });
+                              B::sampler(27, cs, in.spectralSampler),
+                              B::texture(28, cs, volumeRest(0, 0)),
+                              B::texture(29, cs, volumeRest(0, 1)),
+                              B::texture(30, cs, volumeRest(1, 0)),
+                              B::texture(31, cs, volumeRest(1, 1)),
+                              B::texture(32, cs, volumeRest(2, 0)),
+                              B::texture(33, cs, volumeRest(2, 1)),
+                              B::texture(34, cs, volumeRest(3, 0)),
+                              B::texture(35, cs, volumeRest(3, 1)),
+                              B::sampler(36, cs, m_linear.get()) });
     m_traceSrb->create();
     if (!m_tracePipe) {
         m_tracePipe.reset(m_rhi->newComputePipeline());
@@ -344,15 +356,22 @@ void PathTracer::setVolumes(QRhiResourceUpdateBatch *rub, const std::vector<Volu
         x[48] = v.emissionColor.x(); x[49] = v.emissionColor.y(); x[50] = v.emissionColor.z();
         x[52] = float(brickCount(v.nx)); x[53] = float(brickCount(v.ny)); x[54] = float(brickCount(v.nz));
         x[55] = float(int(i) * MaxBrickAxis); // the volume's first row of the bricks atlas
+        const bool detail = v.rest[0] && v.rest[1] && v.detail != 0.0f;
+        x[56] = detail ? v.detail : 0.0f;
+        x[57] = v.restWeight;
+        x[58] = detail ? 1.0f : 0.0f;
+        x[59] = 1.0f + (detail ? std::abs(v.detail) : 0.0f); // the most the detail multiplies the smoke by
+        x[60] = v.detailFrequency.x(); x[61] = v.detailFrequency.y(); x[62] = v.detailFrequency.z();
     }
     rub->updateDynamicBuffer(m_volumeUbuf.get(), 0, kVolumeUbufSize, data);
     // What starts the image over: the block, and each volume's fields.
     quint64 key = qHashBits(data, sizeof(data));
     for (const Volume &v : used)
-        key = qHashMulti(key, quintptr(v.fields), v.revision, v.step);
+        key = qHashMulti(key, quintptr(v.fields), quintptr(v.rest[0]), quintptr(v.rest[1]), v.revision, v.step);
     bool texturesChanged = used.size() != m_volumes.size();
     for (size_t i = 0; !texturesChanged && i < used.size(); ++i)
-        texturesChanged = used[i].fields != m_volumes[i].fields;
+        texturesChanged = used[i].fields != m_volumes[i].fields || used[i].rest[0] != m_volumes[i].rest[0]
+            || used[i].rest[1] != m_volumes[i].rest[1];
     m_volumes = used;
     if (texturesChanged)
         m_bindingsDirty = true;
@@ -608,6 +627,10 @@ void PathTracer::traceSamples(QRhiCommandBuffer *cb)
         for (int i = 0; i < MaxVolumes; ++i)
             r.volumeFields[i] = i < int(m_volumes.size()) && m_volumes[size_t(i)].fields ? m_volumes[size_t(i)].fields
                                                                                          : m_volumeStandIn.get();
+        for (int i = 0; i < 2 * MaxVolumes; ++i) {
+            const size_t v = size_t(i / 2);
+            r.volumeRest[i] = v < m_volumes.size() && m_volumes[v].rest[i % 2] ? m_volumes[v].rest[i % 2] : m_volumeStandIn.get();
+        }
         r.volumeMaxima = m_volumeMaxima.get();
         r.volumeBricks = m_volumeBricks.get();
         if (m_rt->begin(cb, r)) {

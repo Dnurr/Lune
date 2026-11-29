@@ -1068,7 +1068,7 @@ shading but Wireframe); the path tracer reads their fields directly, without a m
   (the volumes with fields this frame, by entity id, at most 4) goes to
   `PathTracer::setVolumes()`: each one's density texture (the simulation's current one, or the
   cached frame unpacked), its box, grid and look (density, colors linear, emission).
-- **In `path_trace.comp`** (`trace_volumes.glsl`, bindings 15..21): a block with the volumes'
+- **In `path_trace.comp`** (`trace_volumes.glsl`, bindings 15..21 and 28..36): a block with the volumes'
   matrices and look (15), their fields (16..19, one `sampler3D` each, linear: separate bindings
   because a path picks its volume per pixel; a 1x1x1 texture of zeros for the unused ones) and
   their largest smoke (20). Lookups: `volumeCount()`, `volumeRange(i, ray, tMin, tMax, t0, t1)`
@@ -1100,8 +1100,19 @@ shading but Wireframe); the path tracer reads their fields directly, without a m
   itself. While the simulation catches up (`FluidSystem::pending()`) the frame adds no samples,
   as with the liquid's mesh.
 - **RT cores:** RtPathTracer binds the same resources natively (the volume textures as
-  combined image samplers with its linear sampler, the maxima with its nearest one).
-- Detail (the rest coordinates' noise) isn't traced yet: the fields as simulated.
+  combined image samplers with its linear sampler, the maxima with its nearest one, the rest
+  fields as sampled images with the linear one).
+- **Detail:** each volume's two rest fields (the current pair, or the cached frame's) at
+  bindings 28..35, `texture3D`s with one linear sampler (36): with a combined sampler each,
+  `path_trace.comp` would need 16 samplers, Direct3D 11's whole budget (`pathTraceFitsDirect3D11`
+  checks it). The block carries fluid_volume.frag's detail values (amount, A's weight, noise
+  cycles per axis); lookups `volumeHasDetail(i)`, `volumeDetailAmount(i)`, `volumeRestWeight(i)`,
+  `volumeRest(i, world, a, b)` (the noise coordinates). A detail factor `max(0, 1 + amount *
+  noise)` can raise the smoke by up to `1 + |amount|`: `volumeMaxSmoke()` and `volumeBrickMax()`
+  include that bound, so the majorants still hold. The noise itself is in `fluid_noise.glsl`,
+  included by `trace_volumes.glsl` and meant for fluid_volume.frag and fluid_shadow.frag too (its
+  OpenGL rebuild expands includes from `:/shadersrc`); the factor in the tracking is the
+  Author's (materials.md, "Smoke in the traced render", 4).
 
 ## Scene cameras
 

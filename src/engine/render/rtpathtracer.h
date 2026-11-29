@@ -53,6 +53,7 @@ public:
         QRhiTexture *volumeFields[4] = {};     // bindings 16..19 (3D, linear: PathTracer::MaxVolumes)
         QRhiTexture *volumeMaxima = nullptr;   // binding 20 (2D R32F, nearest)
         QRhiTexture *volumeBricks = nullptr;   // binding 21 (2D R32F, nearest: the majorant grids)
+        QRhiTexture *volumeRest[8] = {};       // bindings 28..35 (3D: each volume's rest fields A, B), sampler 36 (linear)
     };
 
     RtPathTracer();

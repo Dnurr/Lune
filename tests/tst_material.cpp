@@ -273,6 +273,10 @@ private slots:
         const QShaderDescription d = shader.description();
         QVERIFY2(d.storageImages().size() + d.storageBlocks().size() <= 8,
                  qPrintable(QStringLiteral("%1 storage resources").arg(d.storageImages().size() + d.storageBlocks().size())));
+        // And its samplers (a combined image sampler is one each) within the 16 of a shader.
+        const qsizetype samplers = d.combinedImageSamplers().size() + d.separateSamplers().size();
+        QVERIFY2(samplers <= 16, qPrintable(QStringLiteral("%1 samplers").arg(samplers)));
+        QVERIFY(source.contains("volumeRestSampler"));
     }
 
     void sceneFileRoundTrip()

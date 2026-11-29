@@ -162,6 +162,13 @@ public:
         QVector3D color, extinction, emissionColor; // its colors, linear
         quint64 revision = 0;           // changes whenever the fields do
         int step = 0;                   // the simulation step shown
+        // Detail (as VolumeBuf.detail): the rest fields A and B (half resolution, RGBA16F, 3D;
+        // null without detail), the amount (0: none), A's weight (B's: 1 - it), noise cycles
+        // across the box per axis.
+        QRhiTexture *rest[2] = {};
+        float detail = 0.0f;
+        float restWeight = 1.0f;
+        QVector3D detailFrequency;
     };
     std::vector<TracedVolume> tracedVolumes(int limit) const;
 

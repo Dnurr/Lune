@@ -1818,6 +1818,11 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
             v.emissionColor = t.emissionColor;
             v.revision = t.revision;
             v.step = t.step;
+            v.rest[0] = t.rest[0];
+            v.rest[1] = t.rest[1];
+            v.detail = t.detail;
+            v.restWeight = t.restWeight;
+            v.detailFrequency = t.detailFrequency;
             volumes.push_back(v);
         }
         m_pathTracer.setVolumes(rub, volumes, m_fluids.pending());

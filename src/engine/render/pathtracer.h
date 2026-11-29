@@ -58,6 +58,12 @@ public:
         QVector3D color, extinction, emissionColor; // linear
         quint64 revision = 0;          // changes whenever the fields do (FluidSystem)
         int step = 0;
+        // Detail (FluidVolume::detail): rest fields A and B (3D, half resolution; not owned, null
+        // without detail), the amount, A's weight, noise cycles across the box per axis.
+        QRhiTexture *rest[2] = {};
+        float detail = 0.0f;
+        float restWeight = 1.0f;
+        QVector3D detailFrequency;
     };
 
     // What path_trace.comp reads from the Renderer (not owned): mesh.frag's lights and

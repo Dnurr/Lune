@@ -3,7 +3,9 @@
 // largest smoke density of each grid (a majorant for delta tracking). Lookups (Claude); the
 // integration is path_trace.comp's (Author).
 //
-// Bindings 15..21 (path_trace.comp's other bindings are 0..14 and 25..27).
+// Bindings 15..21 and 28..36 (path_trace.comp's other bindings are 0..14 and 25..27).
+
+#include "fluid_noise.glsl" // FBM(): the detail noise, the same as fluid_volume.frag's
 
 #define MAX_TRACE_VOLUMES 4 // PathTracer::MaxVolumes
 #define VOLUME_BRICK 8      // voxels per side of a majorant grid cell (PathTracer::BrickSize)
@@ -21,6 +23,10 @@ struct TraceVolume
     vec4 emissionColor;  // rgb: fire color (linear)
     vec4 bricks;         // xyz = majorant grid cells per axis (voxels / VOLUME_BRICK, rounded up),
                          // w = the volume's first row in volumeBricks
+    vec4 detail;         // as fluid_volume.frag's: x = amount, y = rest field A's weight (B's: 1 - y),
+                         // z = 1 with the rest fields (0: no detail), w = 1 + |x|: the most the
+                         // detail factor multiplies the smoke by (in the majorants already)
+    vec4 detailFrequency; // xyz: noise cycles across the box per axis (rest coordinates are 0..1)
 };
 layout(std140, binding = 15) uniform TraceVolumesBuf {
     ivec4 volumeInfo;    // x = volumes in use (0..MAX_TRACE_VOLUMES)
@@ -41,6 +47,19 @@ layout(binding = 20) uniform sampler2D volumeMaxima;
 // voxels, the voxel around it included (what linear filtering reads from inside it), every
 // volume's in rows of its own: cell (x, y, z) of volume i at (x + y * bricks.x, bricks.w + z).
 layout(binding = 21) uniform sampler2D volumeBricks;
+// Detail (FluidVolume::detail, fluid_rest.comp): each volume's two rest coordinate fields, half
+// resolution (A, B: 28 and 29 for volume 0, 30 and 31 for volume 1...), one linear sampler.
+// Separate textures and a sampler: Direct3D 11 has 16 samplers per shader, path_trace.comp
+// would need 16 with a combined sampler each.
+layout(binding = 28) uniform texture3D volumeRestA0;
+layout(binding = 29) uniform texture3D volumeRestB0;
+layout(binding = 30) uniform texture3D volumeRestA1;
+layout(binding = 31) uniform texture3D volumeRestB1;
+layout(binding = 32) uniform texture3D volumeRestA2;
+layout(binding = 33) uniform texture3D volumeRestB2;
+layout(binding = 34) uniform texture3D volumeRestA3;
+layout(binding = 35) uniform texture3D volumeRestB3;
+layout(binding = 36) uniform sampler volumeRestSampler;
 
 int volumeCount()
 {
@@ -63,6 +82,58 @@ bool volumeRange(int i, Ray ray, float tMin, float tMax, out float t0, out float
     return t0 < t1;
 }
 
+// Detail, as fluid_volume.frag's detailFactor() reads it: whether volume `i` has it (the amount
+// isn't 0 and the rest fields are there), the amount, rest field A's weight (B's: 1 - it).
+bool volumeHasDetail(int i)
+{
+    return volumes[i].detail.z > 0.5;
+}
+
+float volumeDetailAmount(int i)
+{
+    return volumes[i].detail.x;
+}
+
+float volumeRestWeight(int i)
+{
+    return volumes[i].detail.y;
+}
+
+// The most a detail factor of max(0, 1 + amount * noise), noise in -1..1, multiplies the smoke
+// by: 1 + |amount| (1 without detail). volumeMaxSmoke() and volumeBrickMax() include it, so the
+// majorants still bound the smoke with its detail.
+float volumeDetailBound(int i)
+{
+    return volumes[i].detail.w;
+}
+
+// The noise coordinates of volume `i` at a world position, from rest fields A and B: the rest
+// coordinates times detailFrequency (fluid_volume.frag's `a` and `b`). Zeros outside the box or
+// without detail.
+void volumeRest(int i, vec3 world, out vec3 a, out vec3 b)
+{
+    a = vec3(0.0);
+    b = vec3(0.0);
+    vec3 uvw = (volumes[i].worldToBox * vec4(world, 1.0)).xyz + 0.5;
+    if (!volumeHasDetail(i) || any(lessThan(uvw, vec3(0.0))) || any(greaterThan(uvw, vec3(1.0))))
+        return;
+    if (i == 0) {
+        a = textureLod(sampler3D(volumeRestA0, volumeRestSampler), uvw, 0.0).xyz;
+        b = textureLod(sampler3D(volumeRestB0, volumeRestSampler), uvw, 0.0).xyz;
+    } else if (i == 1) {
+        a = textureLod(sampler3D(volumeRestA1, volumeRestSampler), uvw, 0.0).xyz;
+        b = textureLod(sampler3D(volumeRestB1, volumeRestSampler), uvw, 0.0).xyz;
+    } else if (i == 2) {
+        a = textureLod(sampler3D(volumeRestA2, volumeRestSampler), uvw, 0.0).xyz;
+        b = textureLod(sampler3D(volumeRestB2, volumeRestSampler), uvw, 0.0).xyz;
+    } else {
+        a = textureLod(sampler3D(volumeRestA3, volumeRestSampler), uvw, 0.0).xyz;
+        b = textureLod(sampler3D(volumeRestB3, volumeRestSampler), uvw, 0.0).xyz;
+    }
+    a *= volumes[i].detailFrequency.xyz;
+    b *= volumes[i].detailFrequency.xyz;
+}
+
 // Volume `i`'s fields at a world position: x = smoke, y = temperature (0 outside the box).
 vec2 volumeFields(int i, vec3 world)
 {
@@ -81,10 +152,11 @@ vec2 volumeFields(int i, vec3 world)
     return max(s, vec2(0.0));
 }
 
-// The largest smoke anywhere in volume `i` (what volumeFields().x never exceeds there).
+// The largest smoke anywhere in volume `i`: what volumeFields().x never exceeds there, times
+// the detail factor (volumeDetailBound()).
 float volumeMaxSmoke(int i)
 {
-    return texelFetch(volumeMaxima, ivec2(i, 0), 0).x;
+    return texelFetch(volumeMaxima, ivec2(i, 0), 0).x * volumeDetailBound(i);
 }
 
 // Volume `i`'s majorant grid: its cells per axis. Cell c covers grid coordinates
@@ -95,13 +167,14 @@ ivec3 volumeBrickCount(int i)
 }
 
 // The largest smoke in cell `c` of volume `i`'s majorant grid (0 outside it): what
-// volumeFields().x never exceeds at a point whose grid coordinates are in that cell.
+// volumeFields().x never exceeds at a point whose grid coordinates are in that cell, times the
+// detail factor (volumeDetailBound()).
 float volumeBrickMax(int i, ivec3 c)
 {
     if (any(lessThan(c, ivec3(0))) || any(greaterThanEqual(c, volumeBrickCount(i))))
         return 0.0;
     ivec2 texel = ivec2(c.x + c.y * int(volumes[i].bricks.x), int(volumes[i].bricks.w) + c.z);
-    return texelFetch(volumeBricks, texel, 0).x;
+    return texelFetch(volumeBricks, texel, 0).x * volumeDetailBound(i);
 }
 
 // `ray` in volume `i`'s grid coordinates (voxels from the box's corner: 0 .. grid.xyz, a point's

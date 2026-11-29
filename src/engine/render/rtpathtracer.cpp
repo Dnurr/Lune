@@ -27,7 +27,7 @@ constexpr uint32_t kTraceBuf = 0, kAccumulation = 1, kLights = 2, kEnvironment =
                    kAlbedoGuide = 5, kNormalGuide = 6, kNodes = 8,
                    kVertices = 9, kTriangles = 10, kInstances = 11, kTlas = 12, kPhotonBuf = 13, kPhotonData = 14,
                    kVolumes = 15, kVolumeFields = 16, kVolumeMax = 20, kVolumeBricks = 21, kSpectralCie = 25, kSpectralTable = 26,
-                   kSpectralSampler = 27;
+                   kSpectralSampler = 27, kVolumeRest = 28, kVolumeRestSampler = 36;
 
 struct NBuffer
 {
@@ -276,6 +276,15 @@ bool RtPathTracer::Impl::createPipeline()
         { kSpectralCie, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, cs, nullptr },
         { kSpectralTable, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, cs, nullptr },
         { kSpectralSampler, VK_DESCRIPTOR_TYPE_SAMPLER, 1, cs, nullptr },
+        { kVolumeRest + 0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, cs, nullptr },
+        { kVolumeRest + 1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, cs, nullptr },
+        { kVolumeRest + 2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, cs, nullptr },
+        { kVolumeRest + 3, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, cs, nullptr },
+        { kVolumeRest + 4, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, cs, nullptr },
+        { kVolumeRest + 5, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, cs, nullptr },
+        { kVolumeRest + 6, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, cs, nullptr },
+        { kVolumeRest + 7, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, cs, nullptr },
+        { kVolumeRestSampler, VK_DESCRIPTOR_TYPE_SAMPLER, 1, cs, nullptr },
     };
     VkDescriptorSetLayoutCreateInfo sli { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
     sli.bindingCount = uint32_t(std::size(bindings));
@@ -300,8 +309,8 @@ bool RtPathTracer::Impl::createPipeline()
         { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 7 * kSlots },
         { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 5 * kSlots },
         { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1 * kSlots },
-        { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2 * kSlots },
-        { VK_DESCRIPTOR_TYPE_SAMPLER, 1 * kSlots },
+        { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 10 * kSlots },
+        { VK_DESCRIPTOR_TYPE_SAMPLER, 2 * kSlots },
     };
     VkDescriptorPoolCreateInfo dpi { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
     dpi.maxSets = kSlots;
@@ -660,6 +669,9 @@ bool RtPathTracer::begin(QRhiCommandBuffer *cb, const Resources &r)
     for (QRhiTexture *t : r.volumeFields)
         if (!t)
             return false;
+    for (QRhiTexture *t : r.volumeRest)
+        if (!t)
+            return false;
     Impl &D = *d;
     const int slotIndex = D.rhi->currentFrameSlot() % kSlots;
     Slot &slot = D.frameSlots[slotIndex];
@@ -689,6 +701,10 @@ bool RtPathTracer::begin(QRhiCommandBuffer *cb, const Resources &r)
     for (int i = 0; i < 4; ++i)
         if (!(volumeViews[i] = D.view(slot, r.volumeFields[i], VK_IMAGE_VIEW_TYPE_3D)))
             return false;
+    VkImageView restViews[8] = {};
+    for (int i = 0; i < 8; ++i)
+        if (!(restViews[i] = D.view(slot, r.volumeRest[i], VK_IMAGE_VIEW_TYPE_3D)))
+            return false;
     const VkImageView maximaView = D.view(slot, r.volumeMaxima, VK_IMAGE_VIEW_TYPE_2D);
     const VkImageView bricksView = D.view(slot, r.volumeBricks, VK_IMAGE_VIEW_TYPE_2D);
     if (!maximaView || !bricksView)
@@ -711,6 +727,10 @@ bool RtPathTracer::begin(QRhiCommandBuffer *cb, const Resources &r)
         for (int i = 0; i < 4; ++i) // a texture may be bound twice (the stand-in): once is enough
             if (std::find(r.volumeFields, r.volumeFields + i, r.volumeFields[i]) == r.volumeFields + i)
                 D.toLayout(vcb, r.volumeFields[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT);
+        for (int i = 0; i < 8; ++i) // the stand-in may be bound several times, also as a field
+            if (std::find(r.volumeRest, r.volumeRest + i, r.volumeRest[i]) == r.volumeRest + i
+                && std::find(r.volumeFields, r.volumeFields + 4, r.volumeRest[i]) == r.volumeFields + 4)
+                D.toLayout(vcb, r.volumeRest[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT);
         D.toLayout(vcb, r.volumeMaxima, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT);
         D.toLayout(vcb, r.volumeBricks, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT);
 
@@ -743,6 +763,10 @@ bool RtPathTracer::begin(QRhiCommandBuffer *cb, const Resources &r)
         const VkDescriptorImageInfo cieInfo { VK_NULL_HANDLE, cieView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
         const VkDescriptorImageInfo tableInfo { VK_NULL_HANDLE, tableView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
         const VkDescriptorImageInfo samplerInfo { D.nearestSampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED };
+        const VkDescriptorImageInfo restSamplerInfo { D.cubeSampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED };
+        VkDescriptorImageInfo restInfo[8];
+        for (int i = 0; i < 8; ++i)
+            restInfo[i] = { VK_NULL_HANDLE, restViews[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
         VkWriteDescriptorSetAccelerationStructureKHR tlasInfo { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR };
         tlasInfo.accelerationStructureCount = 1;
         tlasInfo.pAccelerationStructures = &slot.tlas;
@@ -757,7 +781,7 @@ bool RtPathTracer::begin(QRhiCommandBuffer *cb, const Resources &r)
             writes.push_back(w);
             return writes.back();
         };
-        writes.reserve(24);
+        writes.reserve(36);
         write(kTraceBuf, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC).pBufferInfo = &traceInfo;
         write(kAccumulation, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo = &accumulationInfo;
         write(kAlbedoGuide, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo = &albedoInfo;
@@ -780,6 +804,9 @@ bool RtPathTracer::begin(QRhiCommandBuffer *cb, const Resources &r)
         write(kSpectralCie, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE).pImageInfo = &cieInfo;
         write(kSpectralTable, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE).pImageInfo = &tableInfo;
         write(kSpectralSampler, VK_DESCRIPTOR_TYPE_SAMPLER).pImageInfo = &samplerInfo;
+        for (uint32_t i = 0; i < 8; ++i)
+            write(kVolumeRest + i, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE).pImageInfo = &restInfo[i];
+        write(kVolumeRestSampler, VK_DESCRIPTOR_TYPE_SAMPLER).pImageInfo = &restSamplerInfo;
         D.df->vkUpdateDescriptorSets(D.dev, uint32_t(writes.size()), writes.data(), 0, nullptr);
         D.current = &slot;
     }

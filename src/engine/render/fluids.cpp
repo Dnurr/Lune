@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "engine/material/materialcompiler.h"
 #include "engine/scene/animation.h"
 #include "engine/scene/scene.h"
 #include "particles.h"
@@ -111,7 +112,10 @@ QShader volumeVariant(bool multiply, QString *error)
         *error = QStringLiteral("missing fluid_volume.frag source");
         return {};
     }
-    QString src = QString::fromUtf8(f.readAll());
+    QString src = MaterialCompiler::expandIncludes(QString::fromUtf8(f.readAll()), [](const QString &name) {
+        QFile g(QStringLiteral(":/shadersrc/") + name);
+        return g.open(QIODevice::ReadOnly) ? QString::fromUtf8(g.readAll()) : QString();
+    });
     const QRegularExpression color(QStringLiteral(R"(layout\s*\(\s*location\s*=\s*0\s*\)\s*out\s+vec4\s+fragColor\s*;)"));
     const QRegularExpression second(
         QStringLiteral(R"(layout\s*\(\s*location\s*=\s*0\s*,\s*index\s*=\s*1\s*\)\s*out\s+vec4\s+transmittance\s*;)"));
@@ -1381,6 +1385,17 @@ std::vector<FluidSystem::TracedVolume> FluidSystem::tracedVolumes(int limit) con
         t.emissionColor = QVector3D(c[0], c[1], c[2]);
         t.revision = v.revision;
         t.step = v.shown ? v.unpackedStep : v.stepsDone;
+        QRhiTexture *restA = v.shown ? v.unpackedRest[0].get() : v.restA[size_t(v.r)].get();
+        QRhiTexture *restB = v.shown ? v.unpackedRest[1].get() : v.restB[size_t(v.r)].get();
+        float detail[8];
+        putDetail(detail, v.settings, restA && restB && v.settings.detail > 0.0f, t.step);
+        if (detail[2] > 0.5f) {
+            t.rest[0] = restA;
+            t.rest[1] = restB;
+            t.detail = detail[0];
+            t.restWeight = detail[1];
+            t.detailFrequency = QVector3D(detail[4], detail[5], detail[6]);
+        }
         if (t.density)
             out.push_back(t);
     }

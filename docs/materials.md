@@ -1011,6 +1011,30 @@ give 0 or 1. Russian roulette when `T` gets small saves time.
 
 `firstSurface()` (the denoiser's guides) can stay as it is: smoke is what the denoiser smooths.
 
+#### 4. Detail noise
+The raster's `detailFactor()`, read with the traced lookups, multiplying the smoke wherever
+the tracking reads it (delta and ratio tracking alike, so the shadows match the smoke):
+
+```glsl
+float volumeDetail(int i, vec3 world)
+{
+    if (!volumeHasDetail(i)) return 1.0;
+    vec3 a, b; volumeRest(i, world, a, b);    // rest coordinates * detailFrequency
+    float n = mix(FBM(b, 4), FBM(a, 4), volumeRestWeight(i)) * 2.0 - 1.0;
+    return max(0.0, 1.0 + volumeDetailAmount(i) * n);
+}
+// in the tracking: float smoke = volumeFields(i, x).x * volumeDetail(i, x);
+```
+
+`FBM()` comes from `fluid_noise.glsl` (included by `trace_volumes.glsl`): a stub returning 0.5
+until the noise moves there from fluid_volume.frag (`PCG3D`, `Hash31`, `ValueNoise3D`, `FBM`);
+then fluid_volume.frag and fluid_shadow.frag include it instead of keeping their copies, so
+the three shaders can't drift apart. The majorants already allow for the factor (up to
+`1 + |amount|`), so nothing else changes; the cost is the noise at each collision, and more
+null collisions with a large amount. The raster's shadow march uses 1 octave to save time; in
+the traced render every collision is a sample of the same medium, so keep one octave count for
+both functions.
+
 #### To check it
 - The scene of rendering.md's Fluids, in Traced, with a directional light: with only point lights
   the rasterized smoke is black (it takes the first directional light), the traced one isn't.
