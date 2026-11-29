@@ -4,13 +4,13 @@
             "distance": 8,
             "flySpeed": 2.6623401641845703,
             "mode": "free",
-            "pitch": -3.7999815940856934,
+            "pitch": 6.200018882751465,
             "target": [
-                1.3142526149749756,
-                2.7342376708984375,
-                -0.2917812168598175
+                -1.2589406967163086,
+                1.8736274242401123,
+                -0.07582265138626099
             ],
-            "yaw": 459.79986572265625
+            "yaw": 456.20001220703125
         },
         "display": {
             "exposure": 0,
@@ -41,7 +41,7 @@
             "tracedShadows": true
         },
         "timeline": {
-            "frame": 1
+            "frame": 480
         }
     },
     "entities": [
@@ -486,7 +486,7 @@
         {
             "components": {
                 "Fluid Volume": {
-                    "detail.amount": 0,
+                    "detail.amount": 2.5,
                     "detail.period": 48,
                     "detail.scale": 0.1,
                     "enabled": true,

@@ -98,6 +98,14 @@ void firstSurface(Ray ray, out vec3 albedo, out vec3 normal)
 // Volumes (Author). See "Smoke in the traced render (Author)" in docs/materials.md.
 // ---------------------------------------------------------------------------------------------
 
+float volumeDetail(int i, vec3 world)
+{
+    if (!volumeHasDetail(i)) return 1.0;
+    vec3 a, b; volumeRest(i, world, a, b);
+    float n = mix(FBM(b, 4), FBM(a, 4), volumeRestWeight(i)) * 2.0 - 1.0;
+    return max(0.0, 1.0 + volumeDetailAmount(i) * n);
+}
+
 // How much light gets through the volumes along `ray` from its origin to tMax, per channel: for
 // the shadow rays (next event estimation) and anything else that crosses smoke without stopping
 // in it. Stand-in: all of it (the smoke casts no shadows).
@@ -138,10 +146,12 @@ void VolumeDDA(Ray ray, float tMax, bool isScatter, inout uint rng, out vec3 tra
                 {
                     tt -= log(1.0 - random(rng)) / maj;
                     if (tt >= tc) break;
+                    vec3 x = ray.origin + ray.dir * tt;
 
                     if (isScatter)
                     {
-                        vec2 f      = volumeFields(i, ray.origin + ray.dir * tt);
+                        vec2 f      = volumeFields(i, x);
+                        f.x        *= volumeDetail(i, x);
                         vec3 sigma  = volumeSigmaT(i, f.x);
                         float avg   = dot(sigma, vec3(1.0 / 3.0));
                         emitted    += volumes[i].emissionColor.rgb * volumes[i].look.y * f.y / maj;
@@ -155,7 +165,7 @@ void VolumeDDA(Ray ray, float tMax, bool isScatter, inout uint rng, out vec3 tra
                             break;
                         }
                     } else {
-                        float fx     = volumeFields(i, ray.origin + ray.dir * tt).x;
+                        float fx     = volumeFields(i, x).x * volumeDetail(i, x);
                         transmitted *= 1.0 - volumeSigmaT(i, fx) / maj;
                         float m  = max(transmitted.r, max(transmitted.g, transmitted.b));
                         
