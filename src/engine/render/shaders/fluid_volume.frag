@@ -208,8 +208,11 @@ void main()
     
     vec3 L              = vec3(0.0);
     vec3 T              = vec3(1.0);
-    vec3 scatteredLight = color.rgb * lightColor.rgb * lightDir.w;
-
+    float g             = params.w;
+    float cosT          = dot(normalize(v_world - eye.xyz), -lightDir.xyz);
+    float d             = 1.0 + g * g - 2.0 * g * cosT;
+    vec3 scatteredLight = color.rgb * lightColor.rgb * lightDir.w * (1.0 - g * g) / (d * sqrt(d));
+    
     const int LIGHT_STEPS = 6;
     vec3 toLight = mat3(worldToBox) * (-lightDir.xyz);
 
@@ -251,12 +254,8 @@ void main()
 
         if (max(T.r, max(T.g, T.b)) < 0.01) break;
         vec3 world = (model * vec4(p, 1.0)).xyz;
-        
-        float cosT  = dot(normalize(v_world - eye.xyz), -lightDir.xyz);
-        float d     = 1.0 + params.w * params.w - 2.0 * params.w * cosT;
-        float phase = (1.0 - params.w * params.w) / (d * sqrt(d));
 
-        L += T * (1.0 - stepT) * scatteredLight * shadow * sunShadow(world) * phase;
+        L += T * (1.0 - stepT) * scatteredLight * shadow * sunShadow(world);
         L += T * emissionColor.rgb * s.y * look.z * ds;
         T *= stepT;
     }

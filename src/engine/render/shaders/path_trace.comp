@@ -316,7 +316,7 @@ vec3 radiance(Ray ray, inout uint rng)
 
         float tv; int vi; vec3 vw, ve;
         bool scattered = volumeScatter(ray, tHit, rng, tv, vi, vw, ve);
-        float g        = volumes[vi].look.z;
+        float g        = scattered ? volumes[vi].look.z : 0.0;
 
         L += clampPath(throughput * ve, bounce);
 
@@ -370,7 +370,7 @@ vec3 radiance(Ray ray, inout uint rng)
                 if (traceGlass(Ray(P, lDir), 1e-3, dist - 1e-3, sh)) continue;
 
                 vec3 Tr  = volumeTransmittance(Ray(P, lDir), dist, rng);
-                float ph = phaseHG(dot(ray.dir, lDir), g); // G (0.0): anisotropy
+                float ph = phaseHG(dot(ray.dir, lDir), g);
                 
                 if (omega == 0.0) L += clampPath(throughput * ph * Le * Tr, bounce);
                 else {
@@ -380,8 +380,8 @@ vec3 radiance(Ray ray, inout uint rng)
                 }
             }
 
-            vec3 next = samplePhaseHG(ray.dir, g, rng); // G (0.0): anisotropy
-            prevPdf   = phaseHG(dot(ray.dir, next), g); // G (0.0): anisotropy
+            vec3 next = samplePhaseHG(ray.dir, g, rng);
+            prevPdf   = phaseHG(dot(ray.dir, next), g);
             diffused  = true;
             ray       = Ray(P, next);
 
