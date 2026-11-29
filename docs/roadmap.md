@@ -175,7 +175,7 @@ Smoke, fire, dust and other gas simulations on a 3D grid (Eulerian), rendered by
   - [x] The noise moved into `fluid_noise.glsl`, the factor in the tracking (Author)
 - [ ] Deep shadow maps: the volumes' transmittance at several depths, for objects inside the smoke (both)
 - [ ] Particles advected by the fluid's velocity field (both)
-- [ ] VDB export of the fields (Claude, with OpenVDB as an optional dependency)
+- [x] VDB export of the fields, and the liquid and meshes as Alembic: lune_pipeline.dll with OpenVDB and Alembic (vcpkg), File > Export, `--export-sim` (Claude)
 - [ ] Atmospheric fog and light shafts: froxel grid fitted to the camera, the same scattering code (later)
 
 ## 7. Translucent materials and spectral rendering (current phase)

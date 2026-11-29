@@ -256,8 +256,14 @@ bool SimExport::run(QRhi::Implementation backend, QWindow *window, const Scene &
         return fail(QStringLiteral("Can't create the folder of %1.").arg(QDir::toNativeSeparators(options.abcFile)));
 
     // A tiny image no one sees: only the simulations matter. The liquid's mesh comes from the
-    // traced render (one sample, nothing else of it), so traced only for the Alembic.
-    const bool traced = !options.abcFile.isEmpty();
+    // traced render (one sample, nothing else of it), so traced only for the Alembic of a
+    // scene with a liquid (an emitter whose graph has a To Liquid node).
+    bool hasLiquid = false;
+    for (const Entity &e : scene.entities())
+        if (e.emitter && e.visible)
+            for (const GraphNode &n : e.emitter->graph.nodes)
+                hasLiquid = hasLiquid || n.type == QLatin1String("to_liquid");
+    const bool traced = !options.abcFile.isEmpty() && hasLiquid;
     ImageRenderSession session;
     session.preferHardwareRayTracing(traced);
     if (!session.begin(backend, window, QSize(64, 64), 0.0f, 0, error))
@@ -292,10 +298,12 @@ bool SimExport::run(QRhi::Implementation backend, QWindow *window, const Scene &
             used.append(n);
             return n;
         };
-        liquidObject = pipeline().abcAddObject(abc.archive, unique(QStringLiteral("Liquid")).toUtf8().constData(), message,
-                                               int(sizeof(message)));
-        if (liquidObject < 0)
-            return abcFailed(message, error);
+        if (hasLiquid) {
+            liquidObject = pipeline().abcAddObject(abc.archive, unique(QStringLiteral("Liquid")).toUtf8().constData(),
+                                                   message, int(sizeof(message)));
+            if (liquidObject < 0)
+                return abcFailed(message, error);
+        }
         for (const Entity &e : scene.entities()) {
             if (!e.mesh || !e.visible)
                 continue;
@@ -351,11 +359,13 @@ bool SimExport::run(QRhi::Implementation backend, QWindow *window, const Scene &
         if (abc.archive) {
             char message[512] = {};
             const double identity[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
-            if (!pipeline().abcWriteTransform(abc.archive, liquidObject, identity, message, int(sizeof(message))))
-                return abcFailed(message, error);
-            const MeshPtr liquid = session.liquidMesh(); // world space
-            if (!writeMesh(abc.archive, liquidObject, liquid.get(), error))
-                return false;
+            if (liquidObject >= 0) {
+                if (!pipeline().abcWriteTransform(abc.archive, liquidObject, identity, message, int(sizeof(message))))
+                    return abcFailed(message, error);
+                const MeshPtr liquid = session.liquidMesh(); // world space
+                if (!writeMesh(abc.archive, liquidObject, liquid.get(), error))
+                    return false;
+            }
             for (const auto &[id, object] : meshObjects) {
                 const Entity *e = scene.entity(id);
                 double m[16];

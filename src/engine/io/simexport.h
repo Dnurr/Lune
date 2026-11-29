@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <rhi/qrhi.h> // QRhi::Implementation
 #include <QString>
@@ -15,7 +15,7 @@ class Scene;
 //            "density" (the smoke), "temperature" (when the volume has any heat) and "vel"
 //            (world units per second, world axes), sparse, each voxel's center placed in world
 //            space by the grid's transform (the box's position, rotation and voxel size).
-//   Alembic  one .abc for the frame range: the liquid's mesh ("Liquid", its topology changing
+//   Alembic  one .abc for the frame range: the liquid's mesh ("Liquid", in scenes with a liquid; its topology changing
 //            from frame to frame) and every visible mesh entity (its mesh once, its transform
 //            at every frame), in world units, the scene's frame rate.
 //
