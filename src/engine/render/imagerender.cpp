@@ -5,6 +5,7 @@
 #include "vkraytracing.h"
 
 #include <QElapsedTimer>
+#include <QFloat16>
 #include <QOffscreenSurface>
 #include <QThread>
 #include <QWindow>
@@ -447,6 +448,93 @@ void ImageRenderSession::end()
     d->rtDevice.destroy();
     d->surface.reset();
     d.reset();
+}
+
+bool ImageRenderSession::readFluidFields(std::vector<FluidFields> &out, QString *error)
+{
+    out.clear();
+    if (!d || !d->rendererReady)
+        return true;
+    const std::vector<FluidSystem::ShownFields> shown = d->renderer.fluidFields();
+    if (shown.empty())
+        return true;
+    // Every slice of every texture in one frame (a 3D texture reads back a slice at a time: the
+    // readback's layer).
+    struct Slices
+    {
+        std::vector<QRhiReadbackResult> density, velocity;
+    };
+    std::vector<Slices> slices(shown.size());
+    QRhiCommandBuffer *cb = nullptr;
+    auto fail = [&](const QString &message) {
+        if (error)
+            *error = message;
+        return false;
+    };
+    if (d->rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess)
+        return fail(QStringLiteral("Couldn't read the fluid grids back from the GPU."));
+    QRhiResourceUpdateBatch *rub = d->rhi->nextResourceUpdateBatch();
+    for (size_t i = 0; i < shown.size(); ++i) {
+        const FluidSystem::ShownFields &f = shown[i];
+        slices[i].density.resize(size_t(f.nz));
+        if (f.velocity)
+            slices[i].velocity.resize(size_t(f.nz));
+        for (int z = 0; z < f.nz; ++z) {
+            QRhiReadbackDescription den(f.density);
+            den.setLayer(z);
+            rub->readBackTexture(den, &slices[i].density[size_t(z)]);
+            if (f.velocity) {
+                QRhiReadbackDescription vel(f.velocity);
+                vel.setLayer(z);
+                rub->readBackTexture(vel, &slices[i].velocity[size_t(z)]);
+            }
+        }
+    }
+    cb->resourceUpdate(rub);
+    if (d->rhi->endOffscreenFrame() != QRhi::FrameOpSuccess) // waits for the GPU
+        return fail(QStringLiteral("Couldn't read the fluid grids back from the GPU."));
+
+    // RGBA16F slices -> floats: two channels of the density, three of the velocity.
+    auto unpack = [](const std::vector<QRhiReadbackResult> &from, int nx, int ny, int channels, std::vector<float> &to) {
+        const size_t slice = size_t(nx) * size_t(ny);
+        to.assign(slice * from.size() * size_t(channels), 0.0f);
+        for (size_t z = 0; z < from.size(); ++z) {
+            const QRhiReadbackResult &r = from[z];
+            if (r.pixelSize != QSize(nx, ny) || size_t(r.data.size()) < slice * 4 * sizeof(qfloat16))
+                return false;
+            const qfloat16 *src = reinterpret_cast<const qfloat16 *>(r.data.constData());
+            float *dst = to.data() + z * slice * size_t(channels);
+            for (size_t p = 0; p < slice; ++p)
+                for (int c = 0; c < channels; ++c)
+                    dst[p * size_t(channels) + size_t(c)] = float(src[p * 4 + size_t(c)]);
+        }
+        return true;
+    };
+    for (size_t i = 0; i < shown.size(); ++i) {
+        const FluidSystem::ShownFields &f = shown[i];
+        FluidFields fields;
+        fields.volume = f.volume;
+        fields.model = f.model;
+        fields.nx = f.nx;
+        fields.ny = f.ny;
+        fields.nz = f.nz;
+        fields.voxelSize = f.voxelSize;
+        if (!unpack(slices[i].density, f.nx, f.ny, 2, fields.density)
+            || (f.velocity && !unpack(slices[i].velocity, f.nx, f.ny, 3, fields.velocity)))
+            return fail(QStringLiteral("The fluid grids read back from the GPU have the wrong size."));
+        out.push_back(std::move(fields));
+    }
+    return true;
+}
+
+MeshPtr ImageRenderSession::liquidMesh() const
+{
+    return d && d->rendererReady ? d->renderer.liquidMesh() : MeshPtr();
+}
+
+bool ImageRenderSession::needsAnotherFrame() const
+{
+    return d && d->rendererReady && d->renderer.needsAnotherFrame();
 }
 
 bool ImageRenderSession::hardwareRayTracing() const

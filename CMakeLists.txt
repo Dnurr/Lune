@@ -6,6 +6,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
 option(LUNE_BUILD_TESTS "Build the automated tests (run them with test.bat or ctest)" ON)
+# Where the optional SDKs are unpacked (OIDN, the pipeline libraries): not in git. A worktree can
+# point it at the main checkout's.
+set(LUNE_THIRD_PARTY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party" CACHE PATH "Folder of the optional third-party SDKs")
 
 find_package(Qt6 REQUIRED COMPONENTS Gui Widgets ShaderTools)
 include(cmake/dependencies.cmake)
@@ -53,6 +56,7 @@ add_library(lune_engine STATIC
     src/engine/io/hdrimage.cpp
     src/engine/io/sceneio.cpp
     src/engine/io/mitsubaexport.cpp
+    src/engine/io/simexport.cpp
     src/engine/io/imageloader.cpp
     src/engine/render/camera.cpp
     src/engine/render/renderer.cpp
@@ -313,7 +317,7 @@ endif()
 # Intel Open Image Denoise (the traced render's denoiser, engine/render/denoiser.*): its headers
 # from third_party/oidn-<version> (unpacked there, not in git), its DLLs copied next to Lune.exe
 # and loaded at run time. Without the folder, Lune builds without the denoiser.
-file(GLOB LUNE_OIDN_DIRS LIST_DIRECTORIES true "${CMAKE_CURRENT_SOURCE_DIR}/third_party/oidn-*")
+file(GLOB LUNE_OIDN_DIRS LIST_DIRECTORIES true "${LUNE_THIRD_PARTY_DIR}/oidn-*")
 if(LUNE_OIDN_DIRS)
     list(SORT LUNE_OIDN_DIRS)
     list(GET LUNE_OIDN_DIRS -1 LUNE_OIDN_DIR) # the newest
@@ -329,6 +333,49 @@ if(LUNE_OIDN_DIRS)
     message(STATUS "Open Image Denoise: ${LUNE_OIDN_DIR}")
 else()
     message(STATUS "No Open Image Denoise in third_party/: the traced render won't be denoised")
+endif()
+
+# lune_pipeline: OpenVDB and Alembic behind a C interface (src/pipeline/lunepipeline.h), a DLL
+# Lune loads at run time (engine/io/simexport.*) for the simulation export. The libraries come
+# from vcpkg, installed into third_party/vcpkg-pipeline (not in git; docs/rendering.md,
+# "Simulation export"). Without them Lune builds without the DLL and the export says why.
+# The DLL and every library it needs go into pipeline/ next to Lune.exe.
+set(LUNE_PIPELINE_PREFIX "${LUNE_THIRD_PARTY_DIR}/vcpkg-pipeline/x64-windows")
+if(EXISTS "${LUNE_PIPELINE_PREFIX}/share/openvdb" AND EXISTS "${LUNE_PIPELINE_PREFIX}/share/alembic")
+    list(APPEND CMAKE_PREFIX_PATH "${LUNE_PIPELINE_PREFIX}")
+    # OpenVDB installs a find module (what vcpkg's toolchain wrapper would use), Alembic a
+    # package config.
+    set(LUNE_PREV_MODULE_PATH ${CMAKE_MODULE_PATH})
+    list(APPEND CMAKE_MODULE_PATH "${LUNE_PIPELINE_PREFIX}/share/openvdb")
+    set(OPENVDB_USE_STATIC_LIBS OFF)
+    find_package(OpenVDB MODULE)
+    set(CMAKE_MODULE_PATH ${LUNE_PREV_MODULE_PATH})
+    find_package(Alembic CONFIG)
+endif()
+if(OpenVDB_FOUND AND Alembic_FOUND)
+    add_library(lune_pipeline SHARED src/pipeline/lunepipeline.cpp)
+    target_link_libraries(lune_pipeline PRIVATE OpenVDB::openvdb Alembic::Alembic)
+    target_compile_definitions(lune_pipeline PRIVATE NOMINMAX _USE_MATH_DEFINES)
+    if(MSVC)
+        target_compile_options(lune_pipeline PRIVATE /bigobj /EHsc)
+    endif()
+    set_target_properties(lune_pipeline PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/pipeline"
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/pipeline")
+    file(GLOB LUNE_PIPELINE_DLLS "${LUNE_PIPELINE_PREFIX}/bin/*.dll")
+    list(FILTER LUNE_PIPELINE_DLLS EXCLUDE REGEX "tbbmalloc_proxy") # replaces malloc when loaded: not wanted
+    # OIDN ships its own (newer) tbb12.dll next to Lune.exe: one TBB in the process, that one
+    # (the DLL's dependencies are looked for in pipeline/, then in the application's folder).
+    if(LUNE_OIDN_DIR)
+        list(FILTER LUNE_PIPELINE_DLLS EXCLUDE REGEX "/tbb12\.dll$")
+    endif()
+    add_custom_command(TARGET lune_pipeline POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${LUNE_PIPELINE_DLLS} "$<TARGET_FILE_DIR:lune_pipeline>"
+        VERBATIM)
+    add_dependencies(Lune lune_pipeline)
+    message(STATUS "Simulation export (OpenVDB ${OpenVDB_VERSION}, Alembic ${Alembic_VERSION}): ${LUNE_PIPELINE_PREFIX}")
+else()
+    message(STATUS "No OpenVDB / Alembic in third_party/vcpkg-pipeline: no simulation export")
 endif()
 
 if(WIN32)

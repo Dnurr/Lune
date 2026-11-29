@@ -1172,6 +1172,87 @@ and makes `display.frag` pass the HDR scene through, with no exposure, tonemappi
 effects, into an RGBA32F target read back as is. It also prints `frame_ms` (the average of 30
 frames, each waited for) and `gpu_ms` (the GPU's part, from timestamps).
 
+## Simulation export
+
+Lune's simulations in the formats the rest of a pipeline reads (Houdini, Blender, Nuke,
+renderers): File > Export > **Fluids as OpenVDB...** and **Liquid and Meshes as Alembic...**,
+over the timeline, or from the command line:
+
+```
+Lune.exe --export-sim scene.lune [--vdb folder] [--abc file.abc] [--frames first-last]
+```
+
+(both at once in one pass; without `--frames`, the whole timeline). It prints the libraries'
+versions, a line per frame and the files written; exit code 0 when everything was written.
+
+- **VDB:** every enabled Fluid Volume, one file per volume per frame,
+  `<folder>/<volume>.<frame>.vdb` (`Smoke.0001.vdb`: Houdini's `$F4`, Blender's image
+  sequence numbering). Each file holds `density` (the smoke) and, when the volume has any
+  heat, `temperature`, both fog volumes, and `vel`, a vector grid in world units per second
+  along the world's axes (the solver's voxels per second along the box's axes, times the
+  voxel's size, turned by the box). Sparse: densities at or below 1e-4 stay inactive, and
+  velocities under 1 cm/s (the pressure solve leaves tiny motions everywhere in the box);
+  Blosc-compressed, active mask. A 38 x 64 x 38 plume is about 0.5 MB a frame. Each grid's transform puts voxel (i, j, k)'s center where
+  Lune has it, `model * ((i + 0.5) / nx - 0.5, ...)`: the box's position and rotation, and a
+  voxel size per axis (`size / n`, the counts being rounded: within a fraction of a percent
+  of cubic). The box's scale is ignored, as in the simulation. A frame that came from the
+  fluid cache has no velocity (the cache keeps only the densities), so no `vel` (a warning
+  says so); an export from the start of the timeline simulates every frame and never hits it.
+- **Alembic:** one Ogawa `.abc` for the range, sampled at the scene's frame rate, frame f at
+  time (f - 1) / fps (Houdini's convention: its Alembic SOP shows Lune's frame numbers).
+  Blender reads the times at its own scene frame rate (24 by default): set it to the scene's
+  first, and Lune's frame f is then Blender's f - 1.
+  `Liquid`: the traced render's liquid mesh (`LiquidMesher`, world space), a new mesh at
+  every frame (its topology changes; empty at frames without liquid), with point normals.
+  Then every visible mesh entity: its mesh once (object space) and its transform at every
+  frame, so animated objects move. Triangles go in clockwise (Alembic's front faces); names
+  are the entities' (made unique, `[A-Za-z0-9_-]`).
+
+**How** (`engine/io/simexport.*`): a copy of the scene goes through the frames on an
+`ImageRenderSession` of its own, at 64 x 64 pixels nobody sees, exactly like Render Video:
+the fluids and particles simulate from the timeline's start as in the editor. For the
+Alembic the session renders traced with one sample, no denoise and no photons, only so that
+the `LiquidMesher` meshes the liquid (and `render()` waits until the mesh is the liquid at
+that frame). After each frame `ImageRenderSession::readFluidFields()` reads every volume's
+current density and velocity textures back (`FluidSystem::shownFields()`: RGBA16F 3D
+textures, a slice per readback, half floats to floats), and `liquidMesh()` hands over the
+mesh.
+
+**The libraries:** OpenVDB (12, with TBB, Blosc, Boost, Imath) and Alembic (1.8) are C++
+libraries with heavy dependencies, so Lune doesn't link them. `lune_pipeline.dll`
+(`src/pipeline/lunepipeline.*`) does, behind a small C interface (a version number, a
+`.vdb` writer taking dense grids, an Alembic archive with objects, meshes and transforms),
+and Lune loads it at run time with `QLibrary`, like the denoiser loads OIDN. The DLL and every
+library it needs go into `build/pipeline/`, so they don't crowd `Lune.exe`'s folder; Windows
+looks for a DLL's dependencies in its own folder only when asked, so `simexport.cpp` loads it
+first with `LoadLibraryEx(LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)`
+and `QLibrary` then finds it loaded. Without the DLL
+(or one of another version) the menu entries are greyed out with the reason in their tooltip
+and `--export-sim` prints it.
+
+Getting them (once, about 30 minutes of building): with vcpkg,
+
+```
+vcpkg install openvdb alembic --triplet x64-windows --x-install-root=<Lune>\third_party\vcpkg-pipeline
+```
+
+which leaves `third_party/vcpkg-pipeline/x64-windows` (not in git). CMake looks for it there
+(`LUNE_THIRD_PARTY_DIR`, which a worktree can point at the main checkout's `third_party`),
+finds OpenVDB and Alembic through their CMake packages, builds `lune_pipeline` and copies
+`bin/*.dll` next to it (not `tbbmalloc_proxy.dll`, which would replace `malloc`); without
+the folder it says "no simulation export" and builds Lune without it. OIDN and OpenVDB both
+need `tbb12.dll`: when OIDN is there its copy (the newer, next to `Lune.exe`) serves both and
+vcpkg's isn't copied, so the process has one TBB (oneTBB keeps the `tbb12` interface across
+releases). The vcpkg libraries are release builds: the DLL is for the Release configuration.
+
+**Checking the files:** Blender (Add > Volume > Import OpenVDB, File > Import > Alembic; its
+Python has the `openvdb` module, a reader independent of Lune's), Houdini (File SOP,
+Alembic SOP; `abcinfo` and `abcecho` in its `bin`). Checked on `demos/smoke_plume.lune` (a
+box turned 30 degrees: voxel (0, 0, 0)'s center, the plume's bounds and its `vel`, the
+source's world velocity, read back as Lune has them; `--frames 20-24` gives the same frame 24
+as the whole range) and `demos/liquid_vortex.lune` (the liquid's mesh growing frame by frame,
+front faces outward, the cubes static).
+
 ## Comparison with Mitsuba
 
 The validation of glass, absorption and dispersion: the same frame rendered by Lune and by

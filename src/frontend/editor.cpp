@@ -62,6 +62,7 @@
 #include "core/selection.h"
 #include "engine/io/meshimport.h"
 #include "engine/io/sceneio.h"
+#include "engine/io/simexport.h"
 #include "engine/scene/components.h"
 #include "engine/scene/primitives.h"
 #include "engine/scene/scene.h"
@@ -143,6 +144,24 @@ void Editor::createMenus()
     file->addActions({ newFile, openFile, saveFile, saveAs });
     file->addSeparator();
     file->addAction(importAction);
+    // Export: the simulations for Houdini, Blender (greyed out, with the reason, without the
+    // pipeline libraries).
+    QMenu *exportMenu = file->addMenu("Export");
+    exportMenu->setToolTipsVisible(true);
+    auto *exportVdb = exportMenu->addAction("Fluids as OpenVDB...", this, [this] { exportSimulation(true); });
+    auto *exportAbc = exportMenu->addAction("Liquid and Meshes as Alembic...", this, [this] { exportSimulation(false); });
+    QString noExport;
+    if (!SimExport::available(&noExport)) {
+        for (QAction *a : { exportVdb, exportAbc }) {
+            a->setEnabled(false);
+            a->setToolTip(noExport);
+            a->setStatusTip(noExport);
+        }
+    } else {
+        exportVdb->setToolTip("Every Fluid Volume over the timeline: one .vdb per volume per frame "
+                              "(density, temperature, vel)");
+        exportAbc->setToolTip("The liquid's mesh and the scene's meshes over the timeline, in one .abc");
+    }
 
     // Edit: undo/redo text follows the history ("Undo Change position", ...)
     QAction *undo = m_undo->createUndoAction(this, "Undo");
@@ -974,6 +993,78 @@ void Editor::renderVideo()
     box.exec();
     if (box.clickedButton() == open)
         QDesktopServices::openUrl(QUrl::fromLocalFile(video.isEmpty() ? folder : video));
+}
+
+void Editor::exportSimulation(bool vdb)
+{
+    const QString title = vdb ? QStringLiteral("Export Fluids as OpenVDB") : QStringLiteral("Export as Alembic");
+    QString why;
+    if (!SimExport::available(&why)) {
+        QMessageBox::warning(this, title, why);
+        return;
+    }
+    const QString base = m_scenePath.isEmpty() ? QStringLiteral("untitled") : QFileInfo(m_scenePath).completeBaseName();
+    const QString outputs = m_renderSettings.outputFolder(m_scenePath);
+    SimExport::Options options;
+    if (vdb) {
+        options.vdbFolder = QFileDialog::getExistingDirectory(this, title, QDir(outputs).filePath(base + QStringLiteral("_vdb")));
+        if (options.vdbFolder.isEmpty())
+            return;
+    } else {
+        options.abcFile = QFileDialog::getSaveFileName(this, title, QDir(outputs).filePath(base + QStringLiteral(".abc")),
+                                                       QStringLiteral("Alembic (*.abc)"));
+        if (options.abcFile.isEmpty())
+            return;
+    }
+    m_playback->pause();
+    const Timeline timeline = m_scene->timeline();
+    options.firstFrame = timeline.start;
+    options.lastFrame = timeline.end;
+
+    const int count = timeline.frameCount();
+    QProgressDialog progress(QStringLiteral("Simulating frame 1 of %1...").arg(count), QStringLiteral("Cancel"), 0, count, this);
+    progress.setWindowTitle(title);
+    progress.setWindowModality(Qt::WindowModal);
+    progress.setMinimumDuration(0);
+    progress.setValue(0);
+    QElapsedTimer clock;
+    clock.start();
+    QStringList written, warnings;
+    QString error;
+    const bool done = SimExport::run(m_viewport->rhiBackend(), window()->windowHandle(), *m_scene, options,
+                                     [&](int done, int count) {
+                                         progress.setLabelText(QStringLiteral("Simulating frame %1 of %2...")
+                                                                   .arg(qMin(done + 1, count))
+                                                                   .arg(count));
+                                         progress.setValue(done);
+                                         QCoreApplication::processEvents();
+                                         return !progress.wasCanceled();
+                                     },
+                                     &written, &error, &warnings);
+    progress.reset();
+
+    QMessageBox box(this);
+    box.setWindowTitle(title);
+    box.setIcon(done ? QMessageBox::Information : QMessageBox::Warning);
+    QString text = done ? QStringLiteral("Exported %1 frames in %2 s (%3).")
+                              .arg(count)
+                              .arg(clock.elapsed() / 1000.0, 0, 'f', 1)
+                              .arg(SimExport::libraries())
+                        : error;
+    if (done && written.isEmpty())
+        text += QStringLiteral("\n\nNothing was written.");
+    else if (!written.isEmpty())
+        text += QStringLiteral("\n\n%1 files in %2")
+                    .arg(written.size())
+                    .arg(QDir::toNativeSeparators(QFileInfo(written.front()).absolutePath()));
+    if (!warnings.isEmpty())
+        text += QStringLiteral("\n\n") + warnings.join('\n');
+    box.setText(text);
+    QPushButton *open = written.isEmpty() ? nullptr : box.addButton(QStringLiteral("Open Folder"), QMessageBox::ActionRole);
+    box.addButton(QMessageBox::Close);
+    box.exec();
+    if (open && box.clickedButton() == open)
+        QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(written.front()).absolutePath()));
 }
 
 void Editor::editRenderSettings()

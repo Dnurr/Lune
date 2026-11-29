@@ -6,6 +6,7 @@
 //
 //   Lune.exe --render scene.lune [image.png | image.pfm]
 //   Lune.exe --export-mitsuba scene.lune folder
+//   Lune.exe --export-sim scene.lune [--vdb folder] [--abc file.abc] [--frames first-last]
 //
 // The scene's final image (what F4 writes) at the frame saved with the scene: from its scene
 // camera (the saved viewport camera without one), at the size of its Render Settings (1920 x
@@ -23,3 +24,8 @@ int renderFromCommandLine(const QStringList &args);
 // The scene as a Mitsuba 3 scene in `folder` (MitsubaExport), from the camera and at the size
 // --render uses. `args`: what follows "--export-mitsuba".
 int exportMitsubaFromCommandLine(const QStringList &args);
+
+// The scene's simulations (SimExport): every fluid volume as OpenVDB files into the --vdb
+// folder (one per volume per frame), the liquid and the meshes as one Alembic --abc file, over
+// the timeline or --frames. Prints the files written. `args`: what follows "--export-sim".
+int exportSimulationFromCommandLine(const QStringList &args);

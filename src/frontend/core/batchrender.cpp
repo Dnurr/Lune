@@ -14,6 +14,7 @@
 #include "displaysettings.h"
 #include "engine/io/mitsubaexport.h"
 #include "engine/io/sceneio.h"
+#include "engine/io/simexport.h"
 #include "engine/render/imagerender.h"
 #include "engine/scene/animation.h"
 #include "engine/scene/scene.h"
@@ -277,5 +278,78 @@ int exportMitsubaFromCommandLine(const QStringList &args)
     for (const QString &w : warnings)
         print(stderr, QStringLiteral("Warning: ") + w);
     print(stdout, QDir::toNativeSeparators(QDir(folder).filePath(QStringLiteral("scene.xml"))));
+    return 0;
+}
+
+int exportSimulationFromCommandLine(const QStringList &arguments)
+{
+    const QString usage = QStringLiteral("Usage: Lune --export-sim scene.lune [--vdb folder] [--abc file.abc] "
+                                         "[--frames first-last]");
+    QStringList args = arguments;
+    // A flag's value, removed from args with it; `ok` false when the flag has none.
+    auto take = [&](const QString &flag, bool &ok) {
+        const int at = args.indexOf(flag);
+        if (at < 0)
+            return QString();
+        if (at + 1 >= args.size() || args.at(at + 1).startsWith(QLatin1String("--"))) {
+            ok = false;
+            return QString();
+        }
+        const QString value = args.at(at + 1);
+        args.remove(at, 2);
+        return value;
+    };
+    bool ok = true;
+    const QString vdb = take(QStringLiteral("--vdb"), ok);
+    const QString abc = take(QStringLiteral("--abc"), ok);
+    const QString frames = take(QStringLiteral("--frames"), ok);
+    if (!ok || args.size() != 1 || (vdb.isEmpty() && abc.isEmpty())) {
+        print(stderr, usage);
+        return 2;
+    }
+    QString why;
+    if (!SimExport::available(&why)) {
+        print(stderr, why);
+        return 1;
+    }
+    CommandLineScene s;
+    if (!loadScene(args.at(0), s))
+        return 1;
+
+    SimExport::Options options;
+    options.vdbFolder = vdb.isEmpty() ? QString() : QFileInfo(vdb).absoluteFilePath();
+    options.abcFile = abc.isEmpty() ? QString() : QFileInfo(abc).absoluteFilePath();
+    options.firstFrame = s.scene.timeline().start;
+    options.lastFrame = s.scene.timeline().end;
+    if (!frames.isEmpty()) { // "12-48", or "12" for one frame
+        const QStringList parts = frames.split(QLatin1Char('-'));
+        bool a = false, b = true;
+        options.firstFrame = parts.value(0).toInt(&a);
+        options.lastFrame = parts.size() > 1 ? parts.value(1).toInt(&b) : options.firstFrame;
+        if (!a || !b || parts.size() > 2) {
+            print(stderr, QStringLiteral("--frames takes first-last, e.g. 1-48."));
+            return 2;
+        }
+    }
+    print(stdout, SimExport::libraries());
+    QElapsedTimer timer;
+    timer.start();
+    QStringList written, warnings;
+    QString error;
+    const bool done = SimExport::run(AppSettings::backend(), nullptr, s.scene, options,
+                                     [](int done, int count) {
+                                         print(stdout, QStringLiteral("frame %1 of %2").arg(done).arg(count));
+                                         return true;
+                                     },
+                                     &written, &error, &warnings);
+    for (const QString &w : warnings)
+        print(stderr, QStringLiteral("Warning: ") + w);
+    if (!done) {
+        print(stderr, error);
+        return 1;
+    }
+    for (const QString &file : written)
+        print(stdout, QDir::toNativeSeparators(file));
+    print(stdout, QStringLiteral("export %1 s").arg(timer.elapsed() / 1000.0, 0, 'f', 1));
     return 0;
 }

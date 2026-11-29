@@ -181,6 +181,22 @@ public:
     // simulation's own), as ranges of frames (first, last). Empty without volumes.
     QList<QPair<int, int>> cachedFrames() const;
 
+    // The fields each volume showed in the last frame, for exporting them (SimExport, VDB): the
+    // grid (box space -> world, voxels, voxel size) and its current textures, valid until the
+    // next simulate(). `density`: RGBA16F, x = smoke, y = temperature. `velocity`: RGBA16F, xyz
+    // in voxels per second along the box's axes; null when the frame came from the cache (which
+    // keeps only the densities).
+    struct ShownFields
+    {
+        EntityId volume = InvalidEntity;
+        QMatrix4x4 model; // the unit box [-0.5, 0.5]^3 -> world
+        int nx = 0, ny = 0, nz = 0;
+        float voxelSize = 0.0f;
+        QRhiTexture *density = nullptr;
+        QRhiTexture *velocity = nullptr;
+    };
+    std::vector<ShownFields> shownFields() const;
+
 private:
     enum Pass
     {

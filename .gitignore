@@ -19,5 +19,6 @@ renders/
 tools/mitsuba/.venv/
 __pycache__/
 
-# Third-party SDKs unpacked locally (Intel Open Image Denoise: third_party/oidn-<version>)
+# Third-party SDKs unpacked locally (Intel Open Image Denoise: third_party/oidn-<version>;
+# OpenVDB and Alembic from vcpkg: third_party/vcpkg-pipeline)
 third_party/

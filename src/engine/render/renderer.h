@@ -239,6 +239,9 @@ public:
     int tracedSamples() const { return m_pathTracer.samples(); }
     // Shading::Traced: the accumulation and the denoiser's guides (PathTracer).
     const PathTracer &pathTracer() const { return m_pathTracer; }
+    // The simulations as the last frame left them, for exporting them (SimExport).
+    std::vector<FluidSystem::ShownFields> fluidFields() const { return m_fluids.shownFields(); }
+    MeshPtr liquidMesh() const { return m_liquidMesher.mesh(); }
 
 private:
     struct GpuMesh

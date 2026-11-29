@@ -103,6 +103,22 @@ public:
     // waited for, nothing read back), in milliseconds; < 0 on failure. `gpuMs`: the GPU's own
     // time per frame (timestamps), < 0 where the backend doesn't report it.
     double frameMilliseconds(const Scene &scene, OrbitCamera camera, int frames, double *gpuMs = nullptr);
+    // The simulations as the last render() left them (SimExport): each fluid volume's fields
+    // read back from the GPU (velocity empty when the frame came from the fluid cache), and the
+    // traced render's liquid mesh (null outside the traced shading, or without liquid).
+    struct FluidFields
+    {
+        EntityId volume = InvalidEntity;
+        QMatrix4x4 model; // the unit box [-0.5, 0.5]^3 -> world
+        int nx = 0, ny = 0, nz = 0;
+        float voxelSize = 0.0f;
+        std::vector<float> density;  // nx * ny * nz * 2: smoke, temperature (x fastest, then y, z)
+        std::vector<float> velocity; // nx * ny * nz * 3, voxels / s along the box's axes, or empty
+    };
+    bool readFluidFields(std::vector<FluidFields> &out, QString *error);
+    MeshPtr liquidMesh() const;
+    // Something is still catching up (particles, fluids, the liquid's mesh, textures).
+    bool needsAnotherFrame() const;
     // Releases everything (also done by the destructor).
     void end();
 

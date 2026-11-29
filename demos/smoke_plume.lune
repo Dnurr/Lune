@@ -1,0 +1,204 @@
+{
+    "format": "lune-scene",
+    "version": 1,
+    "timeline": {
+        "start": 1,
+        "end": 48,
+        "fps": 24
+    },
+    "materials": [],
+    "editor": {
+        "camera": {
+            "distance": 11,
+            "pitch": 10,
+            "target": [
+                0,
+                2.5,
+                0
+            ],
+            "yaw": 30
+        },
+        "display": {
+            "exposure": 0,
+            "tonemapper": "agx"
+        },
+        "shading": {
+            "mode": "rendered",
+            "post": false,
+            "skybox": true,
+            "tracedShadows": true
+        },
+        "timeline": {
+            "frame": 48
+        }
+    },
+    "entities": [
+        {
+            "id": 1,
+            "name": "Plane",
+            "mesh": "primitive:plane",
+            "components": {
+                "Material": {
+                    "metallic": 0,
+                    "roughness": 0.6
+                },
+                "Mesh": {
+                    "color": "#8a8680",
+                    "visible": true
+                },
+                "Transform": {
+                    "position": [
+                        0,
+                        0,
+                        0
+                    ],
+                    "rotation": [
+                        0,
+                        0,
+                        0
+                    ],
+                    "scale": [
+                        20,
+                        20,
+                        20
+                    ]
+                }
+            }
+        },
+        {
+            "id": 2,
+            "name": "Environment",
+            "mesh": null,
+            "components": {
+                "Environment": {
+                    "background": true,
+                    "blur": 0,
+                    "enabled": true,
+                    "ground": "#595550",
+                    "image": "",
+                    "intensity": 1,
+                    "sky": "#95a2b3"
+                },
+                "Transform": {
+                    "position": [
+                        0,
+                        0,
+                        0
+                    ],
+                    "rotation": [
+                        0,
+                        0,
+                        0
+                    ],
+                    "scale": [
+                        1,
+                        1,
+                        1
+                    ]
+                }
+            }
+        },
+        {
+            "id": 3,
+            "name": "Sun",
+            "mesh": null,
+            "components": {
+                "Light": {
+                    "color": "#fff4e6",
+                    "enabled": true,
+                    "intensity": 3,
+                    "shadows": true,
+                    "size": 0.1,
+                    "softness": 1,
+                    "type": "directional"
+                },
+                "Transform": {
+                    "position": [
+                        0,
+                        6,
+                        0
+                    ],
+                    "rotation": [
+                        -50,
+                        40,
+                        0
+                    ],
+                    "scale": [
+                        1,
+                        1,
+                        1
+                    ]
+                }
+            }
+        },
+        {
+            "id": 4,
+            "name": "Smoke",
+            "mesh": null,
+            "components": {
+                "Fluid Volume": {
+                    "enabled": true,
+                    "grid.size": [
+                        3,
+                        5,
+                        3
+                    ],
+                    "grid.resolution": 64,
+                    "look.emission": 0.5
+                },
+                "Transform": {
+                    "position": [
+                        0.5,
+                        2.5,
+                        0
+                    ],
+                    "rotation": [
+                        0,
+                        30,
+                        0
+                    ],
+                    "scale": [
+                        1,
+                        1,
+                        1
+                    ]
+                }
+            }
+        },
+        {
+            "id": 5,
+            "name": "Fluid Source",
+            "mesh": null,
+            "components": {
+                "Fluid Source": {
+                    "enabled": true,
+                    "radius": 0.4,
+                    "density": 4,
+                    "temperature": 2,
+                    "velocity": [
+                        0.5,
+                        1.5,
+                        0
+                    ]
+                },
+                "Transform": {
+                    "position": [
+                        0.5,
+                        0.6,
+                        0
+                    ],
+                    "rotation": [
+                        0,
+                        0,
+                        0
+                    ],
+                    "scale": [
+                        1,
+                        1,
+                        1
+                    ]
+                }
+            }
+        }
+    ]
+}

@@ -24,6 +24,9 @@ int main(int argc, char *argv[]) {
     // "Lune.exe --export-mitsuba scene.lune folder": the scene for Mitsuba 3 (a path-traced reference).
     if (args.size() > 1 && args.at(1) == QLatin1String("--export-mitsuba"))
         return exportMitsubaFromCommandLine(args.mid(2));
+    // "Lune.exe --export-sim scene.lune --vdb folder --abc file.abc": the simulations for Houdini, Blender.
+    if (args.size() > 1 && args.at(1) == QLatin1String("--export-sim"))
+        return exportSimulationFromCommandLine(args.mid(2));
 
     // Dark gray palette with a navy accent.
     // Surfaces are neutral grays (no hue); only the accent roles are blue/navy.

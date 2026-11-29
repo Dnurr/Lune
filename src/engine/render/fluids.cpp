@@ -650,6 +650,27 @@ quint64 FluidSystem::cacheBytes() const
     return bytes;
 }
 
+std::vector<FluidSystem::ShownFields> FluidSystem::shownFields() const
+{
+    std::vector<ShownFields> out;
+    for (const auto &[id, v] : m_volumes) {
+        if (!v.seen || !v.divergence)
+            continue;
+        ShownFields f;
+        f.volume = id;
+        f.model = v.model;
+        f.nx = v.nx;
+        f.ny = v.ny;
+        f.nz = v.nz;
+        f.voxelSize = v.voxelSize;
+        f.density = v.shown ? v.unpacked.get() : v.density[size_t(v.d)].get();
+        f.velocity = v.shown ? nullptr : v.velocity[size_t(v.v)].get();
+        if (f.density)
+            out.push_back(f);
+    }
+    return out;
+}
+
 QList<QPair<int, int>> FluidSystem::cachedFrames() const
 {
     // Steps every volume has: step 0 (cleared fields), its simulation's, its cached frames.
