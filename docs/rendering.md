@@ -1348,6 +1348,40 @@ Times: Lune's is the GPU time of one frame. Mitsuba's is wall time after its ker
 compiled, for every render the reference needs (hybrid: three). In banded renders this
 includes about 0.2 s of overhead per band, which is why its curve then starts at about 3 s.
 
+## Comparison with Houdini
+
+Lune's traced render against Karma, on a scene exported with the simulation export (VDB, and
+the Alembic for the camera and the meshes). Samples mean different work in two renderers (a
+Lune sample is one path per pixel, Karma adds light and volume samples to each pixel sample;
+a denoiser changes everything again), so they aren't compared: the time to reach the same
+quality is. `tools/compare_houdini.py` answers two questions, separately:
+
+1. **The same image?** Each renderer's converged reference (many samples, no denoise, linear)
+   and their difference. Until they match, a speed comparison compares different pictures.
+2. **Who gets there first?** Each renderer at increasing samples, timed, its error (relative
+   MSE) against its *own* reference: its noise, whatever small look difference 1 leaves. One
+   curve of error over time each; at a chosen error (clean to the eye), read off the times.
+
+```
+tools\mitsuba\.venv\Scripts\python tools\compare_houdini.py demos\liquid_vortex.lune --karma renders\karma
+```
+
+Lune is rendered by the script (`Lune.exe --render out.pfm --samples N --size 1280x720`, the
+traced times printed as `traced_sampling_ms` and `traced_denoise_ms`; its renders are kept in
+`lune/` and reused). Karma's go into the `--karma` folder: `reference.exr`, the series under any
+names, and `times.json` with each file's samples and seconds. Raw (no denoiser on either side)
+is the fairest test of the integrators; `--denoise` compares the denoised pipelines (Karma's
+OIDN on too). Outputs: `references.png` (both references and their difference),
+`error_vs_time.png`, `report.json`.
+
+**Setting Karma up like Lune** (Solaris, Houdini 22): the VDB through a SOP Import; a Karma
+Pyro material with Density Scale = the volume's `look.density`, the scattering color =
+`look.color` in linear, the phase = `look.anisotropy`, fire off without emission; the camera
+and meshes from the Alembic (Sublayer or Reference); the environment as a Dome Light with the
+`environment.hdr` that `--export-mitsuba` writes; Karma Render Settings with the same
+resolution (Apprentice renders 1280 x 720 at most), **Volume Limit** raised (its default, 0,
+is single scattering: Lune's paths scatter up to 8 times), the denoiser off for a raw series.
+
 ## Glass panels
 
 Every direct child widget of the viewport with the dynamic property `glass = true` (the

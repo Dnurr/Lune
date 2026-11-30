@@ -16,7 +16,10 @@
 // A .pfm file gets the linear radiance instead (float, no exposure, tonemapping or effects:
 // for comparisons with a path tracer), and stdout gets "frame_ms <ms>", the average time of a
 // frame (30 frames, each waited for), and "gpu_ms <ms>", the GPU's part (where the backend has
-// timestamps).
+// timestamps). Traced (--samples, or a scene saved in Traced): "traced_samples",
+// "traced_sampling_ms" (the samples, GPU waited for) and "traced_denoise_ms" (when denoised;
+// the first denoise of a process also starts OIDN's device) instead (tools/compare_houdini.py).
+// --size WxH renders at that size instead of the Render Settings'.
 //
 // `args`: what follows "--render". Returns the process exit code (0: written).
 int renderFromCommandLine(const QStringList &args);

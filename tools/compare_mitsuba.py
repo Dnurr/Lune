@@ -305,8 +305,9 @@ def main():
     lune_pfm = os.path.join(out, 'lune.pfm')
     stdout = run_lune(args.lune, ['--render', scene_path, lune_pfm], 'render the scene')
     times = {l.split()[0]: float(l.split()[1]) for l in stdout.splitlines() if l.endswith(tuple('0123456789'))
-             and l.split()[0] in ('frame_ms', 'gpu_ms')}
-    frame_ms = times['frame_ms']
+             and l.split()[0] in ('frame_ms', 'gpu_ms', 'traced_sampling_ms', 'traced_denoise_ms')}
+    # A scene saved in Traced reports its image's times instead of a frame's.
+    frame_ms = times.get('frame_ms', times.get('traced_sampling_ms', 0.0) + times.get('traced_denoise_ms', 0.0))
     lune_ms = times.get('gpu_ms', frame_ms)  # the GPU's time when the backend reports it
     lune = read_pfm(lune_pfm)
     print(f'  frame: {frame_ms:.3f} ms, GPU {times.get("gpu_ms", float("nan")):.3f} ms')

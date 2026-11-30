@@ -107,6 +107,19 @@ int renderFromCommandLine(const QStringList &arguments)
         }
         args.remove(samplesAt, 2);
     }
+    // --size WxH: the image's size instead of the Render Settings' (comparisons with another
+    // renderer at its resolution).
+    QSize sizeOverride;
+    const int sizeAt = args.indexOf(QStringLiteral("--size"));
+    if (sizeAt >= 0) {
+        const QStringList wh = sizeAt + 1 < args.size() ? args.at(sizeAt + 1).split(QLatin1Char('x')) : QStringList();
+        sizeOverride = wh.size() == 2 ? QSize(wh[0].toInt(), wh[1].toInt()) : QSize();
+        if (sizeOverride.width() <= 0 || sizeOverride.height() <= 0) {
+            print(stderr, QStringLiteral("--size takes WIDTHxHEIGHT, e.g. 1280x720."));
+            return 2;
+        }
+        args.remove(sizeAt, 2);
+    }
     // --exact: the traced render without its noise options (clamp, glossy filter), for comparisons.
     const bool exact = args.removeAll(QStringLiteral("--exact")) > 0;
     // --no-denoise: the traced image as accumulated (--exact implies it).
@@ -121,7 +134,7 @@ int renderFromCommandLine(const QStringList &arguments)
         qputenv("LUNE_SOFTWARE_RAYS", "1");
     if (args.isEmpty() || args.size() > 2) {
         print(stderr, QStringLiteral("Usage: Lune --render scene.lune [image.png | image.pfm] [--samples N] [--exact] "
-                                     "[--no-denoise] [--no-photons] [--timings] [--software-rays]"));
+                                     "[--no-denoise] [--no-photons] [--size WxH] [--timings] [--software-rays]"));
         return 2;
     }
     CommandLineScene s;
@@ -149,7 +162,7 @@ int renderFromCommandLine(const QStringList &arguments)
 
     const QJsonObject display = s.state["display"].toObject();
     const QJsonObject shading = s.state["shading"].toObject();
-    const QSize size = s.settings.imageSize(QSize(1920, 1080));
+    const QSize size = sizeOverride.isValid() ? sizeOverride : s.settings.imageSize(QSize(1920, 1080));
     const float seconds = float(s.scene.timeline().seconds(s.frame));
 
     QString out;
@@ -181,14 +194,25 @@ int renderFromCommandLine(const QStringList &arguments)
         }
         for (const QString &w : session.warnings())
             print(stderr, QStringLiteral("Warning: ") + w);
-        session.frameMilliseconds(s.scene, s.camera, 5); // warm-up
-        double gpuMs = -1.0;
-        const double ms = session.frameMilliseconds(s.scene, s.camera, 30, &gpuMs);
         if (!savePfm(image, out)) {
             print(stderr, QStringLiteral("Can't write ") + QDir::toNativeSeparators(out));
             return 1;
         }
         print(stdout, QDir::toNativeSeparators(out));
+        if (view.shading == Shading::Traced) {
+            // The traced image's own times (not a frame loop): the samples (GPU, waited for)
+            // and the denoise; the device and the simulation's catch-up aren't in them.
+            const ImageRenderSession::Timings t = session.timings();
+            print(stdout, QStringLiteral("traced_samples %1").arg(t.samples));
+            print(stdout, QStringLiteral("traced_sampling_ms %1").arg(t.sampling, 0, 'f', 3));
+            if (t.denoiseFilter >= 0.0)
+                print(stdout, QStringLiteral("traced_denoise_ms %1")
+                                  .arg(qMax(0.0, t.denoiseReadback) + t.denoiseFilter + qMax(0.0, t.denoiseUpload), 0, 'f', 3));
+            return 0;
+        }
+        session.frameMilliseconds(s.scene, s.camera, 5); // warm-up
+        double gpuMs = -1.0;
+        const double ms = session.frameMilliseconds(s.scene, s.camera, 30, &gpuMs);
         print(stdout, QStringLiteral("frame_ms %1").arg(ms, 0, 'f', 3));
         if (gpuMs >= 0.0)
             print(stdout, QStringLiteral("gpu_ms %1").arg(gpuMs, 0, 'f', 3));
