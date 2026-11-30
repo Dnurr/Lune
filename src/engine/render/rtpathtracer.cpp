@@ -563,6 +563,12 @@ void RtPathTracer::Impl::toLayout(VkCommandBuffer cb, QRhiTexture *t, VkImageLay
                              0, nullptr, 1, &ib);
     t->setNativeLayout(int(layout));
 }
+#else
+// Without the Vulkan SDK there's nothing to hold, but the unique_ptr's deleter (in the
+// destructor below) still needs a complete type.
+struct RtPathTracer::Impl
+{
+};
 #endif // LUNE_VULKAN_RT
 
 RtPathTracer::RtPathTracer() = default;
