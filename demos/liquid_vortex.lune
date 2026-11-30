@@ -31,17 +31,17 @@
             "tracedPhotonRadius": 0,
             "tracedPhotons": 262144,
             "tracedSamples": 64,
-            "viewportSize": true,
+            "viewportSize": false,
             "width": 1920
         },
         "shading": {
             "mode": "traced",
             "post": true,
-            "skybox": true,
+            "skybox": false,
             "tracedShadows": true
         },
         "timeline": {
-            "frame": 480
+            "frame": 251
         }
     },
     "entities": [
@@ -486,7 +486,7 @@
         {
             "components": {
                 "Fluid Volume": {
-                    "detail.amount": 1.5,
+                    "detail.amount": 0,
                     "detail.period": 48,
                     "detail.scale": 0.1,
                     "enabled": true,
