@@ -1,0 +1,330 @@
+<title>Dentro Lune</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700&family=Source+Sans+3:ital,wght@0,400;0,600;1,400&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one reading column (~70ch) with wide figures; sections follow the path of a frame,
+   from the editor down to the GPU, then the benchmark and the questions it raises. */
+:root {
+  --bg: #f3f4f8;
+  --surface: #ffffff;
+  --ink: #161a2b;
+  --muted: #5a6078;
+  --line: #d9dce8;
+  --accent: #4b55c8;
+  --lune: #d4553f;
+  --karma: #2f7fb8;
+  --code-bg: #e9ebf3;
+  --good: #2e8a5a;
+  --warn: #b7791f;
+  --display: "Sora", "Segoe UI", system-ui, sans-serif;
+  --body: "Source Sans 3", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1220; --surface: #171b2e; --ink: #e6e8f2; --muted: #9aa0ba; --line: #2b3150;
+    --accent: #8f97ff; --lune: #ff8a73; --karma: #6cb6ec; --code-bg: #20263f;
+    --good: #5fc48e; --warn: #e3b25a; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1220; --surface: #171b2e; --ink: #e6e8f2; --muted: #9aa0ba; --line: #2b3150;
+  --accent: #8f97ff; --lune: #ff8a73; --karma: #6cb6ec; --code-bg: #20263f;
+  --good: #5fc48e; --warn: #e3b25a; color-scheme: dark;
+}
+body {
+  background: var(--bg); color: var(--ink);
+  font: 400 1.0625rem/1.65 var(--body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 0 4rem;
+}
+.wrap { max-width: 46rem; margin: 0 auto; display: flex; flex-direction: column; gap: 3.25rem; }
+header { padding-top: 3rem; display: flex; flex-direction: column; gap: .75rem; }
+.eyebrow { font: 500 .78rem/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+h1 { font: 700 clamp(2.1rem, 6vw, 3rem)/1.1 var(--display); margin: 0; text-wrap: balance; letter-spacing: -.01em; }
+h2 { font: 600 1.55rem/1.25 var(--display); margin: 0 0 .25rem; text-wrap: balance; }
+h3 { font: 600 1.1rem/1.35 var(--display); margin: 1.4rem 0 .2rem; }
+p { margin: .55rem 0; }
+.lede { font-size: 1.2rem; color: var(--muted); max-width: 40rem; }
+section { display: flex; flex-direction: column; gap: .35rem; min-width: 0; }
+code { font: 400 .88em var(--mono); background: var(--code-bg); padding: .08em .35em; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+ul, ol { margin: .4rem 0; padding-left: 1.3rem; display: flex; flex-direction: column; gap: .3rem; }
+strong { font-weight: 600; }
+.who { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1rem; margin-top: .6rem; }
+.who div { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.1rem; min-width: 0; }
+.who h3 { margin-top: 0; }
+.tag { font: 500 .72rem/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; padding: .3em .55em; border-radius: 999px; border: 1px solid currentColor; display: inline-block; vertical-align: .15em; margin-left: .35rem; }
+.tag.m { color: var(--good); }
+.tag.p { color: var(--warn); }
+.table-scroll { overflow-x: auto; margin: .6rem 0; }
+table { border-collapse: collapse; width: 100%; font-size: .95rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: .5rem .7rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font: 600 .8rem/1.3 var(--mono); letter-spacing: .03em; color: var(--muted); text-transform: uppercase; }
+td.n, th.n { text-align: right; white-space: nowrap; }
+figure { margin: .8rem 0; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 1rem; min-width: 0; }
+figcaption { font-size: .9rem; color: var(--muted); margin-top: .5rem; }
+.chart-scroll { overflow-x: auto; }
+svg text { font-family: var(--mono); }
+.formula { font: 500 1rem/1.5 var(--mono); background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--accent); padding: .8rem 1rem; border-radius: 6px; overflow-x: auto; }
+.pipeline { display: grid; gap: .6rem; margin-top: .6rem; }
+.stage { display: grid; grid-template-columns: 9.5rem 1fr; gap: .9rem; align-items: start; padding: .75rem 0; border-top: 1px solid var(--line); }
+.stage:first-child { border-top: 0; }
+.stage b { font: 600 .95rem/1.3 var(--display); }
+.stage span { color: var(--muted); font-size: .97rem; }
+@media (max-width: 560px) { .stage { grid-template-columns: 1fr; gap: .2rem; } }
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: .75rem 1rem; }
+details + details { margin-top: .6rem; }
+summary { cursor: pointer; font: 600 1rem/1.4 var(--display); }
+summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+details p { margin: .6rem 0 .2rem; }
+dl { display: grid; grid-template-columns: minmax(9rem, max-content) 1fr; gap: .55rem 1.2rem; margin: .6rem 0; }
+dt { font: 600 .95rem/1.5 var(--display); }
+dd { margin: 0; color: var(--ink); min-width: 0; }
+@media (max-width: 560px) { dl { grid-template-columns: 1fr; } dd { margin-bottom: .5rem; } }
+.note { font-size: .93rem; color: var(--muted); }
+pre.mermaid { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 1rem; overflow-x: auto; }
+footer { color: var(--muted); font-size: .9rem; border-top: 1px solid var(--line); padding-top: 1.2rem; }
+</style>
+
+<div class="wrap">
+
+<header>
+  <span class="eyebrow">Lune · renderer VFX · Qt 6.8 + QRhi</span>
+  <h1>Dentro Lune</h1>
+  <p class="lede">Come è fatto il software intorno alla tua fisica, cosa succede in un frame, e perché nel confronto con Karma XPU Lune arriva allo stesso rumore da 5 a 17 volte prima, sulla stessa GPU.</p>
+</header>
+
+<section>
+  <h2>Chi ha scritto cosa</h2>
+  <p>Lune è diviso in due parti con confini precisi. Saperli dire bene è la base per rispondere a qualunque domanda.</p>
+  <div class="who">
+    <div>
+      <h3>Tu: la fisica</h3>
+      <ul>
+        <li>I materiali: BRDF, vetro, assorbimento, dispersione.</li>
+        <li>L'integratore del path tracer: <code>radiance()</code>, NEE, MIS, roulette russa.</li>
+        <li>Il fumo nel path tracer: delta tracking, ombre, detail.</li>
+        <li>I fluidi e i liquidi: le equazioni che muovono i campi.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>L'infrastruttura</h3>
+      <ul>
+        <li>Editor, scena, salvataggio, undo.</li>
+        <li>Il motore di rendering: passaggi, buffer, binding, BVH, RT cores.</li>
+        <li>I lookup che la tua fisica chiama: campi, majoranti, numeri casuali.</li>
+        <li>Export VDB/Alembic, denoiser, strumenti di confronto.</li>
+      </ul>
+    </div>
+  </div>
+  <p class="note">Nel codice lo trovi scritto: le sezioni degli shader sono marcate <code>(Author)</code> o <code>(Claude)</code>.</p>
+</section>
+
+<section>
+  <h2>L'architettura in tre livelli</h2>
+  <p>Ogni livello dipende solo da quelli sotto. Il motore non conosce l'editor: per questo lo stesso codice gira nell'interfaccia, nei test e da riga di comando (<code>Lune --render</code>).</p>
+<pre class="mermaid">
+flowchart TB
+    app["Lune.exe · frontend<br/>finestra, pannelli, viewport, palette"]
+    core["lune_editor_core<br/>selezione, comandi di undo, gizmo"]
+    engine["lune_engine<br/>scena, file, rendering, simulazioni"]
+    pipe["lune_pipeline.dll<br/>OpenVDB + Alembic, caricata solo per l'export"]
+    qt["Qt 6 · QRhi<br/>Direct3D 11/12, Vulkan, OpenGL"]
+    app --> core --> engine --> qt
+    engine -.-> pipe
+</pre>
+  <h3>La scena</h3>
+  <p>La scena è una lista di entità. Ognuna ha una trasformazione e dei <strong>componenti</strong> (Material, Fluid Volume, Camera, Environment...) descritti da proprietà tipizzate. Da quella descrizione nascono automaticamente l'Inspector, l'undo e il formato del file: un componente nuovo non richiede codice in nessuno dei tre.</p>
+  <h3>Ogni modifica passa da un comando</h3>
+  <p>I pannelli non toccano mai la scena. Chiedono un comando all'undo stack; il comando cambia la scena; la scena emette un segnale e tutte le viste si aggiornano. Una sola fonte di verità e un solo modo per cambiarla.</p>
+  <h3>QRhi</h3>
+  <p>Il layer di Qt che astrae le API grafiche. Lune scrive gli shader una volta (GLSL compilato in SPIR-V, HLSL e GLSL) e gira su tutti i backend. Dove QRhi non arriva, cioè le ray query di Vulkan per gli RT cores, Lune crea il device Vulkan da sé e lo passa a Qt.</p>
+</section>
+
+<section>
+  <h2>Due livelli di rendering</h2>
+  <p>Lune ha due modi di disegnare la stessa scena. Il primo serve a lavorare, il secondo a produrre l'immagine finale.</p>
+  <div class="pipeline">
+    <div class="stage"><b>Rendered</b><span>Rasterizzazione in tempo reale: shadow map, illuminazione dall'ambiente (IBL), rifrazione dello schermo, mappe delle caustiche, particelle, post-processing (DOF, bloom, tone mapping). Un frame in pochi millisecondi, con approssimazioni.</span></div>
+    <div class="stage"><b>Traced</b><span>Path tracing progressivo: un campione per pixel per dispatch, sommato in un'immagine di accumulo. Fisicamente corretto, converge col tempo. È quello che abbiamo confrontato con Karma e Mitsuba.</span></div>
+  </div>
+  <h3>Cosa succede in un campione del Traced</h3>
+  <ol>
+    <li><strong>Il raggio dalla camera:</strong> <code>main()</code> in <code>path_trace.comp</code> sceglie un punto del pixel (i primi due numeri della sequenza di Sobol) e costruisce il raggio.</li>
+    <li><strong>La tua fisica:</strong> <code>radiance()</code> segue il cammino fino a 8 rimbalzi: intersezione con le superfici, attraversamento del fumo, luci dirette, campionamento del materiale.</li>
+    <li><strong>Le intersezioni:</strong> sugli RT cores della GPU con le ray query di Vulkan; altrimenti con una BVH percorsa in un compute shader. Le due strade danno la stessa immagine.</li>
+    <li><strong>L'accumulo:</strong> il risultato si somma all'immagine RGBA32F; il pixel mostrato è la media. Per le immagini finali, alla fine passa il denoiser (Intel OIDN, guidato da albedo e normali).</li>
+  </ol>
+  <h3>Il fumo, dal lato dei dati</h3>
+  <ul>
+    <li>I campi sono <strong>texture 3D dense</strong> sulla GPU: il filtro trilineare lo fa l'hardware delle texture, senza codice.</li>
+    <li>Il delta tracking ha bisogno di un <strong>majorante</strong>, la densità massima lungo il raggio. Lune lo calcola sulla GPU per celle di 8³ voxel: un raggio che passa nel fumo leggero non paga la densità del punto più denso. Al frame 60 del vortice il tempo è sceso da 1270 a 154 ms per frame.</li>
+    <li>Il detail aggiunge un rumore in moltiplicazione; il suo limite massimo è già incluso nel majorante, così il tracking resta corretto.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Le simulazioni</h2>
+  <dl>
+    <dt>Particelle</dt><dd>Un grafo di nodi (come i VOP di Houdini) compilato in un compute shader. Ogni frame della timeline è la simulazione dopo k passi da zero: rifare un frame è deterministico.</dd>
+    <dt>Liquidi</dt><dd>Il nodo To Liquid trasforma le particelle in una superficie continua che indossa un materiale della scena (acqua, vetro, con rifrazione e dispersione). Il moto è quello del grafo, non ancora di un solver.</dd>
+    <dt>Fluidi</dt><dd>Gas su griglia 3D: sorgenti, advezione, forze, divergenza, pressione (iterazioni di Jacobi), proiezione. Tutto in compute shader su texture 3D che si scambiano a ogni passo.</dd>
+    <dt>Export</dt><dd>VDB per frame (densità, temperatura, velocità) e Alembic con camera, liquido e mesh: quello che hai usato per portare la scena in Houdini.</dd>
+  </dl>
+</section>
+
+<section>
+  <h2>Perché Lune è più veloce di Karma</h2>
+  <p>Prima i numeri, poi le cause. Frame 251 di <code>liquid_vortex</code>, 1280×720, stessa RTX 4070 SUPER, nessun denoiser. Ogni motore misura il suo errore contro il proprio riferimento convergente, così si confronta il rumore e non la piccola differenza di aspetto rimasta.</p>
+
+  <figure>
+    <div class="chart-scroll"><svg id="chart" viewBox="0 0 640 380" width="100%" role="img" aria-label="Errore relativo nel tempo, Lune contro Karma, scala logaritmica"></svg></div>
+    <figcaption>Errore (relative MSE) e tempo di render, entrambi in scala logaritmica. I numeri accanto ai punti sono i campioni per pixel. Più in basso a sinistra è meglio.</figcaption>
+  </figure>
+
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Qualità di Karma</th><th class="n">Karma</th><th class="n">Lune, stesso errore</th><th class="n">Lune è più veloce</th></tr></thead>
+      <tbody>
+        <tr><td>16 campioni</td><td class="n">1,20 s</td><td class="n">≈ 0,07 s</td><td class="n">≈ 17×</td></tr>
+        <tr><td>32 campioni</td><td class="n">1,74 s</td><td class="n">≈ 0,18 s</td><td class="n">≈ 10×</td></tr>
+        <tr><td>64 campioni</td><td class="n">2,61 s</td><td class="n">≈ 0,41 s</td><td class="n">≈ 6×</td></tr>
+        <tr><td>128 campioni</td><td class="n">4,77 s</td><td class="n">≈ 0,88 s</td><td class="n">≈ 5×</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Scomporre il tempo</h3>
+  <p>Il tempo di un render progressivo si scompone in tre fattori. Il confronto si spiega guardandoli uno per uno.</p>
+  <div class="formula">tempo per un dato errore = costo fisso + campioni necessari × costo di un campione</div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Fattore</th><th class="n">Karma XPU</th><th class="n">Lune</th><th>Effetto</th></tr></thead>
+      <tbody>
+        <tr><td>Costo fisso, dentro il tempo di render</td><td class="n">≈ 0,68 s</td><td class="n">≈ 0</td><td>Domina a pochi campioni: da qui il 17×</td></tr>
+        <tr><td>Costo di un campione (1280×720)</td><td class="n">31,6 ms</td><td class="n">1,0 ms</td><td>Lune ≈ 30× più economico</td></tr>
+        <tr><td>Rumore di un campione (a 64)</td><td class="n">8,2·10⁻⁵</td><td class="n">6,8·10⁻⁴</td><td>Karma ≈ 8× meno rumoroso</td></tr>
+        <tr><td>Raggi per pixel e campione</td><td class="n">3,4</td><td class="n">—</td><td>0,8 camera, 0,8 indiretti, 1,8 ombre</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Il risultato netto: un campione di Lune costa 30 volte meno ed è 8 volte più rumoroso. A molti campioni resta circa 30 ÷ 8 ≈ <strong>4-5× a favore di Lune</strong>. A pochi campioni pesa il costo fisso di Karma, e il vantaggio sale a 17×.</p>
+  <p class="note">Il costo fisso e il costo per campione di Karma vengono da una retta sui tempi da 16 a 128 campioni; i raggi dalle statistiche che husk scrive nell'EXR. Esclusi da tutto: il caricamento della scena di Karma (≈ 1,5 s) e il tempo al primo pixel (≈ 2 s), e per Lune l'avvio e la simulazione.</p>
+
+  <h3>Le cause</h3>
+  <p>Ogni causa è marcata: <span class="tag m">misurato</span> quando l'abbiamo misurata, <span class="tag p">probabile</span> quando è una spiegazione ragionevole ma non isolata con un esperimento.</p>
+
+  <details open>
+    <summary>1. Lune è specializzato, Karma è generale <span class="tag p">probabile</span></summary>
+    <p>Lo shader di Lune sa esattamente che cosa c'è nella scena: un numero piccolo di materiali fissi, al massimo 4 volumi, un ambiente. È un solo kernel compilato per questo. Karma deve gestire qualunque scena USD: shader MaterialX compilati da reti arbitrarie, light tree, AOV e light path expression (qui <code>C.*[LO]</code>), filtro del pixel gaussiano, oracolo della convergenza, un device CPU accanto a quello GPU, aggiornamenti progressivi verso MPlay. Ognuna di queste cose costa un po' a ogni campione, anche quando la scena non la usa.</p>
+  </details>
+  <details>
+    <summary>2. Il fumo come texture densa <span class="tag p">probabile</span> <span class="tag m">majorante misurato</span></summary>
+    <p>Lune legge la densità da texture 3D dense: un accesso, filtrato in hardware. Karma legge un VDB sparso (in XPU, una struttura ad albero sulla GPU): ogni lettura percorre l'albero. Il formato sparso è giusto per volumi enormi e quasi vuoti; per una griglia di 256³ che sta in memoria, quello denso è più veloce. In più, la griglia dei majoranti di Lune evita le collisioni fittizie nelle zone leggere: lì l'effetto è misurato (8× sul tempo del frame).</p>
+  </details>
+  <details>
+    <summary>3. Karma campiona sempre la luce dell'ambiente <span class="tag m">misurato</span></summary>
+    <p>Karma traccia 1,8 raggi d'ombra per campione per cercare la Dome Light: è la next event estimation, sempre accesa. Lune campiona l'ambiente solo tramite il materiale (il rimbalzo che esce dalla scena raccoglie il cielo). Con un cielo morbido come questo gradiente, il campionamento del materiale basta, e i raggi d'ombra di Karma sono lavoro in più che serve poco. È anche una ragione per cui ogni campione di Karma è meno rumoroso: fa più lavoro.</p>
+  </details>
+  <details>
+    <summary>4. La sequenza di Sobol <span class="tag m">misurato</span></summary>
+    <p>Sia Lune sia Karma usano numeri a bassa discrepanza invece di numeri casuali puri. In Lune li ha introdotti l'ultimo commit: a parità di campioni l'errore è sceso di circa 10 volte, al costo di un campione più caro del 25%. Prima di questo, Karma vinceva sulle immagini pulite: era proprio questa la differenza.</p>
+  </details>
+
+  <h3>I limiti dell'affermazione</h3>
+  <ul>
+    <li><strong>Una scena sola, nel terreno di Lune:</strong> fumo, un piano e un cielo morbido. Con un HDR che ha un sole, il campionamento solo dal materiale di Lune diventerebbe rumoroso, e Karma recupererebbe.</li>
+    <li><strong>Le immagini non sono identiche al 100%:</strong> il terreno di Karma è circa il 16% più scuro, il fumo il 6-13%. Il colore del materiale del piano o il numero di rimbalzi in Karma possono spiegarlo; non cambia il confronto sul rumore, ma va detto.</li>
+    <li><strong>Lune aveva il clamp a 10</strong> (Karma il suo color limit a 20): con questa luce interviene raramente, ma per un confronto rigoroso si rifà con <code>--exact</code>.</li>
+    <li><strong>Senza denoiser:</strong> è il confronto più pulito tra i due path tracer. Con il denoiser acceso su entrambi i numeri cambierebbero, ed è il confronto più vicino all'uso reale.</li>
+    <li><strong>Karma fa molte più cose:</strong> scene di produzione, USD, shader arbitrari, render farm. Lune non lo sostituisce: è più veloce nelle scene per cui è costruito.</li>
+  </ul>
+  <p>Una frase che regge: <em>"Nelle scene per cui è costruito, su questo frame di fumo, Lune raggiunge lo stesso rumore di Karma XPU da 5 a 17 volte più in fretta sulla stessa GPU, perché è specializzato: fa meno lavoro generico per campione e legge il fumo da texture dense con majoranti per celle."</em></p>
+</section>
+
+<section>
+  <h2>Domande che ti possono fare</h2>
+  <details>
+    <summary>"Come sai che le due immagini sono la stessa scena?"</summary>
+    <p>Lo script <code>tools/compare_houdini.py</code> confronta prima i due riferimenti convergenti, Lune a 4096 campioni e Karma a 1024 con il campionamento adattivo spento, e mostra la loro differenza. Abbiamo allineato camera (dall'Alembic), materiale del fumo (colore lineare, densità 15), ambiente (lo stesso HDR) e sfondo. Restano le differenze di luminosità del 6-16% descritte sopra.</p>
+  </details>
+  <details>
+    <summary>"Perché non confronti i campioni?"</summary>
+    <p>Perché un campione di Karma e uno di Lune fanno lavoro diverso: Karma traccia 3,4 raggi per campione, con raggi d'ombra in più. Si confronta il tempo per arrivare allo stesso errore.</p>
+  </details>
+  <details>
+    <summary>"Come misuri l'errore?"</summary>
+    <p>Con il relative MSE: la differenza al quadrato dal riferimento del proprio motore, divisa per il quadrato del riferimento più 0,01, media sui pixel. Esclude lo 0,1% di pixel peggiori e l'angolo col logo di Houdini Apprentice. Relativo significa che non dipende dalla luminosità assoluta.</p>
+  </details>
+  <details>
+    <summary>"Che cosa ha di speciale il path tracer di Lune?"</summary>
+    <p>Gira sugli RT cores con le ray query di Vulkan anche se l'editor usa Direct3D; legge il fumo direttamente dalla simulazione senza esportarlo; usa una griglia di majoranti calcolata sulla GPU a ogni cambio dei campi; ha caustiche a fotoni e dispersione spettrale; è progressivo nel viewport e denoisato con OIDN.</p>
+  </details>
+  <details>
+    <summary>"Dove perderebbe Lune?"</summary>
+    <p>Con luci dall'ambiente concentrate (un sole nell'HDR) senza importance sampling dell'ambiente; con scene enormi che non stanno in texture dense; con tutto ciò che richiede la generalità di USD e MaterialX. Sono anche le direzioni naturali per migliorarlo.</p>
+  </details>
+</section>
+
+<section>
+  <h2>Glossario</h2>
+  <dl>
+    <dt>Delta tracking</dt><dd>Attraversare un volume a passi casuali calcolati sul majorante; a ogni passo si decide se l'urto è vero (scattering) o fittizio (si prosegue). Corretto senza discretizzare il raggio.</dd>
+    <dt>Majorante</dt><dd>Un limite superiore della densità. Più è vicino alla densità vera, meno urti fittizi si calcolano.</dd>
+    <dt>NEE</dt><dd>Next event estimation: a ogni rimbalzo si traccia un raggio verso una luce per la sua luce diretta.</dd>
+    <dt>MIS</dt><dd>Multiple importance sampling: combina due modi di trovare la stessa luce (verso la luce e dal materiale) pesandoli, per ridurre il rumore.</dd>
+    <dt>Sobol, Owen</dt><dd>Una sequenza a bassa discrepanza: i campioni coprono lo spazio in modo uniforme. Lo scrambling di Owen la rende diversa per ogni pixel senza perdere questa proprietà.</dd>
+    <dt>Campionamento adattivo</dt><dd>Smettere di campionare i pixel già puliti. In Karma è il Noise Level: per questo i primi riferimenti usavano solo 52 dei 1024 campioni richiesti.</dd>
+    <dt>QRhi</dt><dd>L'astrazione di Qt sulle API grafiche: un solo codice per Direct3D, Vulkan e OpenGL.</dd>
+    <dt>OIDN</dt><dd>Intel Open Image Denoise: una rete neurale che toglie il rumore, guidata dalle immagini di albedo e normali.</dd>
+  </dl>
+</section>
+
+<footer>
+  Dati: <code>demos/compare_houdini/liquid_vortex/report.json</code>, metadati degli EXR di Karma 22.0.406 (XPU, OptiX). Documentazione completa: <code>docs/architecture.md</code>, <code>docs/rendering.md</code>, <code>docs/materials.md</code>.
+</footer>
+
+</div>
+
+<script>
+(function () {
+  var lune = [[16,0.0087,0.00429],[32,0.0253,0.00157],[64,0.0579,0.000679],[128,0.126,0.000297],[256,0.2563,0.000139],[512,0.5183,6.32e-5],[1024,1.0428,2.7e-5],[2048,2.0996,8.93e-6]];
+  var karma = [[16,1.2035,0.000559],[32,1.744,0.000206],[64,2.612,8.22e-5],[128,4.7669,3.33e-5],[256,15.5314,1.46e-5]];
+  var svg = document.getElementById('chart'), NS = 'http://www.w3.org/2000/svg';
+  var L = 70, R = 620, T = 20, B = 330;
+  var x0 = Math.log10(0.005), x1 = Math.log10(20), y0 = Math.log10(5e-6), y1 = Math.log10(1e-2);
+  function X(s) { return L + (Math.log10(s) - x0) / (x1 - x0) * (R - L); }
+  function Y(e) { return B - (Math.log10(e) - y0) / (y1 - y0) * (B - T); }
+  function el(name, attrs, text) {
+    var n = document.createElementNS(NS, name);
+    for (var k in attrs) n.setAttribute(k, attrs[k]);
+    if (text != null) n.textContent = text;
+    svg.appendChild(n); return n;
+  }
+  var xt = [0.01, 0.1, 1, 10], xl = ['0,01 s', '0,1 s', '1 s', '10 s'];
+  xt.forEach(function (v, i) {
+    el('line', { x1: X(v), x2: X(v), y1: T, y2: B, stroke: 'var(--line)', 'stroke-width': 1 });
+    el('text', { x: X(v), y: B + 18, 'text-anchor': 'middle', 'font-size': 11, fill: 'var(--muted)' }, xl[i]);
+  });
+  var yt = [1e-5, 1e-4, 1e-3, 1e-2], yl = ['10⁻⁵', '10⁻⁴', '10⁻³', '10⁻²'];
+  yt.forEach(function (v, i) {
+    el('line', { x1: L, x2: R, y1: Y(v), y2: Y(v), stroke: 'var(--line)', 'stroke-width': 1 });
+    el('text', { x: L - 8, y: Y(v) + 4, 'text-anchor': 'end', 'font-size': 11, fill: 'var(--muted)' }, yl[i]);
+  });
+  el('text', { x: (L + R) / 2, y: B + 40, 'text-anchor': 'middle', 'font-size': 11, fill: 'var(--muted)' }, 'tempo di render');
+  el('text', { x: 16, y: (T + B) / 2, 'text-anchor': 'middle', 'font-size': 11, fill: 'var(--muted)', transform: 'rotate(-90 16 ' + (T + B) / 2 + ')' }, 'errore (relMSE)');
+  function series(data, color, name, lx, ly) {
+    el('polyline', { points: data.map(function (d) { return X(d[1]) + ',' + Y(d[2]); }).join(' '), fill: 'none', stroke: color, 'stroke-width': 2 });
+    data.forEach(function (d) {
+      el('circle', { cx: X(d[1]), cy: Y(d[2]), r: 4, fill: color });
+      el('text', { x: X(d[1]) + 6, y: Y(d[2]) - 6, 'font-size': 10, fill: color }, d[0]);
+    });
+    el('text', { x: lx, y: ly, 'font-size': 13, 'font-weight': 600, fill: color }, name);
+  }
+  series(lune, 'var(--lune)', 'Lune', X(0.0058), Y(0.0011));
+  series(karma, 'var(--karma)', 'Karma XPU', X(4.2), Y(0.0009));
+})();
+</script>
