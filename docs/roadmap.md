@@ -223,6 +223,37 @@ dispersion); the rest of the frame stays RGB.
 - [ ] JPEG output (Claude)
 - [ ] Motion blur by sub-frame accumulation (Author)
 
+## 9. Toward production
+
+From the comparison with Houdini (Karma XPU, `tools/compare_houdini.py`): what Lune lacks to be a
+renderer studios use next to Houdini, in order of impact. Lune stays a VFX renderer with two
+tiers that talks to Houdini both ways; procedural geometry (SOPs) is out of scope. Every new
+feature gets its scene in the comparisons with Mitsuba and Karma.
+
+- [ ] VDB import: render Houdini's simulations in Lune (density, temperature, velocity into the
+      Fluid Volume's fields, a sequence per frame) (Claude)
+- [ ] Alembic import: animated meshes and cameras (Claude)
+- [ ] Environment importance sampling in the traced render: the HDR's luminance as a 2D
+      distribution, NEE towards the sky with MIS (Claude: the tables and buffers, Author: the
+      sampling and the weights). The comparison's weak point: an HDR with a sun is noisy today
+- [ ] Area, spot and emissive-mesh lights in the traced render, a light tree for many lights
+      (Claude: light records and the tree, Author: sampling)
+- [ ] Textures and node materials in the traced render: the material graph compiled into
+      `path_trace.comp`, not only the Material Output's unlinked values (Claude: codegen and
+      bindings, Author: the evaluation at a hit)
+- [ ] FLIP / APIC liquid solver: particles carrying velocity, pressure on a grid, collisions,
+      the surface rebuilt every frame (Author, Claude: grids, buffers, the cache)
+- [ ] Pyro: combustion (fuel, heat, flame), collisions with meshes, multigrid pressure, sparse
+      grids past 256 voxels a side (Author, Claude: the sparse storage)
+- [ ] Render passes (AOVs: direct, indirect, volume, emission, Cryptomatte) into multichannel EXR,
+      with OCIO color management (Claude, Author: the passes' split in the integrator)
+- [ ] Motion blur in both tiers (Author; see 8)
+- [ ] Hydra render delegate (see the ideas below): Lune inside Solaris, Blender and other hosts,
+      the way commercial renderers ship (Claude: delegate and adapter)
+- [ ] Ready for contributors: a CONTRIBUTING guide (build, the Author / Claude split, where the
+      physics lives), continuous integration running the tests and the shader checks, issues
+      labeled by area and difficulty, reproducible benchmark scenes (Claude)
+
 ## Ideas, not scheduled
 
 - Area lights with LTC (Author)
