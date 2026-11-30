@@ -1,6 +1,6 @@
 """Lune against Houdini (Karma): is it the same image, and who gets there first.
 
-    tools/mitsuba/.venv/Scripts/python tools/compare_houdini.py scene.lune --karma folder [options]
+    tools/mitsuba/.venv/Scripts/python tools/compare_houdini.py demos/liquid_vortex.lune --karma demos/renders/karma
 
 Two questions, answered separately (docs/rendering.md, "Comparison with Houdini"):
 
@@ -13,20 +13,23 @@ Two questions, answered separately (docs/rendering.md, "Comparison with Houdini"
    error over time of both, one curve each. Samples aren't comparable between renderers, the
    time to reach a given error is.
 
-Lune is rendered here (Lune.exe --render out.pfm --samples N --size WxH): the time is the
+Lune is rendered here at Karma's size (Lune.exe --render out.pfm --samples N --size WxH): the time is the
 samples' (GPU, waited for), plus the denoise with --denoise (whose first run in a process also
 starts OIDN's device: it's in the time, as a render would pay it once). Without --denoise, both
 renderers raw: the fairest comparison of the integrators.
 
-Karma's images go into <folder>: reference.exr and the series, any names, with their render
-times in <folder>/times.json:
+Karma's images go into <folder>: reference.exr and the series, any names, all at one size
+(Lune renders at it). Each EXR's samples and render time are read from its metadata (husk's
+render stats: the XPU render time, the scene's loading left out as Lune's is); where they're
+missing, <folder>/times.json gives them:
 
     { "karma_016.exr": { "samples": 16, "seconds": 3.1 },
       "karma_064.exr": { "samples": 64, "seconds": 11.8 } }
 
-(Karma's render time: the Render Stats of the render, or the clock; the same resolution as
---size, Karma's denoiser off unless --denoise.) The EXRs' metadata entries with "time" in their
-name are printed, in case Karma recorded its time there.
+Without reference.exr, a rough run: Karma's most sampled image stands in for its reference and
+Lune's render at the same samples for Lune's, so both errors are measured the same way (and
+underestimated alike near that count). Karma's denoiser off unless --denoise. The bottom right
+corner (Houdini Apprentice's watermark) is left out of every error.
 
 Writes into --out (default: <scene folder>/compare_houdini/<scene name>):
     references.png      Lune's and Karma's references through the scene's tonemapper, and
@@ -48,6 +51,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from compare_mitsuba import ROOT, display, luminance, read_pfm, run_lune, save_png  # noqa: E402
 
 TRIM = 0.001  # the share of pixels with the largest errors left out (a light's highlights)
+WATERMARK = (0.86, 0.92)  # the corner left out: from this share of the width and of the height
+MASK = None  # True where pixels count (set once the size is known)
 
 
 def trimmed_mean(per_pixel):
@@ -60,24 +65,37 @@ def errors(image, ref):
     """Linear RGB against a reference: RMSE and relative MSE (squared error over ref^2 + 0.01),
     both without the 0.1% largest pixel errors."""
     d = image - ref
+    if MASK is not None:
+        d, ref = d[MASK], ref[MASK]
     se = (d * d).mean(axis=-1)
     rel = ((d * d) / (ref * ref + 0.01)).mean(axis=-1)
     return {'rmse': float(np.sqrt(trimmed_mean(se))), 'relmse': trimmed_mean(rel)}
 
 
 def read_exr(path):
-    """An EXR's RGB as float32 (rows from the top), and its metadata entries about time."""
+    """An EXR's RGB as float32 (rows from the top), and what its metadata says of the render:
+    {'samples', 'seconds'} where husk recorded them."""
     import mitsuba as mi
     if not mi.variant():
         mi.set_variant('scalar_rgb')
     bitmap = mi.Bitmap(path)
-    times = {}
     meta = bitmap.metadata()
-    for key in (meta.keys() if hasattr(meta, 'keys') else meta.property_names()):
-        if 'time' in key.lower():
-            times[key] = str(meta[key])
+    keys = list(meta.keys() if hasattr(meta, 'keys') else meta.property_names())
+    info = {}
+    if 'husk:render_stats' in keys:
+        try:
+            stats = json.loads(str(meta['husk:render_stats']))
+            settings = stats.get('render_settings', {})
+            if 'pathtracedsamples' in settings:
+                info['samples'] = int(settings['pathtracedsamples'])
+            if 'render_time' in stats.get('xpu_timings', {}):
+                info['seconds'] = float(stats['xpu_timings']['render_time'])
+        except (ValueError, TypeError):
+            pass
+    if 'seconds' not in info and 'renderTime' in keys:
+        info['seconds'] = float(meta['renderTime'])
     rgb = np.array(bitmap.convert(mi.Bitmap.PixelFormat.RGB, mi.Struct.Type.Float32, srgb_gamma=False))
-    return np.ascontiguousarray(rgb[..., :3].astype(np.float32)), times
+    return np.ascontiguousarray(rgb[..., :3].astype(np.float32)), info
 
 
 def lune_render(args, scene, size, samples, denoise, path, cache):
@@ -101,8 +119,7 @@ def lune_render(args, scene, size, samples, denoise, path, cache):
 def main():
     p = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     p.add_argument('scene', help='a .lune scene (the frame saved with it)')
-    p.add_argument('--karma', required=True, help='folder with reference.exr, the series EXRs and times.json')
-    p.add_argument('--size', default='1280x720', help="image size, as Karma's (default 1280x720, Apprentice's most)")
+    p.add_argument('--karma', required=True, help="folder with Karma's EXRs (reference.exr and the series)")
     p.add_argument('--samples', default='16,32,64,128,256', help="Lune's series (default 16,32,64,128,256)")
     p.add_argument('--ref-samples', type=int, default=4096, help="Lune's reference (default 4096, no denoise)")
     p.add_argument('--denoise', action='store_true', help="Lune's series denoised (Karma's should be too)")
@@ -123,22 +140,45 @@ def main():
     cache = json.load(open(cache_path)) if os.path.exists(cache_path) else {}
 
     # --- Karma ---
+    global MASK
     karma = os.path.abspath(args.karma)
-    ref_path = os.path.join(karma, 'reference.exr')
-    if not os.path.exists(ref_path):
-        sys.exit(f'No {ref_path}: Karma\'s converged render (many samples, no denoise).')
-    karma_ref, meta = read_exr(ref_path)
-    if meta:
-        print(f'Karma reference metadata: {meta}')
     times_path = os.path.join(karma, 'times.json')
     karma_times = json.load(open(times_path)) if os.path.exists(times_path) else {}
-    w, h = (int(v) for v in args.size.split('x'))
-    if karma_ref.shape[:2] != (h, w):
-        sys.exit(f'Karma\'s reference is {karma_ref.shape[1]}x{karma_ref.shape[0]}, --size is {args.size}.')
+    karma_images = []  # (file, image, samples, seconds) of the series
+    for file in sorted(f for f in os.listdir(karma) if f.lower().endswith('.exr') and f != 'reference.exr'):
+        img, info = read_exr(os.path.join(karma, file))
+        info = {**karma_times.get(file, {}), **info}  # the metadata's exact values first
+        if 'seconds' not in info:
+            print(f'  Karma {file}: no render time (in its metadata or times.json), skipped')
+            continue
+        karma_images.append((file, img, info.get('samples'), float(info['seconds'])))
+    karma_images.sort(key=lambda k: k[3])
+    ref_path = os.path.join(karma, 'reference.exr')
+    rough = not os.path.exists(ref_path)
+    if not rough:
+        karma_ref, _ = read_exr(ref_path)
+        ref_label = 'reference.exr'
+    elif karma_images and karma_images[-1][2]:
+        file, karma_ref, ref_samples, _ = karma_images.pop()
+        ref_label = f'{file} (rough: no reference.exr)'
+        args.ref_samples = ref_samples
+        print(f'No reference.exr: a rough run, against {file} ({ref_samples} samples) and Lune\'s '
+              f'{ref_samples} samples. Render reference.exr (many samples) for the real errors.')
+    else:
+        sys.exit(f'No {ref_path} (Karma\'s converged render, many samples, no denoise) and no series '
+                 'image with its samples to stand in for it.')
+    h, w = karma_ref.shape[:2]
+    size = f'{w}x{h}'
+    for file, img, _, _ in karma_images:
+        if img.shape != karma_ref.shape:
+            sys.exit(f'{file} is {img.shape[1]}x{img.shape[0]}, the reference {w}x{h}.')
+    MASK = np.ones((h, w), dtype=bool)
+    MASK[int(h * WATERMARK[1]):, int(w * WATERMARK[0]):] = False
+    print(f'Size {size} (Karma\'s)')
 
     # --- Lune's reference ---
     print(f'Lune: reference, {args.ref_samples} samples')
-    lune_ref, lune_ref_ms = lune_render(args, scene, args.size, args.ref_samples, False,
+    lune_ref, lune_ref_ms = lune_render(args, scene, size, args.ref_samples, False,
                                         os.path.join(lune_dir, f'reference_{args.ref_samples}.pfm'), cache)
     json.dump(cache, open(cache_path, 'w'), indent=2)
     print(f'  {lune_ref_ms / 1000:.1f} s')
@@ -147,13 +187,15 @@ def main():
     look = errors(lune_ref, karma_ref)
     print(f'References: Lune against Karma, RMSE {look["rmse"]:.4f}, relative MSE {look["relmse"]:.4f}')
     lum_l, lum_k = luminance(lune_ref), luminance(karma_ref)
-    print(f'  mean luminance: Lune {lum_l.mean():.4f}, Karma {lum_k.mean():.4f} '
-          f'(ratio {lum_l.mean() / max(lum_k.mean(), 1e-9):.3f})')
+    print(f'  mean luminance: Lune {lum_l[MASK].mean():.4f}, Karma {lum_k[MASK].mean():.4f} '
+          f'(ratio {lum_l[MASK].mean() / max(lum_k[MASK].mean(), 1e-9):.3f})')
 
     # --- 2. Error over time ---
     lune_series = []
     for n in (int(v) for v in args.samples.split(',')):
-        img, ms = lune_render(args, scene, args.size, n, args.denoise,
+        if rough and n >= args.ref_samples:
+            continue
+        img, ms = lune_render(args, scene, size, n, args.denoise,
                               os.path.join(lune_dir, f'lune_{n:05d}{"_dn" if args.denoise else ""}.pfm'), cache)
         json.dump(cache, open(cache_path, 'w'), indent=2)
         e = errors(img, lune_ref)
@@ -161,21 +203,12 @@ def main():
         print(f'  Lune  {n:5d} samples  {ms / 1000:8.2f} s  relMSE {e["relmse"]:.5f}')
 
     karma_series = []
-    for file, info in sorted(karma_times.items(), key=lambda kv: kv[1].get('seconds', 0.0)):
-        path = os.path.join(karma, file)
-        if os.path.basename(path) == 'reference.exr' or not os.path.exists(path):
-            if not os.path.exists(path):
-                print(f'  Karma {file}: missing, skipped')
-            continue
-        img, meta = read_exr(path)
-        if img.shape != karma_ref.shape:
-            sys.exit(f'{file} is {img.shape[1]}x{img.shape[0]}, the reference {karma_ref.shape[1]}x{karma_ref.shape[0]}.')
+    for file, img, samples, seconds in karma_images:
         e = errors(img, karma_ref)
-        karma_series.append({'file': file, 'samples': info.get('samples'), 'seconds': float(info['seconds']), **e})
-        print(f'  Karma {str(info.get("samples", "?")):>5} samples  {float(info["seconds"]):8.2f} s  '
-              f'relMSE {e["relmse"]:.5f}' + (f'  (metadata {meta})' if meta else ''))
+        karma_series.append({'file': file, 'samples': samples, 'seconds': seconds, **e})
+        print(f'  Karma {str(samples or "?"):>5} samples  {seconds:8.2f} s  relMSE {e["relmse"]:.5f}')
     if not karma_series:
-        print(f'  Karma: no series (list the EXRs and their times in {times_path})')
+        print('  Karma: no series')
 
     # --- Images ---
     import matplotlib
@@ -185,11 +218,11 @@ def main():
     karma_shown = display(karma_ref, exposure, tonemapper)
     save_png(os.path.join(out, 'lune_reference.png'), lune_shown)
     save_png(os.path.join(out, 'karma_reference.png'), karma_shown)
-    diff = np.abs(lum_l - lum_k)
-    vmax = max(1e-6, float(np.percentile(diff, 99.5)))
+    diff = np.abs(lum_l - lum_k) * MASK
+    vmax = max(1e-6, float(np.percentile(diff[MASK], 99.5)))
     fig, axes = plt.subplots(1, 3, figsize=(18, 18 * h / w / 3 + 1.2))
     for ax, img, title in ((axes[0], lune_shown, f'Lune, {args.ref_samples} samples'),
-                           (axes[1], karma_shown, 'Karma, reference.exr')):
+                           (axes[1], karma_shown, f'Karma, {ref_label}')):
         ax.imshow(np.clip(img, 0, 1))
         ax.set_title(title)
         ax.axis('off')
@@ -211,7 +244,8 @@ def main():
                         xytext=(4, 4), fontsize=8, color=color)
     ax.set_xlabel('render time (s)')
     ax.set_ylabel("relative MSE against the renderer's own reference")
-    ax.set_title(f'{name}, {args.size}' + (', denoised' if args.denoise else ', raw'))
+    ax.set_title(f'{name}, {size}' + (', denoised' if args.denoise else ', raw')
+                 + (f', rough (against {args.ref_samples} samples)' if rough else ''))
     ax.grid(True, which='both', alpha=0.3)
     ax.legend()
     fig.tight_layout()
@@ -221,6 +255,7 @@ def main():
     report = {
         'scene': scene,
         'size': [w, h],
+        'rough': rough,
         'tonemapper': tonemapper,
         'exposure': exposure,
         'denoise': args.denoise,

@@ -1363,13 +1363,17 @@ quality is. `tools/compare_houdini.py` answers two questions, separately:
    curve of error over time each; at a chosen error (clean to the eye), read off the times.
 
 ```
-tools\mitsuba\.venv\Scripts\python tools\compare_houdini.py demos\liquid_vortex.lune --karma renders\karma
+tools\mitsuba\.venv\Scripts\python tools\compare_houdini.py demos\liquid_vortex.lune --karma demos\renders\karma
 ```
 
-Lune is rendered by the script (`Lune.exe --render out.pfm --samples N --size 1280x720`, the
-traced times printed as `traced_sampling_ms` and `traced_denoise_ms`; its renders are kept in
-`lune/` and reused). Karma's go into the `--karma` folder: `reference.exr`, the series under any
-names, and `times.json` with each file's samples and seconds. Raw (no denoiser on either side)
+Lune is rendered by the script at Karma's size (`Lune.exe --render out.pfm --samples N --size
+WxH`, the traced times printed as `traced_sampling_ms` and `traced_denoise_ms`; its renders are
+kept in `lune/` and reused). Karma's go into the `--karma` folder: `reference.exr` and the
+series under any names. Each EXR's samples and render time come from husk's metadata (the XPU
+render time, without the scene's loading); `times.json` (`{"file.exr": {"samples": N,
+"seconds": S}}`) gives them where the metadata doesn't. Without `reference.exr` the run is
+rough: Karma's most sampled image and Lune's at the same samples stand in for the references.
+Apprentice's watermark corner is left out of every error. Raw (no denoiser on either side)
 is the fairest test of the integrators; `--denoise` compares the denoised pipelines (Karma's
 OIDN on too). Outputs: `references.png` (both references and their difference),
 `error_vs_time.png`, `report.json`.
