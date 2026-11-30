@@ -114,7 +114,12 @@ def warn_adaptive(file, info):
 
 def lune_render(args, scene, size, samples, denoise, path, cache):
     """Lune at `samples`: the image and its time (ms), reused from the cache when there."""
-    key = f'{os.path.basename(path)}|{size}|{samples}|{denoise}'
+    # The scene's contents and the Lune build in the key too: a scene saved again (the Sky toggle,
+    # a material) or a rebuilt Lune renders again instead of reusing an image of something else.
+    import hashlib
+    scene_hash = hashlib.sha1(open(scene, 'rb').read()).hexdigest()[:12]
+    lune_time = int(os.path.getmtime(args.lune)) if os.path.exists(args.lune) else 0
+    key = f'{os.path.basename(path)}|{size}|{samples}|{denoise}|{scene_hash}|{lune_time}'
     if not args.redo and key in cache and os.path.exists(path):
         return read_pfm(path), cache[key]
     flags = ['--render', scene, path, '--samples', str(samples), '--size', size]

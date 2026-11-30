@@ -62,13 +62,88 @@ uint hashU32(uint v)
     return (word >> 22u) ^ word;
 }
 
-// The next random number in [0, 1) of a pixel's sequence (PCG); `state` advances.
-float random(inout uint state)
+// The next number in [0, 1) of an independent random sequence (PCG); `state` advances. For draws
+// whose count varies from path to path (the volumes' free flights), which would shift random()'s
+// dimensions.
+float randomFree(inout uint state)
 {
     state = state * 747796405u + 2891336453u;
     uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
     word = (word >> 22u) ^ word;
     return float(word) * (1.0 / 4294967296.0);
+}
+
+// random(): low discrepancy (1) or plain PCG (0, for comparisons).
+#define LOW_DISCREPANCY 1
+
+// The path's numbers come from a scrambled Sobol sequence (Burley 2020, "Practical Hash-based Owen
+// Scrambling"): each call is the next dimension of this pixel's sample number `frame.x`. Pairs of
+// dimensions are the first two dimensions of Sobol (a (0,2)-sequence: every power-of-two number of
+// samples covers the square evenly), each pair with its own shuffle of the sample numbers so the
+// pairs don't correlate, and an Owen scramble per pixel. The image converges faster than with
+// independent random numbers wherever a dimension means the same draw in every sample: each bounce
+// starts at its own dimensions (sampleBounce()), and the free flights draw from randomFree().
+uint gSeed;       // this pixel's
+uint gSample;     // this sample's number (frame.x)
+uint gDimension;  // the next dimension
+vec2 gPair;       // the current pair of dimensions (gDimension odd: its second is next)
+
+uint laineKarras(uint x, uint seed)
+{
+    x += seed;
+    x ^= x * 0x6c50b47cu;
+    x ^= x * 0xb82f1e52u;
+    x ^= x * 0xc7afe638u;
+    x ^= x * 0x8d22f6e6u;
+    return x;
+}
+
+// An Owen scramble of a base-2 digit sequence (most significant digit first).
+uint nestedUniformScramble(uint x, uint seed)
+{
+    return bitfieldReverse(laineKarras(bitfieldReverse(x), seed));
+}
+
+// Sobol's second dimension (the first is bitfieldReverse(i)).
+uint sobol1(uint i)
+{
+    uint r = 0u;
+    for (uint v = 1u << 31; i != 0u; i >>= 1, v ^= v >> 1)
+        if ((i & 1u) != 0u) r ^= v;
+    return r;
+}
+
+void sampleBegin(uint pixelSeed, uint sampleNumber)
+{
+    gSeed = pixelSeed;
+    gSample = sampleNumber;
+    gDimension = 0u;
+}
+
+// Bounce `bounce` of the path draws from dimensions of its own: 2 for the pixel, then 32 per
+// bounce (dimensions past them belong to the next bounce, which is only slightly worse).
+void sampleBounce(int bounce)
+{
+    gDimension = 2u + 32u * uint(bounce);
+}
+
+// The next number in [0, 1) of this path.
+float random(inout uint state)
+{
+#if LOW_DISCREPANCY
+    if ((gDimension & 1u) == 0u) {
+        uint pairSeed = hashU32(gSeed ^ hashU32(gDimension + 0x9e3779b9u));
+        uint index = nestedUniformScramble(gSample, pairSeed);
+        gPair = vec2(nestedUniformScramble(bitfieldReverse(index), hashU32(pairSeed + 1u)),
+                     nestedUniformScramble(sobol1(index), hashU32(pairSeed + 2u)))
+              * (1.0 / 4294967296.0);
+    }
+    float u = (gDimension & 1u) == 0u ? gPair.x : gPair.y;
+    ++gDimension;
+    return min(u, 0.99999994); // under 1, as the float may round up
+#else
+    return randomFree(state);
+#endif
 }
 
 // The environment's light arriving from world direction `dir` (linear, intensity included).
@@ -153,7 +228,7 @@ void VolumeDDA(Ray ray, float tMax, bool isScatter, inout uint rng, out vec3 tra
             {
                 for (int k = 0; k < 256; ++k)
                 {
-                    tt -= log(1.0 - random(rng)) / maj;
+                    tt -= log(1.0 - randomFree(rng)) / maj;
                     if (tt >= tc) break;
                     vec3 x = ray.origin + ray.dir * tt;
 
@@ -165,7 +240,7 @@ void VolumeDDA(Ray ray, float tMax, bool isScatter, inout uint rng, out vec3 tra
                         emitted    += volumes[i].emissionColor.rgb * volumes[i].look.y * f.y / maj;
                         float B     = volumeDetailBound(i);
 
-                        if (random(rng) < avg * B / maj && random(rng) * B < volumeDetail(i, x))
+                        if (randomFree(rng) < avg * B / maj && randomFree(rng) * B < volumeDetail(i, x))
                         {
                             t      = tt;
                             volume = i;
@@ -177,13 +252,13 @@ void VolumeDDA(Ray ray, float tMax, bool isScatter, inout uint rng, out vec3 tra
                         vec3  s0     = volumeSigmaT(i, volumeFields(i, x).x);
                         float q      = max(s0.r, max(s0.g, s0.b)) * volumeDetailBound(i) / maj;
 
-                        if (random(rng) < q) transmitted *= 1.0 - s0 * volumeDetail(i, x) / (maj * q);
+                        if (randomFree(rng) < q) transmitted *= 1.0 - s0 * volumeDetail(i, x) / (maj * q);
                         
                         float m      = max(transmitted.r, max(transmitted.g, transmitted.b));
                         
                         if (m < 0.1)
                         {
-                            if (random(rng) > m) { transmitted = vec3(0.0); return; }
+                            if (randomFree(rng) > m) { transmitted = vec3(0.0); return; }
                             transmitted /= m;
                         }
                     }
@@ -332,6 +407,7 @@ vec3 radiance(Ray ray, inout uint rng)
 
     for (int bounce = 0; bounce < frame.w; ++bounce)
     {
+        sampleBounce(bounce); // this bounce's dimensions of the low-discrepancy sequence (Claude)
         Hit h;
         bool hit = traceGlass(ray, 1e-4, 1e30, h);
         float tHit = hit ? h.t : 1e30;
@@ -619,7 +695,9 @@ void main()
     if (any(greaterThanEqual(pixel, frame.yz)))
         return;
     // Each pixel and sample its own sequence of random numbers.
-    uint rng = hashU32(uint(pixel.x) + uint(pixel.y) * uint(frame.y)) ^ hashU32(uint(frame.x) * 9781u + 1u);
+    uint pixelSeed = hashU32(uint(pixel.x) + uint(pixel.y) * uint(frame.y));
+    uint rng = pixelSeed ^ hashU32(uint(frame.x) * 9781u + 1u);
+    sampleBegin(pixelSeed, uint(frame.x));
 
     // The camera ray through a random point of the pixel (antialiasing).
     vec2 uv = (vec2(pixel) + vec2(random(rng), random(rng))) / vec2(frame.yz);

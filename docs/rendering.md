@@ -571,9 +571,24 @@ scene (`m_sceneRays`, see [Ray tracing](#ray-tracing)), the **Traced** shading
 
 `path_trace.comp` gets the whole-scene ray scene (bindings 8..11, `raytrace.glsl`), mesh.frag's
 lights and environment blocks (2, 3) and the sky's cube (4), the spectral tables (25..27,
-`spectral.glsl`), and the lookups: `hashU32()` and `random(rng)` (PCG; each pixel and sample its
-own sequence) and `environment(dir)`. The rasterized passes before it (shadow maps, caustic
-maps) still run in this mode; leaving them out is an optimization for later.
+`spectral.glsl`), and the lookups: `hashU32()`, `random(rng)`, `randomFree(rng)` and
+`environment(dir)`. The rasterized passes before it (shadow maps, caustic maps) still run in this
+mode; leaving them out is an optimization for later.
+
+**Random numbers.** `random()` is low discrepancy: a scrambled Sobol sequence (Burley 2020,
+"Practical Hash-based Owen Scrambling"). Each call is the next *dimension* of the pixel's sample
+`frame.x`; dimensions go in pairs, each pair the first two Sobol dimensions (a (0,2)-sequence)
+with its own shuffle of the sample numbers and an Owen scramble per pixel, so pairs don't
+correlate and every power-of-two count of samples covers each pair's square evenly. It pays
+where a dimension means the same draw in every sample: `main()` takes dimensions 0-1 (the pixel
+jitter), each bounce starts at `2 + 32 * bounce` (`sampleBounce()`, the first line of the
+integrator's loop), and the volumes' free flights, whose number of draws varies from path to
+path, draw from `randomFree()` (PCG, each pixel and sample its own sequence) so they don't shift
+the others. `#define LOW_DISCREPANCY 0` puts PCG back everywhere. `liquid_vortex.lune` (smoke
+and a plane under the environment, 1280 x 720, against an independent PCG reference): the same
+mean (ratio 1.000), about 10x less error at the same samples (relative MSE 0.0007 instead of
+0.006 at 64, 0.00015 instead of 0.0015 at 256), each sample about 25% dearer: ~8x faster to a
+given error.
 
 ### Hardware ray tracing (RT cores)
 
