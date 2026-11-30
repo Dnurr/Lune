@@ -120,7 +120,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     p.add_argument('scene', help='a .lune scene (the frame saved with it)')
     p.add_argument('--karma', required=True, help="folder with Karma's EXRs (reference.exr and the series)")
-    p.add_argument('--samples', default='16,32,64,128,256', help="Lune's series (default 16,32,64,128,256)")
+    p.add_argument('--samples', default='16,32,64,128,256,512,1024,2048', help="Lune's series (default 16 to 2048, doubling)")
     p.add_argument('--ref-samples', type=int, default=4096, help="Lune's reference (default 4096, no denoise)")
     p.add_argument('--denoise', action='store_true', help="Lune's series denoised (Karma's should be too)")
     p.add_argument('--lune', default=os.path.join(ROOT, 'build', 'Lune.exe'), help='Lune executable')
@@ -152,7 +152,7 @@ def main():
             print(f'  Karma {file}: no render time (in its metadata or times.json), skipped')
             continue
         karma_images.append((file, img, info.get('samples'), float(info['seconds'])))
-    karma_images.sort(key=lambda k: k[3])
+    karma_images.sort(key=lambda k: (k[2] or 0, k[3]))  # by samples: a slow first render (a device starting) stays in its place
     ref_path = os.path.join(karma, 'reference.exr')
     rough = not os.path.exists(ref_path)
     if not rough:
