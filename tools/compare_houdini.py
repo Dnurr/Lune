@@ -90,12 +90,26 @@ def read_exr(path):
                 info['samples'] = int(settings['pathtracedsamples'])
             if 'render_time' in stats.get('xpu_timings', {}):
                 info['seconds'] = float(stats['xpu_timings']['render_time'])
+            res = stats.get('resolution') or [0, 0]
+            primary = stats.get('ray_counts', {}).get('primary')
+            if primary and res[0] * res[1] > 0:
+                info['rays_per_pixel'] = primary / (res[0] * res[1])
         except (ValueError, TypeError):
             pass
     if 'seconds' not in info and 'renderTime' in keys:
         info['seconds'] = float(meta['renderTime'])
     rgb = np.array(bitmap.convert(mi.Bitmap.PixelFormat.RGB, mi.Struct.Type.Float32, srgb_gamma=False))
     return np.ascontiguousarray(rgb[..., :3].astype(np.float32)), info
+
+
+def warn_adaptive(file, info):
+    """Says so when Karma traced far fewer camera rays than its samples: its adaptive sampling
+    (Noise Level) stopped the pixels early, so the samples aren't what the image got (and a
+    reference made so isn't converged)."""
+    rays, samples = info.get('rays_per_pixel'), info.get('samples')
+    if rays and samples and rays < 0.7 * samples:
+        print(f'  Karma {file}: {rays:.1f} camera rays per pixel of {samples} samples: adaptive sampling '
+              '(Karma Render Settings, Noise Level) stopped early')
 
 
 def lune_render(args, scene, size, samples, denoise, path, cache):
@@ -152,12 +166,14 @@ def main():
             print(f'  Karma {file}: no render time (in its metadata or times.json), skipped')
             continue
         karma_images.append((file, img, info.get('samples'), float(info['seconds'])))
+        warn_adaptive(file, info)
     karma_images.sort(key=lambda k: (k[2] or 0, k[3]))  # by samples: a slow first render (a device starting) stays in its place
     ref_path = os.path.join(karma, 'reference.exr')
     rough = not os.path.exists(ref_path)
     if not rough:
-        karma_ref, _ = read_exr(ref_path)
+        karma_ref, info = read_exr(ref_path)
         ref_label = 'reference.exr'
+        warn_adaptive('reference.exr', info)
     elif karma_images and karma_images[-1][2]:
         file, karma_ref, ref_samples, _ = karma_images.pop()
         ref_label = f'{file} (rough: no reference.exr)'
