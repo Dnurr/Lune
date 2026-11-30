@@ -24,7 +24,7 @@ Legend: `[x]` done, `[ ]` to do, `[~]` in progress.
 - [x] Assets browser (folder tree + contents), resizable panels, Tab to hide them, layout saved between sessions (Claude)
 - [x] Free camera (fly with right button + WASD) next to the orbit camera, mode bar in the viewport (Claude)
 
-## 2. HDR and shading (current phase)
+## 2. HDR and shading
 
 ### Done
 
@@ -178,7 +178,7 @@ Smoke, fire, dust and other gas simulations on a 3D grid (Eulerian), rendered by
 - [x] VDB export of the fields, and the liquid and meshes as Alembic: lune_pipeline.dll with OpenVDB and Alembic (vcpkg), File > Export, `--export-sim` (Claude)
 - [ ] Atmospheric fog and light shafts: froxel grid fitted to the camera, the same scattering code (later)
 
-## 7. Translucent materials and spectral rendering (current phase)
+## 7. Translucent materials and spectral rendering ✓
 
 Glass, liquids and smoke rendered in real time without a path tracer, validated against one
 (Mitsuba). Spectral only where it shows (refraction, absorption,
@@ -191,11 +191,11 @@ dispersion); the rest of the frame stays RGB.
 - [x] Spectral tables: CIE matching functions and RGB-to-spectrum uplifting (Jakob-Hanika) as LUTs, Material Output `dispersion` and glTF dispersion import (Claude)
 - [x] Spectral absorption and Cauchy dispersion, wavelengths integrated to RGB in the shader (Author)
 - [x] Mitsuba export of a scene (meshes, glass, lights, camera) and a comparison script: difference image, error against time (Claude)
-- [ ] Liquids from particles: screen-space fluid rendering (depth splats, smoothing, thickness) shaded like glass (Claude: passes, Author: smoothing and shading)
-- [ ] Caustics from refractive objects: caustic maps from the light (both)
+- [x] Liquids from particles: screen-space fluid rendering (depth splats, smoothing, thickness) shaded like glass (Claude: passes, Author: smoothing and shading)
+- [x] Caustics from refractive objects: caustic maps from the light (both)
   - [x] Views fitted to the glass, glass and receiver maps from the light, photon splatting, the map in mesh.frag's bindings (Claude)
-  - [ ] The photon's path through the glass, and the map in the shading (Author)
-- [ ] Hybrid rendering: compute ray tracing against a BVH of the glass only, for the specular
+  - [x] The photon's path through the glass, and the map in the shading (Author)
+- [x] Hybrid rendering: compute ray tracing against a BVH of the glass only, for the specular
       paths rasterization approximates (exact exits, internal bounces, glass behind glass):
       caustic photons first, then a shadow ray per pixel (exact glass shadow edges), then
       refraction from the camera. Compared on each scene: screen space vs traced vs Mitsuba,
@@ -203,22 +203,24 @@ dispersion); the rest of the frame stays RGB.
       render): a BVH per mesh, built once; the instances (mesh, transform, material) every
       frame, picked by their material (glass: blend with transmission > 0 or linked)
   - [x] BVH per mesh (SAH, built on the CPU), instances per frame, storage buffers, the compute passes (Claude)
-  - [ ] BVH traversal, ray-triangle intersection, the paths (refraction, Fresnel, bounces) (Author)
+  - [x] BVH traversal, ray-triangle intersection, the paths (refraction, Fresnel, bounces) (Author)
   - [x] Shadow rays per pixel: positions from the camera, glass_shadow.comp, glassShadowMap in mesh.frag (Claude)
-  - [ ] The shadow ray and its use in the shading (Author)
-- [ ] Dispersive caustics: photons per wavelength band, each with its Cauchy ior, colored by the
-      CIE functions; after the traced photons (the bands' paths differ by a fraction of a texel,
-      below the screen-space maps' noise). Reference: Mitsuba's particle tracer per band, with
-      the light's spectrum limited to the band (the tracer ignores the sensor's band)
+  - [x] The shadow ray and its use in the shading (Author)
+- [x] Dispersive caustics: in the traced render's photons (`photon_trace.comp`), a photon picks
+      one wavelength when it first refracts through a dispersive glass and keeps it, with its
+      Cauchy ior and the attenuation at that wavelength, weighted for the CIE integration
+      (docs/rendering.md, "Dispersion"; `demos/glass_dispersion.lune`) (Claude: the lookups,
+      Author: the photon's path)
 
 ## 8. Output
 
 - [x] Render settings: resolution, output folder, passes (Claude)
 - [x] Render settings: frame range (the timeline's) (Claude)
-- [ ] Render settings: samples (Claude)
+- [x] Render settings: samples (Traced samples, 256 by default; `--samples` on the command line) (Claude)
 - [x] Offline render off the viewport (its own QRhi) (Claude)
 - [x] Progress and cancel for long renders (Render Video) (Claude)
-- [ ] EXR writer for image sequences, 16 or 32-bit float, linear (Claude)
+- [ ] EXR writer for image sequences, 16 or 32-bit float, linear (Claude). For now the linear
+      float image only as `.pfm`, from the command line (`Lune --render scene.lune out.pfm`)
 - [x] PNG output with the display transform applied (Claude)
 - [ ] JPEG output (Claude)
 - [ ] Motion blur by sub-frame accumulation (Author)
