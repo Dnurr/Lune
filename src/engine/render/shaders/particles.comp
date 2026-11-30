@@ -231,6 +231,15 @@ vec3 curlNoise(vec3 x)
     return vec3(dzdy - dydz, dxdz - dzdx, dydx - dxdy) / (2.0 * e);
 }
 
+float forceReach(Force f, float d)
+{
+    float radius  = f.params0.z;
+    float falloff = f.params0.w;
+    if (radius <= 0.0) return 1.0;
+    if (falloff <= 0.0) return d < radius ? 1.0 : 0.0;
+    return 1.0 - smoothstep(radius * (1.0 - falloff), radius, d);
+}
+
 // The acceleration (units / s^2) force `f` gives particle `p` at `time` (Author), by
 // f.params0.x: gravity along -axis; wind toward a velocity of strength along +axis (drag x (wind
 // velocity - particle velocity)); turbulence as curl noise; attractor toward the position;
@@ -244,21 +253,23 @@ vec3 forceAcceleration(Force f, Particle p, float time)
     vec3 q = p.position.xyz * f.params1.y
            + vec3(0.0, time * f.params1.z, 0.0);
 
+    float fromCenter = length(p.position.xyz - center);
+    
     switch (int(f.params0.x)) {
         case 0: {
-            return -axis * f.params0.y;
+            return -axis * f.params0.y * forceReach(f, fromCenter);
         }
         case 1: {
             vec3 windVel = axis * f.params0.y;
-            return f.params1.x * (windVel - p.velocity.xyz);
+            return f.params1.x * (windVel - p.velocity.xyz) * forceReach(f, fromCenter);
         }
         case 2: {
-            vec3 acc = curlNoise(q) * f.params0.y;
+            vec3 acc = curlNoise(q) * f.params0.y * forceReach(f, fromCenter);
             return acc;
         }
         case 3: {
             vec3 toCenter = center - p.position.xyz;
-            return toCenter / max(length(toCenter), 1e-4) * f.params0.y;
+            return toCenter / max(fromCenter, 1e-4) * f.params0.y * forceReach(f, fromCenter);
         }
         case 4: {
             vec3 rel    = p.position.xyz - center;
@@ -275,7 +286,7 @@ vec3 forceAcceleration(Force f, Particle p, float time)
 
             acc += curlNoise(q) * f.params1.w;
             
-            return acc;
+            return acc * forceReach(f, dist);
         }
         default:
             break;
