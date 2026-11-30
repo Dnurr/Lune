@@ -43,7 +43,8 @@ void main()
     ivec3 cell = ivec3(gl_GlobalInvocationID);
     if (any(greaterThanEqual(uvec3(cell), grid.xyz)))
         return;
-    // TODO (Author): for each of grid.w sources: smoke, heat and velocity added within its radius.
+    // Each of the grid.w sources adds its smoke, heat and velocity within its radius, fading to
+    // its edge (Author).
     vec3 p = vec3(cell) + 0.5;
     vec4 den = texelFetch(densityIn, cell, 0);
     vec4 vel = texelFetch(velocityIn, cell, 0);

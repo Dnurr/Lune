@@ -78,9 +78,10 @@ vec3 liquidNormal(ivec2 pixel, float depth)
 
 // The liquid's color at `pixel`: surf is its material there, P its world position, N its world
 // normal (the material's: surf.normal), V toward the eye, `thickness` the liquid the view ray
-// crosses. Stand-in: the scene straight behind (no refraction), absorbed along the thickness in
-// RGB with the material's attenuation, and the environment reflected (Schlick, the material's ior
-// and roughness).
+// crosses. The scene behind refracted through the surface (SceneAlong()) and absorbed along the
+// thickness (Beer-Lambert, the material's attenuation); with dispersion, 16 wavelengths each with
+// its Cauchy ior, integrated to RGB. The environment reflected by Schlick's Fresnel, both faded in
+// over the first two drop radii of thickness (thin edges stay clear). Plus the emission.
 vec3 shadeLiquid(Surface surf, vec3 P, vec3 N, vec3 V, float thickness, ivec2 pixel)
 {
     vec3 sigma = -log(max(surf.attenuationColor, vec3(1e-4))) / max(surf.attenuationDistance, 1e-4);

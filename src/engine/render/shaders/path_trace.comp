@@ -190,9 +190,13 @@ float volumeDetail(int i, vec3 world)
     return max(0.0, 1.0 + volumeDetailAmount(i) * n);
 }
 
-// How much light gets through the volumes along `ray` from its origin to tMax, per channel: for
-// the shadow rays (next event estimation) and anything else that crosses smoke without stopping
-// in it. Stand-in: all of it (the smoke casts no shadows).
+// The volumes along `ray`, from its origin to tMax, cell by cell of each one's majorant grid (a
+// DDA): in each cell, tentative collisions at that cell's majorant. isScatter (free flight, delta
+// tracking): the first real collision ends it (`t`, `volume`, `weight` = the albedo per channel),
+// the emission found on the way summed into `emitted`. Otherwise (shadow rays): `transmitted`, the
+// light that gets through per channel (each collision takes away its share), with Russian
+// roulette once it falls under 0.1. The detail noise in both through a second acceptance against
+// volumeDetailBound(). The free flights draw from randomFree(): their number varies.
 void VolumeDDA(Ray ray, float tMax, bool isScatter, inout uint rng, out vec3 transmitted, out float t, out int volume, out vec3 weight, out vec3 emitted)
 {
     transmitted  = vec3(1.0);
@@ -277,6 +281,9 @@ void VolumeDDA(Ray ray, float tMax, bool isScatter, inout uint rng, out vec3 tra
     }
 }
 
+// How much light gets through the volumes along `ray` from its origin to tMax, per channel: for
+// the shadow rays (next event estimation) and anything else that crosses smoke without stopping
+// in it.
 vec3 volumeTransmittance(Ray ray, float tMax, inout uint rng)
 {
     vec3 T       = vec3(1.0);
@@ -295,7 +302,7 @@ vec3 volumeTransmittance(Ray ray, float tMax, inout uint rng)
 // gets through to tMax. Either way `weight` multiplies the path's throughput (what the
 // distance sampling leaves over: the scattering albedo at a scattering event, 1 past the volumes
 // with delta tracking) and `emitted` is the volumes' emission (fire) found on the way, to add to
-// L times the throughput before `weight`. Stand-in: the volumes aren't there.
+// L times the throughput before `weight`.
 bool volumeScatter(Ray ray, float tMax, inout uint rng, out float t, out int volume, out vec3 weight, out vec3 emitted)
 {
     vec3 T  = vec3(1.0);
@@ -314,9 +321,12 @@ bool volumeScatter(Ray ray, float tMax, inout uint rng, out float t, out int vol
 // ---------------------------------------------------------------------------------------------
 
 // The light arriving along `ray` (unit direction), linear RGB. `rng`: this path's random numbers
-// (random(rng)). frame.w: the most bounces a path may take.
-// Stand-in: the nearest hit's base color under a plain light from the eye, plus its emission; the
-// environment where nothing is hit (it converges to TraceAlbedo's image, antialiased).
+// (random(rng)). frame.w: the most bounces a path may take. Each bounce: the free flight through
+// the volumes (a scattering event samples the Henyey-Greenstein phase), the lights by next event
+// estimation with MIS against the BRDF's or the phase's pdf, glass (Fresnel picks reflection or
+// refraction; a dispersive glass makes the path pick one wavelength), the GGX BRDF's specular and
+// diffuse lobes elsewhere, the caustic photons gathered on the first diffuse surface; the
+// environment where the path leaves the scene; Russian roulette from bounce 3.
 
 void basis(vec3 N, out vec3 T, out vec3 B)
 {

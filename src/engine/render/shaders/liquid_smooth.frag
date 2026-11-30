@@ -22,7 +22,10 @@ layout(binding = 3) uniform sampler2D liquidDepth; // pass 1's, unsmoothed
 
 const int MAX_RADIUS = 24;
 
-// Stand-in: no smoothing (the spheres stay spheres).
+// A bilateral Gaussian along smoothDir (the passes alternate horizontal and vertical): the radius
+// is `smoothing` drop radii at this depth, in pixels (at most MAX_RADIUS); neighbors more than two
+// drop radii nearer are another part of the liquid and skipped, farther ones clamped, so the
+// silhouette doesn't grow into the background.
 float smoothDepth(ivec2 pixel)
 {
     float d0 = texelFetch(depthIn, pixel, 0).r;

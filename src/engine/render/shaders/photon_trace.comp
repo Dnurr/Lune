@@ -55,8 +55,11 @@ float random(inout uint state)
 
 // Photon `index` of this sample: pick a light, a starting point and direction aimed at the glass
 // (photonTarget) and the power it carries, follow it through the transmissive surfaces, and
-// storePhoton() it where it first reaches a diffuse surface after at least one of them.
-// Stand-in: none (the gather then finds nothing, and the traced render is as without photons).
+// storePhoton() it where it first reaches a diffuse surface after at least one of them. At each
+// transmissive surface: Fresnel decides reflection or refraction (total internal reflection
+// reflects), absorption along the path inside; a dispersive glass makes the photon pick one
+// wavelength (kept from then on: its Cauchy ior, its attenuation). Russian roulette after 4
+// bounces, at most 16.
 
 void basis(vec3 N, out vec3 T, out vec3 B)
 {

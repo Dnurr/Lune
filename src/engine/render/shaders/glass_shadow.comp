@@ -71,9 +71,12 @@ void lightRay(vec3 p, int k, int s, int n, float rotation, out vec3 dir, out flo
     }
 }
 
-// View k's answer for the surface point p (see glassShadow above): rgb the light let through
-// along the rays that cross glass, a the fraction of the rays that do.
-// Stand-in until it traces shadowLightSize[k].y rays with lightRay(): glassBlocks()'s one ray.
+// View k's answer for the surface point p (see glassShadow above), glassTransmittance() below:
+// shadowLightSize[k].y rays towards the light's disk (lightRay(), rotated per pixel), each through
+// every glass it crosses (traceGlassAll(): Fresnel at each face, the optical depth at
+// GLASS_LAMBDAS wavelengths spread over the visible range), integrated to RGB with the CIE
+// functions. rgb: the light let through along the rays that cross glass, a: the fraction of the
+// rays that do (Author).
 
 const int GLASS_LAMBDAS = 4;
 

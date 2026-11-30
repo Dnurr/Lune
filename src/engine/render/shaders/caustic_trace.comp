@@ -109,17 +109,17 @@ vec3 lightDirection(vec3 p)
 }
 
 // ---------------------------------------------------------------------------------------------
-// TODO(Author): the photon's path. See "Caustics" in docs/materials.md.
+// The photon's path (Author). See "Caustics" in docs/materials.md.
 //
-// The light enters the glass at P (normal N, facing the light) travelling along lightDirection(P).
-// Follow it: refract into the glass (ior), find where it leaves (a march along the refracted
-// direction against glassBack's axis depth, as ExitDistance in mesh.frag), refract out (the
-// back face's normal; total internal reflection: the photon is lost, or follows the
-// reflection), then march along the new direction until it passes behind receiverMap's axis
-// depth (as SceneAlong): that's where it lands (`hit`). `weight`: the share of the beam that
-// gets there, per channel. Return false if it gets nowhere (no receiver, off the view).
-//
-// glass: glassFront2/3 at the photon's texel (attenuation, transmission, distance, dispersion).
+// The light enters the glass at P (normal N, facing the light) travelling along lightDirection(P):
+// it refracts in (Schlick Fresnel F1), traceGlass() against the glass's BVH finds where it leaves,
+// it refracts out through the back face (F2; total internal reflection: the photon is lost), is
+// absorbed along the path inside (Beer-Lambert from glassFront2/3, when viewOptions.x is on),
+// then marches along the exit direction in growing steps, refined by bisection, until it passes
+// behind receiverMap's axis depth: that's where it lands (`hit`). `weight`: the share of the beam
+// that gets there, per channel (transmission x (1 - F1) x (1 - F2) x absorption). False if it gets
+// nowhere (no exit, no receiver, off the view). _tracePhoton() below is an earlier version, not
+// called.
 // ---------------------------------------------------------------------------------------------
 bool tracePhoton(vec3 P, vec3 N, float ior, vec4 front2, vec4 front3, out vec3 hit, out vec3 weight)
 {
