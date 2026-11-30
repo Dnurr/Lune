@@ -1,0 +1,43 @@
+name: Feature or change
+description: Propose something new, or a change to how something works.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check [the roadmap](https://github.com/Dnurr/Lune/blob/main/docs/roadmap.md) first: the
+        feature may be planned, with who writes it. Changes to the rendering and simulation
+        math are discussed with the author before any code (CONTRIBUTING.md, "Who owns what").
+  - type: textarea
+    id: problem
+    attributes:
+      label: What it's for
+      description: The problem or the workflow it serves, as a user would see it.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: How it could work. For rendering, the technique and a reference (paper, renderer) help.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Editor
+        - Rasterized rendering (Rendered)
+        - Path tracer (Traced)
+        - Simulation (particles, liquids, smoke)
+        - Pipeline (import, export, file formats)
+        - Build, tools, docs
+    validations:
+      required: true
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Contributing
+      options:
+        - label: I'd like to work on this myself.

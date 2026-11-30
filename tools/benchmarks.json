@@ -1,0 +1,36 @@
+{
+    "about": "Lune's benchmark scenes (tools/benchmark.py): the demo scenes at a fixed size and sample count, traced, without denoising. Overrides change the scene's saved state for the run only: 'editor.<path>' for the editor state, 'entity:<name>/<component>/<property>' for a component's property.",
+    "size": "1280x720",
+    "cases": [
+        {
+            "name": "materials",
+            "scene": "demos/materials.lune",
+            "samples": 256,
+            "what": "Surfaces: GGX roughness and metallic chart, HDR environment, sun and point light"
+        },
+        {
+            "name": "glass_dispersion",
+            "scene": "demos/glass_dispersion.lune",
+            "samples": 256,
+            "what": "Glass with spectral dispersion"
+        },
+        {
+            "name": "liquid_traced",
+            "scene": "demos/liquid_traced.lune",
+            "samples": 128,
+            "overrides": { "editor.timeline.frame": 90 },
+            "what": "A liquid surface from particles, refraction and absorption"
+        },
+        {
+            "name": "smoke_vortex",
+            "scene": "demos/liquid_vortex.lune",
+            "samples": 256,
+            "overrides": {
+                "editor.timeline.frame": 251,
+                "editor.shading.skybox": false,
+                "entity:Fluid/Fluid Volume/detail.amount": 0
+            },
+            "what": "Smoke (Fluid Volume) and a plane under the environment: the frame of the Karma comparison"
+        }
+    ]
+}

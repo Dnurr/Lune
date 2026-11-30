@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Contributing guide
+    url: https://github.com/Dnurr/Lune/blob/main/CONTRIBUTING.md
+    about: How to build Lune, how the code is divided, and how a change lands.

@@ -13,9 +13,12 @@ are written by hand, and an **editor** around it that keeps the interface out of
 The viewport fills the window; the few panels float over it as translucent glass, and most
 actions are one keystroke or one search in the command palette away.
 
-> **Status:** active development. Rendering: PBR, image-based lighting, soft and
-> translucent shadows, subsurface scattering and textured node materials are done; the post-processing effects are being written now,
-> then a timeline and GPU particles (see the [roadmap](docs/roadmap.md)).
+> **Status:** active development. Two rendering tiers are in: the rasterized preview (PBR,
+> image-based lighting, soft and translucent shadows, subsurface scattering, node materials,
+> post-processing) and a progressive path tracer (RT cores, denoising, photon caustics,
+> spectral dispersion, smoke), with GPU particles, liquids and smoke simulations, a timeline and
+> VDB / Alembic export. Next: [the roadmap's phase 9](docs/roadmap.md#9-toward-production).
+> Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Try it
 
@@ -277,6 +280,15 @@ docs/                  documentation
 - [Extending Lune](docs/extending.md): adding components, actions, file formats, shaders, dependencies, tests.
 - [Troubleshooting](docs/troubleshooting.md): common build problems.
 - [Roadmap](docs/roadmap.md): planned features and who writes each part.
+- [Contributing](CONTRIBUTING.md): building, how the code is divided, checking a change,
+  benchmarks (`tools/benchmark.py`).
+
+## Contributing
+
+Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers the build, how the
+work is split (the rendering and simulation math is the author's; the rest is open), how a
+rendering change is checked against Mitsuba, Karma and the benchmark scenes, and how a change
+lands. CI builds Lune and runs the tests on every push and pull request.
 
 ## Third-party
 

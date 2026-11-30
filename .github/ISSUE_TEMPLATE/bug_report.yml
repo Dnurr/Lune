@@ -1,0 +1,61 @@
+name: Bug report
+description: Something renders wrong, crashes or doesn't work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. A `.lune` scene that shows the problem (attach it, zipped with its
+        meshes and images if it has any) is the fastest way to a fix.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you did, what you expected, what you got instead. Screenshots help.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open demos/liquid_vortex.lune
+        2. Switch the shading to Traced
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: shading
+    attributes:
+      label: Shading
+      options: [Rendered, Traced, Preview, Clay, Unlit, Wireframe, Not about rendering]
+    validations:
+      required: true
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Graphics backend
+      description: Preferences > Graphics, or the stats overlay.
+      options: [Direct3D 11, Direct3D 12, Vulkan, OpenGL, Don't know]
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU and driver
+      placeholder: NVIDIA GeForce RTX 4070 SUPER, driver 566.36
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Lune version
+      description: The release, or the commit if you built it (`git rev-parse --short HEAD`).
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Console output
+      description: Warnings or errors Lune printed (start it from a terminal to see them).
+      render: text

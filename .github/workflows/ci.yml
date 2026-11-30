@@ -1,0 +1,51 @@
+# Builds Lune and runs the tests on every push and pull request (CONTRIBUTING.md).
+# The build compiles every shader for every backend (qsb), so it also checks the shaders.
+# No GPU on the runner: the tests don't need one. The optional SDKs (Vulkan, OIDN, the
+# OpenVDB / Alembic pipeline) aren't installed, so their parts are left out, as CMake reports.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows (MSVC 2022, Qt 6.8.1)
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.1'
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          modules: qtshadertools
+          cache: true
+
+      - name: MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Ninja
+        uses: seanmiddleditch/gha-setup-ninja@v5
+
+      - name: Configure
+        shell: pwsh
+        run: |
+          $qt = $env:QT_ROOT_DIR -replace '\\', '/'
+          cmake --preset default "-DCMAKE_PREFIX_PATH=$qt"
+
+      - name: Build (compiles the shaders too)
+        run: cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure

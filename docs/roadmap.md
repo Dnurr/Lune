@@ -250,9 +250,13 @@ feature gets its scene in the comparisons with Mitsuba and Karma.
 - [ ] Motion blur in both tiers (Author; see 8)
 - [ ] Hydra render delegate (see the ideas below): Lune inside Solaris, Blender and other hosts,
       the way commercial renderers ship (Claude: delegate and adapter)
-- [ ] Ready for contributors: a CONTRIBUTING guide (build, the Author / Claude split, where the
-      physics lives), continuous integration running the tests and the shader checks, issues
-      labeled by area and difficulty, reproducible benchmark scenes (Claude)
+- [~] Ready for contributors (Claude):
+  - [x] CONTRIBUTING.md: build, optional SDKs, the Author / Claude split, checking a change
+  - [x] Issue forms (bug, feature) and a pull request template; the labels in `.github/labels.yml`
+  - [x] Benchmark scenes: `tools/benchmark.py` with `tools/benchmarks.json`, ms per sample
+  - [~] CI (`.github/workflows/ci.yml`): build (every shader compiled) and tests on Windows;
+        written, runs once pushed to GitHub
+  - [ ] The labels created on GitHub, first issues labeled `good first issue`
 
 ## Ideas, not scheduled
 

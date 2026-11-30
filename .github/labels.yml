@@ -1,0 +1,41 @@
+# The repository's issue labels (CONTRIBUTING.md, "Labels"). Create them once on GitHub
+# (Issues > Labels), or with a label-sync action that reads this file.
+- name: bug
+  color: d73a4a
+  description: Something renders wrong, crashes or doesn't work as documented
+- name: enhancement
+  color: a2eeef
+  description: A new feature or a change to how something works
+- name: question
+  color: d876e3
+  description: A question about using or building Lune
+- name: docs
+  color: 0075ca
+  description: Documentation
+- name: good first issue
+  color: 7057ff
+  description: Small and self-contained, a good way in
+- name: help wanted
+  color: 008672
+  description: Open to anyone (the roadmap's Claude items)
+- name: author
+  color: e4a11b
+  description: Rendering or simulation math, discussed with the author first
+- name: "area: editor"
+  color: c5def5
+  description: Window, panels, viewport, undo, scene editing
+- name: "area: raster"
+  color: c5def5
+  description: The rasterized tier (Rendered and the other viewport shadings)
+- name: "area: traced"
+  color: c5def5
+  description: The path tracer (Traced), denoising, RT cores
+- name: "area: simulation"
+  color: c5def5
+  description: Particles, liquids, smoke
+- name: "area: pipeline"
+  color: c5def5
+  description: Import, export, file formats
+- name: "area: build"
+  color: c5def5
+  description: Build, CI, packaging, tools
