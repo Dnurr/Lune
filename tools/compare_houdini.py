@@ -51,7 +51,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from compare_mitsuba import ROOT, display, luminance, read_pfm, run_lune, save_png  # noqa: E402
 
 TRIM = 0.001  # the share of pixels with the largest errors left out (a light's highlights)
-WATERMARK = (0.86, 0.92)  # the corner left out: from this share of the width and of the height
+WATERMARK = (0.78, 0.9)  # the corner left out: from this share of the width and of the height
 MASK = None  # True where pixels count (set once the size is known)
 
 
