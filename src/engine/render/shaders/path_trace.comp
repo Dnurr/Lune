@@ -151,12 +151,12 @@ void VolumeDDA(Ray ray, float tMax, bool isScatter, inout uint rng, out vec3 tra
                     if (isScatter)
                     {
                         vec2 f      = volumeFields(i, x);
-                        f.x        *= volumeDetail(i, x);
                         vec3 sigma  = volumeSigmaT(i, f.x);
                         float avg   = dot(sigma, vec3(1.0 / 3.0));
                         emitted    += volumes[i].emissionColor.rgb * volumes[i].look.y * f.y / maj;
+                        float B     = volumeDetailBound(i);
 
-                        if (random(rng) < avg / maj)
+                        if (random(rng) < avg * B / maj && random(rng) * B < volumeDetail(i, x))
                         {
                             t      = tt;
                             volume = i;
@@ -165,9 +165,12 @@ void VolumeDDA(Ray ray, float tMax, bool isScatter, inout uint rng, out vec3 tra
                             break;
                         }
                     } else {
-                        float fx     = volumeFields(i, x).x * volumeDetail(i, x);
-                        transmitted *= 1.0 - volumeSigmaT(i, fx) / maj;
-                        float m  = max(transmitted.r, max(transmitted.g, transmitted.b));
+                        vec3  s0     = volumeSigmaT(i, volumeFields(i, x).x);
+                        float q      = max(s0.r, max(s0.g, s0.b)) * volumeDetailBound(i) / maj;
+
+                        if (random(rng) < q) transmitted *= 1.0 - s0 * volumeDetail(i, x) / (maj * q);
+                        
+                        float m      = max(transmitted.r, max(transmitted.g, transmitted.b));
                         
                         if (m < 0.1)
                         {
@@ -364,6 +367,7 @@ vec3 radiance(Ray ray, inout uint rng)
                 vec3 axis, Le; float cosMax;
                 
                 float omega = lightCone(i, P, axis, cosMax, Le);
+                if (max(Le.r, max(Le.g, Le.b)) <= 0.0) continue;
                 vec3 lDir   = axis;
 
                 if (omega > 0.0)
@@ -502,6 +506,7 @@ vec3 radiance(Ray ray, inout uint rng)
             for (int i = 0; i < lightCount.x; i++) {
                 vec3 axis, Le; float cosMax;
                 float omega = lightCone(i, P, axis, cosMax, Le);
+                if (max(Le.r, max(Le.g, Le.b)) <= 0.0) continue;
                 vec3 lDir = axis;
                 
                 if (omega > 0.0)

@@ -30,7 +30,7 @@
             "tracedFilterGlossy": 0.30000001192092896,
             "tracedPhotonRadius": 0,
             "tracedPhotons": 262144,
-            "tracedSamples": 256,
+            "tracedSamples": 64,
             "viewportSize": true,
             "width": 1920
         },
@@ -94,7 +94,7 @@
                     "ground": "#595550",
                     "image": "",
                     "intensity": 1,
-                    "sky": "#565e68"
+                    "sky": "#93a1b1"
                 },
                 "Transform": {
                     "position": [
@@ -357,7 +357,7 @@
             },
             "id": 13,
             "mesh": null,
-            "name": "Emitter",
+            "name": "Liquid Vortex",
             "particleGraph": {
                 "links": [
                     {
@@ -486,17 +486,17 @@
         {
             "components": {
                 "Fluid Volume": {
-                    "detail.amount": 2.5,
+                    "detail.amount": 1.5,
                     "detail.period": 48,
                     "detail.scale": 0.1,
                     "enabled": true,
-                    "grid.resolution": 256,
+                    "grid.resolution": 128,
                     "grid.size": [
-                        10,
-                        10,
-                        10
+                        7,
+                        7,
+                        7
                     ],
-                    "look.anisotropy": 0.1,
+                    "look.anisotropy": 0,
                     "look.color": "#828287",
                     "look.density": 15,
                     "look.emission": 0,
@@ -583,7 +583,7 @@
             },
             "id": 25,
             "mesh": null,
-            "name": "Emitter 2",
+            "name": "Hurricane",
             "particleGraph": {
                 "links": [
                     {
