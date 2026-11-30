@@ -1154,7 +1154,9 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
         v[0] = environment.intensity;
         v[1] = float(IblMaps::PrefilterLevels - 1);
         v[2] = environment.blur;
-        v[3] = showBackground ? 1.0f : 0.0f;
+        // The environment seen directly: hidden (0) only where there's one and its background is
+        // off (the traced render shows black there; Rendered, the editor's sky).
+        v[3] = hasEnvironment && !showBackground ? 0.0f : 1.0f;
         rub->updateDynamicBuffer(m_envUbuf.get(), 0, kEnvUbufSize, data);
         // The sky's cube too: made again when the image or the gradient's colors change.
         tracedHash ^= qHashBits(data, sizeof(data), 0x85ebca6bu) ^ qHash(m_iblGeneration, 0x27d4eb2du);

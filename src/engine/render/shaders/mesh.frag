@@ -55,7 +55,7 @@ layout(std140, binding = 1) uniform lightsBuf {
 // the maps hold a sky/ground gradient, so they're always valid.
 layout(std140, binding = 2) uniform environmentBuf {
     mat4 envRotation; // world direction -> environment direction: mat3(envRotation) * dir
-    vec4 envParams;   // x: intensity, y: prefiltered max mip (levels - 1), z: background blur, w: background shown
+    vec4 envParams;   // x: intensity, y: prefiltered max mip (levels - 1), z: background blur, w: the environment seen directly (0: an environment with its background off)
 };
 
 // Diffuse irradiance per normal direction (already divided by PI): kD * albedo * irradiance.

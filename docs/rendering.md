@@ -737,7 +737,10 @@ Shading, and every pass of an image render):
 | Preview | No scene lights (`lightCount.x = 0`, not even the default sun) and no shadow views: the environment alone. |
 | Rendered | Everything. |
 
-`skybox` off hides the environment background (the grid's plain sky instead), and
+`skybox` off (or the Environment's `background` off) hides the environment background: the
+grid's plain sky instead; in Traced, black, where a camera ray leaves the scene (bounce 0,
+`backgroundShown()` in `path_trace.comp`, from the environment block's `envParams.w`), while
+the environment still lights everything (Mitsuba's `hide_emitters`). And
 `wireOverlay` draws dark, half-transparent edges over the shaded meshes (depth tested,
 with a negative depth bias so they don't fight their own triangles).
 
