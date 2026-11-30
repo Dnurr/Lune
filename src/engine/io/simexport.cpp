@@ -33,6 +33,8 @@ struct Pipeline
     LuneAbcAddObjectFn abcAddObject = nullptr;
     LuneAbcWriteMeshFn abcWriteMesh = nullptr;
     LuneAbcWriteTransformFn abcWriteTransform = nullptr;
+    LuneAbcAddCameraFn abcAddCamera = nullptr;
+    LuneAbcWriteCameraFn abcWriteCamera = nullptr;
     LuneAbcCloseFn abcClose = nullptr;
 };
 
@@ -78,6 +80,7 @@ Pipeline &pipeline()
     if (!get(p.libraries, "lune_pipeline_libraries") || !get(p.vdbWrite, "lune_vdb_write")
         || !get(p.abcOpen, "lune_abc_open") || !get(p.abcAddObject, "lune_abc_add_object")
         || !get(p.abcWriteMesh, "lune_abc_write_mesh") || !get(p.abcWriteTransform, "lune_abc_write_transform")
+        || !get(p.abcAddCamera, "lune_abc_add_camera") || !get(p.abcWriteCamera, "lune_abc_write_camera")
         || !get(p.abcClose, "lune_abc_close")) {
         p.why = QStringLiteral("lune_pipeline.dll lacks some functions.");
         p.library.unload();
@@ -280,6 +283,7 @@ bool SimExport::run(QRhi::Implementation backend, QWindow *window, const Scene &
     // The Alembic objects: the liquid, then every visible mesh entity (by id: names may repeat).
     Abc abc;
     int liquidObject = -1;
+    int cameraObject = -1;
     std::vector<std::pair<EntityId, int>> meshObjects;
     if (!options.abcFile.isEmpty()) {
         char message[512] = {};
@@ -302,6 +306,14 @@ bool SimExport::run(QRhi::Implementation backend, QWindow *window, const Scene &
             liquidObject = pipeline().abcAddObject(abc.archive, unique(QStringLiteral("Liquid")).toUtf8().constData(),
                                                    message, int(sizeof(message)));
             if (liquidObject < 0)
+                return abcFailed(message, error);
+        }
+        // The scene camera (the first enabled one), so the other application frames the same.
+        if (const Entity *cam = scene.sceneCamera()) {
+            cameraObject = pipeline().abcAddCamera(abc.archive,
+                                                   unique(safeName(cam->name, QStringLiteral("Camera"))).toUtf8().constData(),
+                                                   message, int(sizeof(message)));
+            if (cameraObject < 0)
                 return abcFailed(message, error);
         }
         for (const Entity &e : scene.entities()) {
@@ -365,6 +377,21 @@ bool SimExport::run(QRhi::Implementation backend, QWindow *window, const Scene &
                 const MeshPtr liquid = session.liquidMesh(); // world space
                 if (!writeMesh(abc.archive, liquidObject, liquid.get(), error))
                     return false;
+            }
+            if (cameraObject >= 0) {
+                // The camera at this frame (it may be animated, or another camera may take over),
+                // without its scale: a camera's lens isn't stretched by it.
+                const Entity *cam = scene.sceneCamera();
+                Transform t = cam ? cam->transform : Transform();
+                t.scale = QVector3D(1.0f, 1.0f, 1.0f);
+                const Camera lens = cam && cam->camera ? *cam->camera : Camera();
+                double m[16];
+                toRowMajor(t.matrix(), m);
+                const QSize size = options.imageSize.isEmpty() ? QSize(1920, 1080) : options.imageSize;
+                if (!pipeline().abcWriteCamera(abc.archive, cameraObject, m, lens.fieldOfView,
+                                               double(size.width()) / double(size.height()), lens.nearPlane,
+                                               lens.farPlane, message, int(sizeof(message))))
+                    return abcFailed(message, error);
             }
             for (const auto &[id, object] : meshObjects) {
                 const Entity *e = scene.entity(id);

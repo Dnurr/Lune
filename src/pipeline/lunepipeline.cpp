@@ -103,7 +103,8 @@ using namespace Alembic;
 struct AbcObject
 {
     AbcGeom::OXform xform;
-    AbcGeom::OPolyMesh mesh;
+    AbcGeom::OPolyMesh mesh;     // a mesh object's
+    AbcGeom::OCamera camera;     // a camera object's
     bool meshWritten = false;
 };
 
@@ -228,6 +229,52 @@ int lune_abc_write_transform(void *archive, int object, const double *matrix, ch
         AbcGeom::XformSample sample;
         sample.setMatrix(rowVectorMatrix<Imath::M44d>(matrix));
         o.xform.getSchema().set(sample);
+        return 1;
+    } catch (const std::exception &e) {
+        setError(error, errorSize, std::string("Alembic: ") + e.what());
+    } catch (...) {
+        setError(error, errorSize, "Alembic: unknown error");
+    }
+    return 0;
+}
+
+int lune_abc_add_camera(void *archive, const char *name, char *error, int errorSize)
+{
+    try {
+        auto *a = static_cast<AbcArchive *>(archive);
+        auto o = std::make_unique<AbcObject>();
+        o->xform = AbcGeom::OXform(a->archive.getTop(), name, a->timeSampling);
+        o->camera = AbcGeom::OCamera(o->xform, std::string(name) + "Shape", a->timeSampling);
+        a->objects.push_back(std::move(o));
+        return int(a->objects.size()) - 1;
+    } catch (const std::exception &e) {
+        setError(error, errorSize, std::string("Alembic: ") + e.what());
+    } catch (...) {
+        setError(error, errorSize, "Alembic: unknown error");
+    }
+    return -1;
+}
+
+int lune_abc_write_camera(void *archive, int object, const double *matrix, double verticalFovDegrees, double aspect,
+                          double nearPlane, double farPlane, char *error, int errorSize)
+{
+    try {
+        auto *a = static_cast<AbcArchive *>(archive);
+        AbcObject &o = *a->objects.at(size_t(object));
+        AbcGeom::XformSample xform;
+        xform.setMatrix(rowVectorMatrix<Imath::M44d>(matrix));
+        o.xform.getSchema().set(xform);
+        // Alembic describes the lens as a film back (apertures in cm) and a focal length (mm):
+        // a 35 mm-style back 2.4 cm high, the focal length that gives the vertical field of view.
+        const double verticalAperture = 2.4;
+        const double halfAngle = verticalFovDegrees * 0.5 * 3.14159265358979323846 / 180.0;
+        AbcGeom::CameraSample camera;
+        camera.setVerticalAperture(verticalAperture);
+        camera.setHorizontalAperture(verticalAperture * aspect);
+        camera.setFocalLength(verticalAperture * 10.0 * 0.5 / std::tan(halfAngle));
+        camera.setNearClippingPlane(nearPlane);
+        camera.setFarClippingPlane(farPlane);
+        o.camera.getSchema().set(camera);
         return 1;
     } catch (const std::exception &e) {
         setError(error, errorSize, std::string("Alembic: ") + e.what());

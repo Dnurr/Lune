@@ -321,6 +321,7 @@ int exportSimulationFromCommandLine(const QStringList &arguments)
     options.abcFile = abc.isEmpty() ? QString() : QFileInfo(abc).absoluteFilePath();
     options.firstFrame = s.scene.timeline().start;
     options.lastFrame = s.scene.timeline().end;
+    options.imageSize = s.settings.imageSize(QSize(1920, 1080));
     if (!frames.isEmpty()) { // "12-48", or "12" for one frame
         const QStringList parts = frames.split(QLatin1Char('-'));
         bool a = false, b = true;

@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include <rhi/qrhi.h> // QRhi::Implementation
+#include <QSize>
 #include <QString>
 #include <QStringList>
 #include <functional>
@@ -15,7 +16,8 @@ class Scene;
 //            "density" (the smoke), "temperature" (when the volume has any heat) and "vel"
 //            (world units per second, world axes), sparse, each voxel's center placed in world
 //            space by the grid's transform (the box's position, rotation and voxel size).
-//   Alembic  one .abc for the frame range: the liquid's mesh ("Liquid", in scenes with a liquid; its topology changing
+//   Alembic  one .abc for the frame range: the scene camera (its transform and lens at every
+//            frame, the image's aspect), the liquid's mesh ("Liquid", in scenes with a liquid; its topology changing
 //            from frame to frame) and every visible mesh entity (its mesh once, its transform
 //            at every frame), in world units, the scene's frame rate.
 //
@@ -42,6 +44,7 @@ struct Options
     QString abcFile;   // empty: no Alembic
     int firstFrame = 0; // inclusive, within the timeline (clamped)
     int lastFrame = 0;
+    QSize imageSize;    // the render's size (its aspect for the Alembic camera); empty: 1920 x 1080
 };
 
 // Called after each frame: (frames done, frames in all); false cancels.

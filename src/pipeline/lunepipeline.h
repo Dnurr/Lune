@@ -24,7 +24,7 @@
 #endif
 
 // Bumped when a signature below changes: Lune refuses a DLL of another version.
-#define LUNE_PIPELINE_VERSION 1
+#define LUNE_PIPELINE_VERSION 2
 
 // A dense grid of voxels, written sparse (only the voxels whose magnitude is above
 // `tolerance` become active).
@@ -62,6 +62,13 @@ typedef int (*LuneAbcWriteMeshFn)(void *archive, int object, const float *positi
                                   int errorSize);
 // The object's transform at the next sample (layout as LunePipelineGrid::indexToWorld).
 typedef int (*LuneAbcWriteTransformFn)(void *archive, int object, const double *matrix, char *error, int errorSize);
+// A transform with a camera under it (`name` and `name`Shape); returns its index, or -1.
+typedef int (*LuneAbcAddCameraFn)(void *archive, const char *name, char *error, int errorSize);
+// The camera at the next sample: its transform (layout as LunePipelineGrid::indexToWorld; the
+// camera looks along its local -Z, +Y up, as Alembic's), the vertical field of view (degrees),
+// the image's width / height, the clipping planes.
+typedef int (*LuneAbcWriteCameraFn)(void *archive, int object, const double *matrix, double verticalFovDegrees,
+                                    double aspect, double nearPlane, double farPlane, char *error, int errorSize);
 // Finishes the file (also on failure: what was written so far stays readable).
 typedef void (*LuneAbcCloseFn)(void *archive);
 
@@ -77,4 +84,8 @@ LUNE_PIPELINE_API int lune_abc_write_mesh(void *archive, int object, const float
                                           int errorSize);
 LUNE_PIPELINE_API int lune_abc_write_transform(void *archive, int object, const double *matrix, char *error,
                                                int errorSize);
+LUNE_PIPELINE_API int lune_abc_add_camera(void *archive, const char *name, char *error, int errorSize);
+LUNE_PIPELINE_API int lune_abc_write_camera(void *archive, int object, const double *matrix, double verticalFovDegrees,
+                                            double aspect, double nearPlane, double farPlane, char *error,
+                                            int errorSize);
 LUNE_PIPELINE_API void lune_abc_close(void *archive);

@@ -1020,6 +1020,7 @@ void Editor::exportSimulation(bool vdb)
     const Timeline timeline = m_scene->timeline();
     options.firstFrame = timeline.start;
     options.lastFrame = timeline.end;
+    options.imageSize = m_renderSettings.imageSize(m_viewport->size() * m_viewport->devicePixelRatio());
 
     const int count = timeline.frameCount();
     QProgressDialog progress(QStringLiteral("Simulating frame 1 of %1...").arg(count), QStringLiteral("Cancel"), 0, count, this);

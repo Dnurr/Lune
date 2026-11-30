@@ -1202,8 +1202,14 @@ versions, a line per frame and the files written; exit code 0 when everything wa
   time (f - 1) / fps (Houdini's convention: its Alembic SOP shows Lune's frame numbers).
   Blender reads the times at its own scene frame rate (24 by default): set it to the scene's
   first, and Lune's frame f is then Blender's f - 1.
-  `Liquid`: the traced render's liquid mesh (`LiquidMesher`, world space), a new mesh at
-  every frame (its topology changes; empty at frames without liquid), with point normals.
+  The scene camera (the first enabled one, named as its entity): its transform at every
+  frame (scale left out) and its lens, a film back 2.4 cm high, `aspect` times as wide (the
+  render's size: Render Settings, 1920 x 1080 when they follow the viewport from the command
+  line), and the focal length that gives Lune's vertical field of view; the clipping planes.
+  Blender and Houdini frame exactly as Lune when their image has the same aspect.
+  `Liquid` (scenes with a To Liquid node): the traced render's liquid mesh (`LiquidMesher`, world
+  space), a new mesh at every frame (its topology changes; empty at frames without liquid), with
+  point normals.
   Then every visible mesh entity: its mesh once (object space) and its transform at every
   frame, so animated objects move. Triangles go in clockwise (Alembic's front faces); names
   are the entities' (made unique, `[A-Za-z0-9_-]`).
