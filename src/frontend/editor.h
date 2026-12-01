@@ -114,8 +114,9 @@ private:
     // Render menu: the final image (F4), or every pass of the render settings (F6), saved
     // as PNG files and shown in a result window.
     void renderImages(bool allPasses);
-    // Render Video (F5): every frame of the timeline from the scene camera, as PNG files in
-    // "<scene>_video" in the render folder, then an MP4 next to them when ffmpeg is installed.
+    // Render Video (F5): every frame of the timeline from the scene camera, in a new version
+    // folder of the render folder (RenderSettings::nextVersionFolder()): the PNG files in its
+    // "frames", then an MP4 in it when ffmpeg is installed.
     void renderVideo();
     // File > Export: the simulations over the timeline (SimExport), as VDB files or an Alembic.
     void exportSimulation(bool vdb);

@@ -16,8 +16,9 @@ struct ViewSettings;
 //
 // The background follows the viewport's Sky toggle (ViewSettings::skybox).
 //
-// Files: <folder>/<scene>_frame0001.png, and <scene>_frame0001_<pass>.png for F6. The
-// folder defaults to "renders" next to the scene file (Pictures/Lune for an unsaved scene).
+// Files: <folder>/<scene>_frame0001.png, and <scene>_frame0001_<pass>.png for F6. Each video
+// gets a version folder of its own: <folder>/v3/<scene>.mp4 and <folder>/v3/frames/<scene>_frame0001.png.
+// The folder defaults to "renders" next to the scene file (Pictures/Lune for an unsaved scene).
 struct RenderSettings
 {
     bool viewportSize = true; // the viewport's size in pixels; false: width x height
@@ -56,6 +57,9 @@ struct RenderSettings
     QString outputFolder(const QString &scenePath) const;
     // "<base>_frame0001.png", or "<base>_frame0001_<passId>.png".
     static QString fileName(const QString &base, int frame, const QString &passId = QString());
+    // The next video's version folder in `outputFolder`: "<outputFolder>/v<N>", N one more than
+    // the highest "v<number>" folder already there (v1 in an empty or missing folder). Not created.
+    static QString nextVersionFolder(const QString &outputFolder);
     // The size to render at, given the viewport's size in pixels.
     QSize imageSize(const QSize &viewportPixels) const;
 };

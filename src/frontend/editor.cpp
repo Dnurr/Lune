@@ -977,7 +977,9 @@ void Editor::renderVideo()
     const Timeline timeline = m_scene->timeline();
     const QSize size = m_renderSettings.imageSize(m_viewport->size() * m_viewport->devicePixelRatio());
     const QString base = m_scenePath.isEmpty() ? QStringLiteral("untitled") : QFileInfo(m_scenePath).completeBaseName();
-    const QString folder = QDir(m_renderSettings.outputFolder(m_scenePath)).filePath(base + QStringLiteral("_video"));
+    // A version folder per video (v1, v2, ...): the MP4 in it, the frames in its "frames".
+    const QString versionFolder = RenderSettings::nextVersionFolder(m_renderSettings.outputFolder(m_scenePath));
+    const QString folder = QDir(versionFolder).filePath(QStringLiteral("frames"));
     if (!QDir().mkpath(folder)) {
         QMessageBox::warning(this, "Render Video", QStringLiteral("Can't create the folder %1.").arg(QDir::toNativeSeparators(folder)));
         return;
@@ -1058,12 +1060,13 @@ void Editor::renderVideo()
     QString encodeNote;
     const QString ffmpeg = QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
     if (done == count && !ffmpeg.isEmpty()) {
-        video = QDir(folder).filePath(base + QStringLiteral(".mp4"));
+        video = QDir(versionFolder).filePath(base + QStringLiteral(".mp4"));
         QProcess process;
         process.setProcessChannelMode(QProcess::MergedChannels);
         const QString pattern = QDir(folder).filePath(base + QStringLiteral("_frame%04d.png"));
         process.start(ffmpeg, { "-y", "-loglevel", "error", "-framerate", QString::number(timeline.fps), "-start_number",
-                                QString::number(timeline.start), "-i", pattern, "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                                QString::number(timeline.start), "-i", pattern, "-frames:v", QString::number(count),
+                                "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
                                 "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", video });
         QProgressDialog encoding(QStringLiteral("Encoding %1...").arg(QFileInfo(video).fileName()), QString(), 0, 0, this);
         encoding.setWindowTitle("Render Video");
@@ -1096,7 +1099,7 @@ void Editor::renderVideo()
     box.addButton(QMessageBox::Close);
     box.exec();
     if (box.clickedButton() == open)
-        QDesktopServices::openUrl(QUrl::fromLocalFile(video.isEmpty() ? folder : video));
+        QDesktopServices::openUrl(QUrl::fromLocalFile(video.isEmpty() ? versionFolder : video));
 }
 
 void Editor::exportSimulation(bool vdb)

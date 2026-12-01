@@ -1,4 +1,6 @@
+#include <QDir>
 #include <QJsonArray>
+#include <QTemporaryDir>
 #include <QTest>
 
 #include "engine/render/imagerender.h"
@@ -84,6 +86,23 @@ private slots:
         QCOMPARE(s.outputFolder("C:/scenes/base.lune"), QStringLiteral("D:/out"));
         s.folder.clear();
         QVERIFY(s.outputFolder(QString()).endsWith(QStringLiteral("Lune/renders"))); // unsaved: Pictures/Lune
+    }
+
+    void versionFolders()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString renders = QDir(tmp.path()).filePath(QStringLiteral("renders"));
+        const auto expect = [&](int n) { return QDir::cleanPath(renders + QStringLiteral("/v%1").arg(n)); };
+        QCOMPARE(RenderSettings::nextVersionFolder(renders), expect(1)); // the folder doesn't exist yet
+        QVERIFY(QDir().mkpath(renders + QStringLiteral("/v1/frames")));
+        QCOMPARE(RenderSettings::nextVersionFolder(renders), expect(2));
+        // Gaps and other folders: one more than the highest version.
+        QVERIFY(QDir().mkpath(renders + QStringLiteral("/v7")));
+        QVERIFY(QDir().mkpath(renders + QStringLiteral("/v99x")));
+        QVERIFY(QDir().mkpath(renders + QStringLiteral("/video")));
+        QVERIFY(QDir().mkpath(renders + QStringLiteral("/base_video")));
+        QCOMPARE(RenderSettings::nextVersionFolder(renders), expect(8));
     }
 
     void imageSize()

@@ -85,6 +85,19 @@ QString RenderSettings::fileName(const QString &base, int frame, const QString &
     return name + QStringLiteral(".png");
 }
 
+QString RenderSettings::nextVersionFolder(const QString &outputFolder)
+{
+    int highest = 0;
+    const QDir dir(outputFolder);
+    for (const QString &name : dir.entryList({ QStringLiteral("v*") }, QDir::Dirs | QDir::NoDotAndDotDot)) {
+        bool ok = false;
+        const int n = name.mid(1).toInt(&ok);
+        if (ok && n > highest && name.mid(1) == QString::number(n))
+            highest = n;
+    }
+    return QDir::cleanPath(dir.filePath(QStringLiteral("v%1").arg(highest + 1)));
+}
+
 QSize RenderSettings::imageSize(const QSize &viewportPixels) const
 {
     const QSize size = viewportSize ? viewportPixels : QSize(width, height);

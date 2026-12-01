@@ -1173,9 +1173,12 @@ camera's Post Process.
 frame of the timeline, so textures, environment maps and pipelines are made once. A copy of
 the scene goes through the frames (`Scene::setFrame()`, `Animation::apply()`): the editor's
 scene doesn't move, and the scene camera is read at each frame, so it can be animated.
-Frames go to `<folder>/<scene>_video/<scene>_frame0001.png` and so on, with progress and
-Cancel; when `ffmpeg` is on the PATH they're then encoded into `<scene>.mp4` next to them
-(H.264, yuv420p, CRF 18, sizes rounded down to even).
+Each video gets a version folder of its own in the render folder, one more than the highest
+there (`RenderSettings::nextVersionFolder()`: `v1`, `v2`, ...), so a render never mixes with an
+earlier one. Frames go to `<folder>/v3/frames/<scene>_frame0001.png` and so on, with progress
+and Cancel (a cancelled render keeps its version); when `ffmpeg` is on the PATH they're then
+encoded into `<folder>/v3/<scene>.mp4` (H.264, yuv420p, CRF 18, sizes rounded down to even,
+exactly the timeline's frame count).
 
 **From the command line**, `Lune.exe --render scene.lune [image.png]` renders the final
 image without opening the editor (`frontend/core/batchrender.h`): the frame saved with the
