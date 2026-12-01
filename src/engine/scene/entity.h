@@ -358,6 +358,18 @@ struct FluidSource
     bool operator==(const FluidSource &) const = default;
 };
 
+// An object of an Alembic archive this entity follows (engine/io/alembicsource.h; docs/rendering.md,
+// "Alembic import"): at every frame its world transform from the file, and its mesh (a mesh
+// object, read again when its points move) or its lens (a camera). The file stays the source:
+// exported again from Houdini, the scene follows.
+struct AlembicLink
+{
+    QString file;       // the .abc (absolute; relative to the scene in files)
+    QString object;     // the object's full path in the archive, e.g. "/geo/pyro_container/mesh"
+    int frameOffset = 0; // added to the timeline's frame before it's read
+    bool operator==(const AlembicLink &) const = default;
+};
+
 struct Entity
 {
     EntityId id = InvalidEntity;
@@ -403,6 +415,7 @@ struct Entity
     std::optional<FluidSource> fluidSource; // set = this entity adds gas to the volumes it's in
     std::optional<ParticleCollider> collider; // set = particles bounce off this entity's mesh
     std::optional<Curve> curve;             // set = this entity is a path (control points)
+    std::optional<AlembicLink> alembic;     // set = this entity follows an object of an Alembic file
 
     // Keyframes of its properties (engine/scene/animation.h), one track per animated property.
     std::vector<AnimationTrack> animation;

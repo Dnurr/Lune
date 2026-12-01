@@ -756,6 +756,44 @@ ComponentDesc curveComponent()
     c.canAdd = [](const Entity &e) { return !e.light && !e.environment && !e.camera; };
     return c;
 }
+// Made by File > Import Alembic (not added by hand): which object of which file the entity
+// follows. Changing any of them re-reads it. (Not read-only: those aren't saved.)
+ComponentDesc alembicComponent()
+{
+    ComponentDesc c;
+    c.name = QStringLiteral("Alembic");
+    PropertyDesc file { QStringLiteral("file"), PropertyType::File };
+    file.fileFilter = QStringLiteral("Alembic (*.abc)");
+    PropertyDesc object { QStringLiteral("object"), PropertyType::Text };
+    c.properties = { file, object, { QStringLiteral("frame offset"), PropertyType::Float, 0.2, -1e6, 1e6 } };
+    c.present = [](const Entity &e) { return e.alembic.has_value(); };
+    c.get = [](const Entity &e, int i) -> QVariant {
+        if (!e.alembic)
+            return {};
+        switch (i) {
+        case 0: return e.alembic->file;
+        case 1: return e.alembic->object;
+        case 2: return double(e.alembic->frameOffset);
+        }
+        return {};
+    };
+    c.set = [](Entity &e, int i, const QVariant &v) {
+        if (!e.alembic)
+            return;
+        switch (i) {
+        case 0: e.alembic->file = v.toString(); break;
+        case 1: e.alembic->object = v.toString(); break;
+        case 2: e.alembic->frameOffset = int(std::lround(qBound(-1e6, v.toDouble(), 1e6))); break;
+        }
+    };
+    c.add = [](Entity &e) {
+        if (!e.alembic)
+            e.alembic = AlembicLink {};
+    };
+    c.remove = [](Entity &e) { e.alembic.reset(); };
+    c.canAdd = [](const Entity &) { return false; };
+    return c;
+}
 } // namespace
 
 const std::vector<ComponentDesc> &components()
@@ -763,6 +801,7 @@ const std::vector<ComponentDesc> &components()
     static const std::vector<ComponentDesc> all = { transformComponent(), meshComponent(), materialComponent(), lightComponent(),
                                                     environmentComponent(), cameraComponent(), postProcessComponent(),
                                                     emitterComponent(), forceComponent(), fluidVolumeComponent(),
-                                                    fluidSourceComponent(), colliderComponent(), curveComponent() };
+                                                    fluidSourceComponent(), colliderComponent(), curveComponent(),
+                                                    alembicComponent() };
     return all;
 }

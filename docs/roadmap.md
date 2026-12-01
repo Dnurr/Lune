@@ -234,7 +234,9 @@ feature gets its scene in the comparisons with Mitsuba and Karma.
 
 - [x] VDB import: render Houdini's simulations in Lune: the Fluid Volume's File mode, a
       sequence per frame, density and temperature, read in the background (Claude)
-- [ ] Alembic import: animated meshes and cameras (Claude)
+- [x] Alembic import: an entity per mesh and camera following its object in the file (world
+      transforms, moving or deforming meshes, lenses) at every frame (Claude). Not yet:
+      materials and face sets, curves and points, reading heavy meshes in the background
 - [ ] Environment importance sampling in the traced render: the HDR's luminance as a 2D
       distribution, NEE towards the sky with MIS (Claude: the tables and buffers, Author: the
       sampling and the weights). The comparison's weak point: an HDR with a sun is noisy today
@@ -264,7 +266,6 @@ feature gets its scene in the comparisons with Mitsuba and Karma.
 
 - Area lights with LTC (Author)
 - Screen-space reflections and ambient occlusion (Author)
-- Mesh sequences or Alembic import for animated geometry (Claude)
 - USD import / export: scenes, meshes, cameras, lights, UsdPreviewSurface materials (Claude)
 - Hydra render delegate, so Lune can render inside Houdini Solaris and other Hydra hosts;
   needs the renderer fed by an adapter instead of reading the editor's `Scene` directly

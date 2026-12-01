@@ -88,6 +88,9 @@ private:
     bool addModel(const QString &path, QString *error, const QVector3D &position = QVector3D(), bool restOnGround = false);
     // A Fluid Volume in File mode reading the OpenVDB sequence `path` belongs to (one undo step).
     bool addVdbVolume(const QString &path, QString *error);
+    // An entity per mesh and camera of the Alembic archive `path`, each following its object
+    // (AlembicLink), at the current frame (one undo step).
+    bool addAlembic(const QString &path, QString *error);
     void addLight(Light::Type type);
     // A camera where the viewport looks from (with a Post Process, every effect off).
     void addCamera();
@@ -100,6 +103,7 @@ private:
     static Entity lightPrototype(Light::Type type); // name, transform and light of a new light
     void importMeshFile();
     void importVdbFile();
+    void importAlembicFile();
     void deleteSelected();
     // The selected entity to the clipboard (with its materials), and back into the scene.
     void copySelected();

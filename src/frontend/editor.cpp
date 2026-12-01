@@ -63,6 +63,7 @@
 #include "core/selection.h"
 #include "engine/io/meshimport.h"
 #include "engine/io/sceneio.h"
+#include "engine/io/alembicsource.h"
 #include "engine/io/simexport.h"
 #include "engine/scene/components.h"
 #include "engine/scene/primitives.h"
@@ -103,6 +104,25 @@ Editor::Editor(QWidget *parent)
     connect(m_scene, &Scene::timelineChanged, this, followTime);
     // Animated properties take their values at the new frame.
     connect(m_scene, &Scene::frameChanged, this, [this] { Animation::apply(*m_scene); });
+    // Entities following Alembic files: read again when their link (file, object, frame offset)
+    // or the frame rate changes. The file is the source: an edit of what it drives is undone at
+    // once (applying again changes nothing, so this stops there).
+    connect(m_scene, &Scene::timelineChanged, this, [this] { AlembicSource::apply(*m_scene); });
+    auto followAlembic = [this](EntityId id) {
+        const Entity *e = m_scene->entity(id);
+        if (!e || !e->alembic)
+            return;
+        Entity copy = *e;
+        if (AlembicSource::applyTo(copy, m_scene->frame(), m_scene->timeline().fps))
+            m_scene->modifyEntity(id, [&copy](Entity &target) {
+                target.transform = copy.transform;
+                target.mesh = copy.mesh;
+                target.camera = copy.camera;
+            });
+    };
+    connect(m_scene, &Scene::entityChanged, this, followAlembic);
+    // Pasted or loaded without their mesh (scene files don't keep it): read at once.
+    connect(m_scene, &Scene::entityAdded, this, [followAlembic](EntityId id, int) { followAlembic(id); });
 
     createMenus();
     createPanels();
@@ -143,11 +163,14 @@ void Editor::createMenus()
     connect(importAction, &QAction::triggered, this, &Editor::importMeshFile);
     auto *importVdb = new QAction("Import OpenVDB...", this);
     connect(importVdb, &QAction::triggered, this, &Editor::importVdbFile);
+    auto *importAbc = new QAction("Import Alembic...", this);
+    connect(importAbc, &QAction::triggered, this, &Editor::importAlembicFile);
     QMenu *file = menuBar()->addMenu("File");
     file->addActions({ newFile, openFile, saveFile, saveAs });
     file->addSeparator();
     file->addAction(importAction);
     file->addAction(importVdb);
+    file->addAction(importAbc);
     // Export: the simulations for Houdini, Blender (greyed out, with the reason, without the
     // pipeline libraries).
     QMenu *exportMenu = file->addMenu("Export");
@@ -156,7 +179,7 @@ void Editor::createMenus()
     auto *exportAbc = exportMenu->addAction("Liquid and Meshes as Alembic...", this, [this] { exportSimulation(false); });
     QString noExport;
     if (!SimExport::available(&noExport)) {
-        for (QAction *a : { exportVdb, exportAbc, importVdb }) {
+        for (QAction *a : { exportVdb, exportAbc, importVdb, importAbc }) {
             a->setEnabled(false);
             a->setToolTip(noExport);
             a->setStatusTip(noExport);
@@ -535,7 +558,7 @@ void Editor::createPanels()
     connect(m_viewport, &Viewport::fluidCacheChanged, m_timeline, &TimelinePanel::setCachedFrames);
 
     // Drag and drop onto the viewport (from the Assets panel or the file manager).
-    m_viewport->setDropSuffixes({ "obj", "gltf", "glb", "hdr", "lune", "vdb" });
+    m_viewport->setDropSuffixes({ "obj", "gltf", "glb", "hdr", "lune", "vdb", "abc" });
     connect(m_viewport, &Viewport::filesDropped, this, &Editor::dropFiles);
 
     // Created last so it sits above the panels.
@@ -697,6 +720,51 @@ bool Editor::addVdbVolume(const QString &path, QString *error)
     e.fluid = f;
     m_undo->push(new AddEntityCommand(m_scene, m_selection, e));
     return true;
+}
+
+void Editor::importAlembicFile()
+{
+    const QString path = QFileDialog::getOpenFileName(this, "Import Alembic", lastDirectory(),
+                                                      QStringLiteral("Alembic (*.abc)"));
+    if (path.isEmpty())
+        return;
+    QString error;
+    if (!addAlembic(path, &error) || !error.isEmpty())
+        QMessageBox::warning(this, "Import Alembic", error.trimmed());
+}
+
+bool Editor::addAlembic(const QString &path, QString *error)
+{
+    AlembicSource::Archive archive;
+    if (!AlembicSource::describe(path, &archive, error))
+        return false;
+    std::vector<Entity> entities;
+    for (const AlembicSource::Object &o : archive.objects) {
+        Entity e;
+        e.name = o.name.isEmpty() ? QFileInfo(path).completeBaseName() : o.name;
+        e.alembic = AlembicLink { path, o.path, 0 };
+        if (o.camera)
+            e.camera = Camera {};
+        QString why;
+        AlembicSource::applyTo(e, m_scene->frame(), m_scene->timeline().fps, true, &why);
+        if (!o.camera && !e.mesh) {
+            error->append(QStringLiteral("%1: %2\n").arg(o.path, why));
+            continue;
+        }
+        entities.push_back(std::move(e));
+    }
+    if (entities.empty()) {
+        if (error->isEmpty())
+            *error = QStringLiteral("%1 has no meshes or cameras.").arg(QFileInfo(path).fileName());
+        return false;
+    }
+    m_undo->beginMacro(QStringLiteral("Import %1").arg(QFileInfo(path).fileName()));
+    for (Entity &e : entities) {
+        e.name = m_scene->uniqueName(e.name);
+        m_undo->push(new AddEntityCommand(m_scene, m_selection, e));
+    }
+    m_undo->endMacro();
+    return true; // objects that couldn't be read are in `error`, the rest imported
 }
 
 void Editor::importMeshFile()
@@ -1417,11 +1485,12 @@ void Editor::dropFiles(const QStringList &paths, const QPointF &pos)
             useEnvironmentImage(path);
             continue;
         }
-        if (suffix == QLatin1String("vdb")) {
-            // Placed by the file itself (its grid's transform), not at the drop point.
+        if (suffix == QLatin1String("vdb") || suffix == QLatin1String("abc")) {
+            // Placed by the file itself (its transforms), not at the drop point.
             QString error;
-            if (!addVdbVolume(path, &error))
-                errors.append(error);
+            const bool added = suffix == QLatin1String("vdb") ? addVdbVolume(path, &error) : addAlembic(path, &error);
+            if (!added || !error.isEmpty())
+                errors.append(error.trimmed());
             continue;
         }
         if (suffix == QLatin1String("lune"))

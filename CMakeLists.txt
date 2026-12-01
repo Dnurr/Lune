@@ -59,6 +59,7 @@ add_library(lune_engine STATIC
     src/engine/io/simexport.cpp
     src/engine/io/pipelinelibrary.cpp
     src/engine/io/vdbsequence.cpp
+    src/engine/io/alembicsource.cpp
     src/engine/io/imageloader.cpp
     src/engine/render/camera.cpp
     src/engine/render/renderer.cpp

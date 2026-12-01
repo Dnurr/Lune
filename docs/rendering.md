@@ -1318,6 +1318,40 @@ simulating: a Pyro simulation from Houdini, or any `.vdb` per frame. File > Impo
 - **Checked:** `liquid_vortex.lune`'s smoke exported to VDB and read back in File mode renders
   the same traced image as the simulation (frame 251, 256 samples: mean radiance equal to 1e-5).
 
+### Alembic import
+
+File > Import Alembic, or an `.abc` dropped on the viewport, makes an entity per mesh and camera
+of the archive. Each keeps an **Alembic** component (`AlembicLink`: the file, the object's path in
+the archive, a frame offset) and follows its object: the file stays the source, so an archive
+exported again from Houdini shows in the scene as it is.
+
+- **Every frame** (`AlembicSource::apply()`, called at the end of `Animation::apply()`, so the
+  editor, image renders, the command line and the export all see it): the object's world
+  transform (its transforms and their parents', multiplied in the archive) becomes the
+  entity's position, rotation and scale (`AlembicSource::decompose()`; a shear is lost); a
+  camera gets its lens too (vertical field of view from the film back and focal length, the
+  clipping planes); a mesh gets the mesh at that time. Timeline frame F reads the archive at
+  (F + frame offset - 1) / fps seconds, Houdini's convention (frame 1 at 0 s), which Lune's own
+  export follows. The editor also reads an entity again when its link changes or it's added
+  (pasted, loaded), and every entity when the frame rate changes.
+- **Meshes** (`lune_abc_read_mesh()`): polygon meshes and subdivision meshes (their cage),
+  triangulated as fans, a vertex per face corner so split normals and UV seams stay; the file's
+  normals (per corner, per point or per face), else smooth ones from the faces; UVs flipped to
+  Lune's convention (Alembic's v grows up). A mesh that doesn't move is read once; one whose
+  points move (a deformation, a liquid) is read at each time, kept within 1 GB for the process
+  (the least recently used dropped first). Meshes aren't saved in the scene file: the link
+  brings them back when it's loaded.
+- **Archives** stay open, one reader each (a mutex each), opened again when the file on disk is
+  newer. An object or file that can't be read is reported once on the console and left as it was.
+- **Not yet:** materials and face sets (every mesh gets the default surface), curves and points,
+  transforms evaluated between frames for the simulations (a collider following an Alembic
+  object moves once a frame), reading in the background (a heavy deforming mesh is read on the
+  frame's thread).
+- **Checked:** an archive written by Blender 5.1 (a cube moving and turning, a grid deformed by a
+  wave modifier, a camera dollying in), frames 1 and 48; and `liquid_vortex.lune`'s camera and
+  plane exported to Alembic and read back frame the same image as the scene's own camera (the
+  horizon on the same row, no pixel 10 levels apart).
+
 ## Comparison with Mitsuba
 
 The validation of glass, absorption and dispersion: the same frame rendered by Lune and by

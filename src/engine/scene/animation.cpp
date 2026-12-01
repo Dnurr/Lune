@@ -1,4 +1,5 @@
 #include "animation.h"
+#include "engine/io/alembicsource.h"
 
 #include <QColor>
 #include <QVector3D>
@@ -325,6 +326,8 @@ void apply(Scene &scene)
     }
     for (EntityId id : ids)
         scene.modifyEntity(id, [frame](Entity &e) { applyTo(e, frame); });
+    // The entities following Alembic files: their transforms, meshes and lenses at this frame.
+    AlembicSource::apply(scene);
 }
 
 std::vector<double> keyFrames(const Entity &entity)

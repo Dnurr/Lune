@@ -58,7 +58,8 @@ double tangent(const AnimationTrack &track, PropertyType type, int key, int inde
 
 // Writes every animated property of `entity` at `frame`. Returns true if a value changed.
 bool applyTo(Entity &entity, double frame);
-// The same for every entity of the scene, at its frame (entityChanged only where needed).
+// The same for every entity of the scene, at its frame (entityChanged only where needed), then
+// the entities following Alembic files (AlembicSource::apply).
 void apply(Scene &scene);
 // Every frame that has a key of `entity` (any property), sorted, without repeats.
 std::vector<double> keyFrames(const Entity &entity);
