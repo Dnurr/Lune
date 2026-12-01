@@ -34,6 +34,7 @@ if not exist "%STAGE%\vcruntime140.dll" echo [WARNING] MSVC runtime not copied: 
 
 xcopy /e /i /q /y "demos" "%STAGE%\demos" >nul || goto :fail
 copy /y "LICENSE" "%STAGE%\LICENSE.txt" >nul
+copy /y "NOTICE" "%STAGE%\NOTICE.txt" >nul
 (
     echo Lune - real-time renderer and editor for visual effects
     echo.

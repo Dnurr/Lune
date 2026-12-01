@@ -309,4 +309,6 @@ Techniques adapted in the shaders (`src/engine/render/shaders/display.frag`):
 
 ## License
 
-Lune is released under the [MIT License](LICENSE). Copyright (c) 2026 Stefano Russo.
+Lune is released under the [Apache License 2.0](LICENSE); see also [NOTICE](NOTICE).
+Copyright 2026 Stefano Russo. Versions up to commit `ec8d80c` (1 December 2026) were released
+under the MIT License and stay available under it.

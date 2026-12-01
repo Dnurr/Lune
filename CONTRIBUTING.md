@@ -127,5 +127,8 @@ The labels are listed in [.github/labels.yml](.github/labels.yml).
 
 ## License
 
-Lune is under the [MIT License](LICENSE). By contributing you agree that your contribution is
-released under it too.
+Lune is under the [Apache License 2.0](LICENSE). As its section 5 says, a contribution you
+submit (a pull request, a patch) is under the same license, patent grant included, unless you
+state otherwise; no separate agreement is needed. Only submit code you have the right to
+license this way. Code taken from elsewhere keeps its own license: say where it comes from in
+the pull request, and add it to "Third-party" in the README.
