@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <QIcon>
 
 #include "frontend/core/batchrender.h"
 #include "frontend/editor.h"
@@ -11,6 +12,8 @@ int main(int argc, char *argv[]) {
     // Where QSettings keeps the editor layout (on Windows: HKEY_CURRENT_USER\Software\Lune\Lune).
     QApplication::setOrganizationName(QStringLiteral("Lune"));
     QApplication::setApplicationName(QStringLiteral("Lune"));
+    // Every window's icon (title bar, taskbar, Alt+Tab): the sizes of assets/app.ico.
+    QApplication::setWindowIcon(QIcon(QStringLiteral(":/app.ico")));
 #ifdef LUNE_VULKAN_RT
     // The viewport's Vulkan device with ray queries (VK_LAYER_LUNE_ray_tracing): the traced
     // shading on the RT cores in the viewport too.

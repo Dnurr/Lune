@@ -403,6 +403,17 @@ if(LUNE_BUILD_TESTS)
     add_subdirectory(tests)
 endif()
 
+# The application's icon (assets/app.ico, from assets/icons/app.svg by tools/make_app_icon.py):
+# the windows' through Qt's resources (main.cpp), Lune.exe's through a Windows resource.
+qt6_add_resources(Lune "appicon"
+    PREFIX "/"
+    BASE "assets"
+    FILES assets/app.ico
+)
+if(WIN32)
+    target_sources(Lune PRIVATE assets/app.rc)
+endif()
+
 # Interface icons (assets/icons/*.svg, white on transparent), at :/icons/<name>.svg; the
 # editor tints them with the theme's colors (frontend/theme/icons.h).
 file(GLOB LUNE_ICONS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/*.svg")

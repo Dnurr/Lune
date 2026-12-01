@@ -1,0 +1,3 @@
+// Lune.exe's icon in Explorer and on the taskbar (assets/app.ico, made by tools/make_app_icon.py).
+// The windows get the same file through Qt's resources (main.cpp, :/app.ico).
+IDI_ICON1 ICON "app.ico"
