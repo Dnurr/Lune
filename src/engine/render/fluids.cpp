@@ -818,7 +818,7 @@ void FluidSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float seco
         const bool fileMode = f.mode == FluidVolume::File;
         std::shared_ptr<const VdbFrame> file;
         if (fileMode) {
-            const int maxVoxels = qBound(8, f.resolution, 256);
+            const int maxVoxels = FluidVolume::MaxFileAxis; // the file's own resolution, up to that
             const int number = timeline.start + target + f.frameOffset;
             if (f.file.isEmpty()) {
                 file = std::make_shared<VdbFrame>(); // nothing to read: an empty grid
@@ -871,12 +871,15 @@ void FluidSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float seco
             v.nz = nz;
             v.fileMode = fileMode;
             v.file.reset();
-            // File mode draws the density only: the simulation's other fields as stand-ins.
+            // File mode draws the density only (the file is uploaded into density[d]): the
+            // simulation's other fields, and the other density, as stand-ins.
             const int sx = fileMode ? 1 : nx, sy = fileMode ? 1 : ny, sz = fileMode ? 1 : nz;
             const auto flags = QRhiTexture::ThreeDimensional | QRhiTexture::UsedWithLoadStore;
             for (int i = 0; i < 2; ++i) {
+                const bool standIn = fileMode && i != v.d;
                 v.velocity[size_t(i)].reset(m_rhi->newTexture(QRhiTexture::RGBA16F, sx, sy, sz, 1, flags));
-                v.density[size_t(i)].reset(m_rhi->newTexture(QRhiTexture::RGBA16F, nx, ny, nz, 1, flags));
+                v.density[size_t(i)].reset(m_rhi->newTexture(QRhiTexture::RGBA16F, standIn ? 1 : nx, standIn ? 1 : ny,
+                                                             standIn ? 1 : nz, 1, flags));
                 v.pressure[size_t(i)].reset(m_rhi->newTexture(QRhiTexture::R32F, sx, sy, sz, 1, flags));
                 for (auto *t : { v.velocity[size_t(i)].get(), v.density[size_t(i)].get(), v.pressure[size_t(i)].get() }) {
                     t->create();

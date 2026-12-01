@@ -716,7 +716,6 @@ bool Editor::addVdbVolume(const QString &path, QString *error)
     FluidVolume f;
     f.mode = FluidVolume::File;
     f.file = path;
-    f.resolution = 256; // the most a volume takes: files are averaged down only past it
     e.fluid = f;
     m_undo->push(new AddEntityCommand(m_scene, m_selection, e));
     return true;

@@ -287,7 +287,10 @@ struct FluidVolume
 
     bool enabled = true;
     QVector3D size { 4.0f, 4.0f, 4.0f };
-    int resolution = 64;
+    int resolution = 64; // Simulate and Particles modes: voxels along the box's longest side, 8..256
+    // File mode: the most voxels along a file's longest axis (a larger one is averaged down).
+    // PathTracer::MaxBrickAxis covers it.
+    static constexpr int MaxFileAxis = 512;
 
     // Solver (the author's passes read these; see fluid_*.comp)
     float dissipation = 0.05f;  // fraction of the smoke lost per second
@@ -324,8 +327,9 @@ struct FluidVolume
 
     // File mode (engine/io/vdbsequence.h): any file of the sequence (absolute; relative to the
     // scene in files), and what to add to the timeline's frame to get the file's number. The
-    // grid has at most `resolution` voxels along its longest axis (larger files are averaged
-    // down); `size` isn't used (the box is the file's), the entity's transform moves it.
+    // grid is the file's, up to MaxFileAxis voxels along its longest axis (larger files are
+    // averaged down); `resolution` and `size` aren't used (the box is the file's), the entity's
+    // transform moves it.
     QString file;
     int frameOffset = 0;
 

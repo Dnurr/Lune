@@ -1290,7 +1290,7 @@ with the reason).
 
 A Fluid Volume in **File** mode (`FluidVolume::File`) draws an OpenVDB sequence instead of
 simulating: a Pyro simulation from Houdini, or any `.vdb` per frame. File > Import OpenVDB, or a
-`.vdb` dropped on the viewport, makes one (named after the sequence, `resolution` 256).
+`.vdb` dropped on the viewport, makes one (named after the sequence).
 
 - **The sequence:** `file` is any file of it; the digits right before `.vdb` are the frame
   number (`VdbSequence::frameFile()`: `pyro.0001.vdb` -> `pyro.0042.vdb`, the padding kept).
@@ -1302,9 +1302,12 @@ simulating: a Pyro simulation from Houdini, or any `.vdb` per frame. File > Impo
   as the volume's density texture (RGBA16F: x smoke, y temperature). A grid with a frustum
   transform is refused. A temperature grid with another transform than the smoke's is sampled
   (trilinear) at the smoke's voxels.
-- **The resolution:** at most `resolution` voxels along the longest axis (256 at most, the
-  traced render's majorant atlas): a larger file is averaged down by a whole number of voxels
-  per axis (`step`), so its smoke's mass stays.
+- **The resolution:** the file's own (`resolution` isn't used: an upres from Houdini comes in
+  with its detail), up to `FluidVolume::MaxFileAxis` (512) voxels along the longest axis, what
+  the traced render's majorant atlas holds (`PathTracer::MaxBrickAxis`): a larger file is
+  averaged down by a whole number of voxels per axis (`step`), so its smoke's mass stays. GPU
+  memory: 8 bytes a voxel (one RGBA16F texture; the second density a simulation ping-pongs
+  with is 1x1x1 here), about 210 MB for 330 x 300 x 260 voxels.
 - **Placement:** the grid's own transform puts it in the world (where the other application
   had it); the entity's position and rotation move it from there. `size` isn't used.
 - **Reading** (`VdbCache`, `engine/io/vdbsequence.*`): on two worker threads, three frames ahead

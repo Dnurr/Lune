@@ -41,9 +41,10 @@ public:
     static constexpr int MaxVolumes = 4;
     // The majorant grid's cells: this many voxels per side (trace_volumes.glsl's VOLUME_BRICK).
     // The bricks atlas: a volume's cells x * y along a row, one row per z, MaxBrickAxis rows per
-    // volume (a grid has at most 256 voxels a side: FluidVolume::resolution).
+    // volume (a grid has at most 512 voxels a side: FluidVolume::MaxFileAxis; a simulation's 256,
+    // FluidVolume::resolution), so 4096 x 256 texels for MaxVolumes.
     static constexpr int BrickSize = 8;
-    static constexpr int MaxBrickAxis = 256 / BrickSize;
+    static constexpr int MaxBrickAxis = 512 / BrickSize;
 
     // A Fluid Volume as traced (from FluidSystem::tracedVolumes()): its fields and its look.
     struct Volume
