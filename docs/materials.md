@@ -74,7 +74,7 @@ meshes (a glass cube or ball) draw their far side first, then their near side.
 **subsurface** (0..1, default 0) is the share of the diffuse light that scatters inside the
 surface instead of bouncing off it (skin, wax, leaves, marble, milk), **subsurfaceColor** the
 tint it picks up, **subsurfaceRadius** how far it travels inside, in world units. They take
-effect once `mesh.frag`'s light loop uses them (see [below](#subsurface-in-meshfrag)).
+effect once `mesh.frag`'s light loop uses them (see "Subsurface in mesh.frag" below).
 
 ### Refraction
 
@@ -91,7 +91,7 @@ For blend materials, glass and liquids that bend what's behind them:
   white light into colors; glTF's convention, 20 divided by the Abbe number (about 0.33
   for crown glass, 0.36 diamond, 1 for dense flint).
 
-They take effect once `mesh.frag` uses them (see [below](#refraction-in-meshfrag)). The
+They take effect once `mesh.frag` uses them (see "Refraction in mesh.frag" below). The
 renderer side is in [rendering.md](rendering.md#refraction).
 
 ### Importing glTF materials

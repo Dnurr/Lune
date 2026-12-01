@@ -203,7 +203,7 @@ The zip runs on a machine without Qt or Visual Studio; it's what goes on the Rel
 
 ## Using the editor
 
-The [user guide](docs/guide/getting-started.md) covers the editor, from a first scene to renders and simulations; [Controls](docs/guide/controls.md) lists every mouse action and shortcut. The most used: right drag orbits, middle drag pans, the wheel zooms; **Shift+A** adds objects, **W / E / R** move, rotate and scale, **Ctrl+K** opens the command palette, **Space** plays the timeline, **F4** renders.
+The [user guide](https://myin-studios.gitbook.io/lune/user-guide/getting-started) covers the editor, from a first scene to renders and simulations; [Controls](docs/guide/controls.md) lists every mouse action and shortcut. The most used: right drag orbits, middle drag pans, the wheel zooms; **Shift+A** adds objects, **W / E / R** move, rotate and scale, **Ctrl+K** opens the command palette, **Space** plays the timeline, **F4** renders.
 
 ## Project layout
 
@@ -226,6 +226,9 @@ docs/                  documentation
 ```
 
 ## Documentation
+
+The documentation is also a website: **[myin-studios.gitbook.io/lune](https://myin-studios.gitbook.io/lune/)**,
+built from `docs/` (GitBook's Git Sync; edits on either side become commits).
 
 - [User guide](docs/guide/getting-started.md): using Lune, from a first scene to renders, animation and simulations.
 - [Architecture](docs/architecture.md): layers, how an edit flows through the editor, design decisions.
