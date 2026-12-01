@@ -595,8 +595,7 @@ given error.
 The traced shading traces on the GPU's RT cores when it has Vulkan ray queries: image renders
 (F4, F5, `--render`) whatever backend the viewport uses, and the viewport itself on the Vulkan
 backend. Elsewhere (the viewport on D3D11, D3D12 or OpenGL, a GPU without ray queries, a build
-without the Vulkan SDK) the compute BVH traces as before. The feasibility study is
-[rt-spike.md](rt-spike.md).
+without the Vulkan SDK) the compute BVH traces as before.
 
 - **The device:** `ImageRenderSession::preferHardwareRayTracing()` (set when a view is traced)
   makes `begin()` create a Vulkan device with the acceleration structure and ray query features

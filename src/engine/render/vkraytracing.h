@@ -3,7 +3,7 @@
 #include <QString>
 #include <QtGui/qtguiglobal.h>
 
-// Hardware ray tracing on Vulkan: the device side (docs/rt-spike.md, docs/rendering.md).
+// Hardware ray tracing on Vulkan: the device side (docs/rendering.md, "Hardware ray tracing").
 //
 // QRhi (Qt 6.8) has no ray tracing, and the devices it creates enable extensions but never
 // their feature structs (VkPhysicalDeviceAccelerationStructureFeaturesKHR,
