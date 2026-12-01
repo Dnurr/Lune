@@ -1,2 +1,4 @@
 * text=auto
 *.bat text eol=crlf
+# vcpkg applies these to LF sources: keep them LF in every checkout.
+cmake/vcpkg-ports/** text eol=lf
