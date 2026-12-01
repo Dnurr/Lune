@@ -276,11 +276,13 @@ struct FluidVolume
     };
     // What fills the box: the gas simulation (fed by Fluid Sources and by particles whose graph
     // has a To Smoke node naming this volume), or, without simulating, the To Smoke particles
-    // themselves, drawn as smoke where they are each frame.
+    // themselves, drawn as smoke where they are each frame, or an OpenVDB sequence read from
+    // `file` (another application's simulation: its grid, box and position are the file's).
     enum Mode
     {
         Simulate,
-        Particles
+        Particles,
+        File
     };
 
     bool enabled = true;
@@ -319,6 +321,13 @@ struct FluidVolume
     float detailScale = 0.1f;  // the size of its swirls (world units)
     int detailPeriod = 48;     // steps between resets of each rest field: longer stretches the
                                // noise more, shorter makes its fading in and out show
+
+    // File mode (engine/io/vdbsequence.h): any file of the sequence (absolute; relative to the
+    // scene in files), and what to add to the timeline's frame to get the file's number. The
+    // grid has at most `resolution` voxels along its longest axis (larger files are averaged
+    // down); `size` isn't used (the box is the file's), the entity's transform moves it.
+    QString file;
+    int frameOffset = 0;
 
     bool operator==(const FluidVolume &) const = default;
     // The same simulation: equal but for how it's drawn (look, detail strength and size). A change

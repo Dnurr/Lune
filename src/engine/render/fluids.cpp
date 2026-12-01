@@ -1,4 +1,5 @@
 #include "fluids.h"
+#include "engine/io/vdbsequence.h"
 #include <algorithm>
 #include <iterator>
 #include "shadernames.h"
@@ -664,7 +665,7 @@ std::vector<FluidSystem::ShownFields> FluidSystem::shownFields() const
         f.nz = v.nz;
         f.voxelSize = v.voxelSize;
         f.density = v.shown ? v.unpacked.get() : v.density[size_t(v.d)].get();
-        f.velocity = v.shown ? nullptr : v.velocity[size_t(v.v)].get();
+        f.velocity = v.shown || v.fileMode ? nullptr : v.velocity[size_t(v.v)].get();
         if (f.density)
             out.push_back(f);
     }
@@ -677,6 +678,8 @@ QList<QPair<int, int>> FluidSystem::cachedFrames() const
     std::vector<int> common;
     bool first = true;
     for (const auto &[id, v] : m_volumes) {
+        if (v.fileMode)
+            continue; // read from files: any frame, nothing cached
         std::vector<int> steps = { 0 };
         if (v.stepsDone > 0)
             steps.push_back(v.stepsDone);
@@ -810,28 +813,77 @@ void FluidSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float seco
         v.model = boxFrame(entity.transform);
         v.model.scale(f.size);
 
-        // The grid: cubic voxels, `resolution` along the longest side.
-        const float longest = qMax(f.size.x(), qMax(f.size.y(), f.size.z()));
-        const float voxel = longest / float(qMax(1, f.resolution));
-        const int nx = qMax(1, int(std::lround(f.size.x() / voxel)));
-        const int ny = qMax(1, int(std::lround(f.size.y() / voxel)));
-        const int nz = qMax(1, int(std::lround(f.size.z() / voxel)));
-        if (!v.divergence || nx != v.nx || ny != v.ny || nz != v.nz) {
+        // File mode: this frame's file of the sequence (VdbCache: read in the background, a few
+        // frames ahead). Until it's read the last one stays on screen and the frame isn't done.
+        const bool fileMode = f.mode == FluidVolume::File;
+        std::shared_ptr<const VdbFrame> file;
+        if (fileMode) {
+            const int maxVoxels = qBound(8, f.resolution, 256);
+            const int number = timeline.start + target + f.frameOffset;
+            if (f.file.isEmpty()) {
+                file = std::make_shared<VdbFrame>(); // nothing to read: an empty grid
+            } else {
+                file = VdbCache::instance().frame(VdbSequence::frameFile(f.file, number), maxVoxels);
+                for (int ahead = 1; ahead <= 3; ++ahead)
+                    VdbCache::instance().prefetch(VdbSequence::frameFile(f.file, number + ahead), maxVoxels);
+            }
+            if (!file) {
+                m_pending = true;
+                if (v.fileMode && v.divergence) {
+                    m_voxels += quint64(v.nx) * quint64(v.ny) * quint64(v.nz);
+                    ++m_drawn;
+                }
+                continue;
+            }
+            if (file->error != v.fileError) {
+                v.fileError = file->error;
+                if (!file->error.isEmpty())
+                    qWarning("Fluid Volume \"%s\": %s", qPrintable(entity.name), qPrintable(file->error));
+            }
+        }
+
+        // The grid: cubic voxels, `resolution` along the longest side; in File mode the file's,
+        // rounded up to multiples of 8 voxels (a simulation's box grows from frame to frame: the
+        // textures are made again less often), the box from its first voxel's corner.
+        float voxel = 0.0f;
+        int nx = 0, ny = 0, nz = 0;
+        if (fileMode) {
+            auto padded = [](int n) { return qMax(8, (n + 7) / 8 * 8); };
+            nx = padded(file->nx);
+            ny = padded(file->ny);
+            nz = padded(file->nz);
+            voxel = file->voxelSize > 0.0f ? file->voxelSize : 1.0f;
+            QMatrix4x4 box = file->indexToWorld; // the unit box -> the padded grid, in world space
+            box.translate(0.5f * float(nx) - 0.5f, 0.5f * float(ny) - 0.5f, 0.5f * float(nz) - 0.5f);
+            box.scale(float(nx), float(ny), float(nz));
+            v.model = boxFrame(entity.transform) * box;
+        } else {
+            const float longest = qMax(f.size.x(), qMax(f.size.y(), f.size.z()));
+            voxel = longest / float(qMax(1, f.resolution));
+            nx = qMax(1, int(std::lround(f.size.x() / voxel)));
+            ny = qMax(1, int(std::lround(f.size.y() / voxel)));
+            nz = qMax(1, int(std::lround(f.size.z() / voxel)));
+        }
+        if (!v.divergence || nx != v.nx || ny != v.ny || nz != v.nz || fileMode != v.fileMode) {
             retire(v);
             v.nx = nx;
             v.ny = ny;
             v.nz = nz;
+            v.fileMode = fileMode;
+            v.file.reset();
+            // File mode draws the density only: the simulation's other fields as stand-ins.
+            const int sx = fileMode ? 1 : nx, sy = fileMode ? 1 : ny, sz = fileMode ? 1 : nz;
             const auto flags = QRhiTexture::ThreeDimensional | QRhiTexture::UsedWithLoadStore;
             for (int i = 0; i < 2; ++i) {
-                v.velocity[size_t(i)].reset(m_rhi->newTexture(QRhiTexture::RGBA16F, nx, ny, nz, 1, flags));
+                v.velocity[size_t(i)].reset(m_rhi->newTexture(QRhiTexture::RGBA16F, sx, sy, sz, 1, flags));
                 v.density[size_t(i)].reset(m_rhi->newTexture(QRhiTexture::RGBA16F, nx, ny, nz, 1, flags));
-                v.pressure[size_t(i)].reset(m_rhi->newTexture(QRhiTexture::R32F, nx, ny, nz, 1, flags));
+                v.pressure[size_t(i)].reset(m_rhi->newTexture(QRhiTexture::R32F, sx, sy, sz, 1, flags));
                 for (auto *t : { v.velocity[size_t(i)].get(), v.density[size_t(i)].get(), v.pressure[size_t(i)].get() }) {
                     t->create();
                     fixVolumeStorageView(m_rhi, t);
                 }
             }
-            v.divergence.reset(m_rhi->newTexture(QRhiTexture::R32F, nx, ny, nz, 1, flags));
+            v.divergence.reset(m_rhi->newTexture(QRhiTexture::R32F, sx, sy, sz, 1, flags));
             v.divergence->create();
             fixVolumeStorageView(m_rhi, v.divergence.get());
             v.stepUniforms.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, quint32(MaxStepsPerFrame) * stride));
@@ -920,6 +972,40 @@ void FluidSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float seco
             dispatches.push_back({ m_splatPipe.get(), srb.get(), quint32(block) * splatStride, (s.capacity + 255) / 256, 1, 1 });
             retire(srb); // lives until the frames using it are done
         };
+
+        // File mode: no simulation; the file's grid, uploaded when the frame changed.
+        if (fileMode) {
+            revisionGuard.manual = true;
+            v.settings.detail = 0.0f; // no rest coordinates without a simulation
+            v.shown = false;
+            if (!v.snapshots.empty() || !v.frames.empty())
+                dropSnapshots(v);
+            v.stepsDone = 0;        // drawn (the fields are this frame's)
+            v.reference = Entity(); // back to Simulate: from cleared fields
+            if (file != v.file) {
+                // A slice per upload entry (a 3D texture's layer is its slice), the padding zero.
+                const size_t row = size_t(nx) * 4; // halves
+                QList<QRhiTextureUploadEntry> entries;
+                entries.reserve(nz);
+                for (int z = 0; z < nz; ++z) {
+                    QByteArray slice(qsizetype(row * size_t(ny) * 2), '\0');
+                    if (z < file->nz && !file->texels.empty()) {
+                        auto *out = reinterpret_cast<quint16 *>(slice.data());
+                        for (int y = 0; y < file->ny; ++y)
+                            std::memcpy(out + size_t(y) * row,
+                                        file->texels.data() + (size_t(z) * size_t(file->ny) + size_t(y)) * size_t(file->nx) * 4,
+                                        size_t(file->nx) * 4 * 2);
+                    }
+                    entries.append(QRhiTextureUploadEntry(z, 0, QRhiTextureSubresourceUploadDescription(slice)));
+                }
+                QRhiTextureUploadDescription upload;
+                upload.setEntries(entries.cbegin(), entries.cend());
+                rub->uploadTexture(v.density[size_t(v.d)].get(), upload);
+                v.file = file;
+                ++v.revision;
+            }
+            continue;
+        }
 
         // Particles mode: no simulation; the particles as they are now are the smoke.
         if (f.mode == FluidVolume::Particles) {

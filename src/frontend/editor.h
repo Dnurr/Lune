@@ -86,6 +86,8 @@ private:
     // put in its slots: one undo step. `restOnGround`: its lowest point at `position`.
     // False and `error` set if the file can't be loaded.
     bool addModel(const QString &path, QString *error, const QVector3D &position = QVector3D(), bool restOnGround = false);
+    // A Fluid Volume in File mode reading the OpenVDB sequence `path` belongs to (one undo step).
+    bool addVdbVolume(const QString &path, QString *error);
     void addLight(Light::Type type);
     // A camera where the viewport looks from (with a Post Process, every effect off).
     void addCamera();
@@ -97,6 +99,7 @@ private:
     void applyRenderSettings();
     static Entity lightPrototype(Light::Type type); // name, transform and light of a new light
     void importMeshFile();
+    void importVdbFile();
     void deleteSelected();
     // The selected entity to the clipboard (with its materials), and back into the scene.
     void copySelected();

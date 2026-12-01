@@ -1,6 +1,6 @@
 #pragma once
 
-// lune_pipeline: the production file formats Lune writes through the reference libraries
+// lune_pipeline: the production file formats Lune writes and reads through the reference libraries
 // (OpenVDB for volumes, Alembic for animated meshes), as a DLL with a C interface.
 //
 // The libraries are C++ with heavy dependencies (TBB, Blosc, Boost, Imath), so Lune doesn't
@@ -24,7 +24,7 @@
 #endif
 
 // Bumped when a signature below changes: Lune refuses a DLL of another version.
-#define LUNE_PIPELINE_VERSION 2
+#define LUNE_PIPELINE_VERSION 3
 
 // A dense grid of voxels, written sparse (only the voxels whose magnitude is above
 // `tolerance` become active).
@@ -72,6 +72,75 @@ typedef int (*LuneAbcWriteCameraFn)(void *archive, int object, const double *mat
 // Finishes the file (also on failure: what was written so far stays readable).
 typedef void (*LuneAbcCloseFn)(void *archive);
 
+// --- Reading ---------------------------------------------------------------------------------
+
+// A volume read from a .vdb file, as Lune draws it: the smoke and the temperature on one dense
+// grid over the smoke grid's active voxels. Freed with lune_vdb_free().
+struct LuneVdbVolume
+{
+    int nx, ny, nz;            // voxels (0 when the smoke grid has no active voxel)
+    double indexToWorld[16];   // voxel (i, j, k) of the dense grid -> world, its center (layout as
+                               // LunePipelineGrid::indexToWorld)
+    int step;                  // the file's voxels per dense voxel along each axis (1: as in the
+                               // file; more: averaged down to fit maxVoxels)
+    int hasTemperature;
+    float *values;             // nx * ny * nz * 2: smoke, temperature; x fastest, then y, then z
+    char smokeGrid[64];        // the grids read ("" when none)
+    char temperatureGrid[64];
+    char grids[1024];          // every grid of the file, "name (type)" separated by ", "
+};
+// The smoke: the float grid named "density", else the first fog volume, else the first float
+// grid. The temperature: "temperature", else "heat", else "flame" (float grids). `maxVoxels`: the
+// most dense voxels along the longest axis. Null and `error` on failure.
+typedef LuneVdbVolume *(*LuneVdbReadFn)(const char *path, int maxVoxels, char *error, int errorSize);
+typedef void (*LuneVdbFreeFn)(LuneVdbVolume *volume);
+
+// An Alembic archive opened for reading (any thread, one at a time per reader).
+enum LuneAbcKind
+{
+    LuneAbcKindOther = 0,
+    LuneAbcKindMesh = 1,   // a polygon or subdivision mesh (subdivision read as its cage)
+    LuneAbcKindCamera = 2,
+};
+struct LuneAbcObjectInfo
+{
+    char path[512];        // the object's full path in the archive, e.g. "/pyro/smoke_geo/mesh"
+    char name[128];        // its name (the transform's above a shape, as Houdini and Blender show)
+    int kind;              // LuneAbcKind
+    int animatedTransform; // its world transform changes over time
+    int animatedShape;     // meshes: the points (or the topology) change over time
+};
+// The archive's objects (meshes and cameras; transforms are folded into their world matrices),
+// and its time range in seconds.
+typedef void *(*LuneAbcReadOpenFn)(const char *path, char *error, int errorSize);
+typedef int (*LuneAbcReadObjectCountFn)(void *reader);
+typedef int (*LuneAbcReadObjectFn)(void *reader, int index, LuneAbcObjectInfo *info);
+typedef void (*LuneAbcReadTimeRangeFn)(void *reader, double *startSeconds, double *endSeconds);
+// Object `index`'s world transform at `seconds` (its transforms and their parents', layout as
+// LunePipelineGrid::indexToWorld).
+typedef int (*LuneAbcReadTransformFn)(void *reader, int index, double seconds, double *matrix, char *error,
+                                      int errorSize);
+// A mesh at `seconds`, in its object space, as triangles: a vertex per face corner (so split
+// normals and UV seams stay), counter-clockwise front faces (Lune's), UVs with (0, 0) at the
+// image's top-left (Lune's). Normals: the file's, else smooth ones from the faces. Freed with
+// lune_abc_free_mesh().
+struct LuneAbcMesh
+{
+    int vertexCount;
+    float *positions; // 3 per vertex
+    float *normals;   // 3 per vertex
+    float *uvs;       // 2 per vertex, or null without UVs
+    int triangleCount;
+    int *triangles;   // 3 per triangle
+};
+typedef LuneAbcMesh *(*LuneAbcReadMeshFn)(void *reader, int index, double seconds, char *error, int errorSize);
+typedef void (*LuneAbcFreeMeshFn)(LuneAbcMesh *mesh);
+// A camera at `seconds`: its world transform (looking along -Z, +Y up), vertical field of view
+// (degrees), aspect of its film back, clipping planes.
+typedef int (*LuneAbcReadCameraFn)(void *reader, int index, double seconds, double *matrix, double *verticalFovDegrees,
+                                   double *aspect, double *nearPlane, double *farPlane, char *error, int errorSize);
+typedef void (*LuneAbcReadCloseFn)(void *reader);
+
 LUNE_PIPELINE_API int lune_pipeline_version(void);
 LUNE_PIPELINE_API const char *lune_pipeline_libraries(void);
 LUNE_PIPELINE_API int lune_vdb_write(const char *path, const LunePipelineGrid *grids, int count, char *error,
@@ -89,3 +158,17 @@ LUNE_PIPELINE_API int lune_abc_write_camera(void *archive, int object, const dou
                                             double aspect, double nearPlane, double farPlane, char *error,
                                             int errorSize);
 LUNE_PIPELINE_API void lune_abc_close(void *archive);
+LUNE_PIPELINE_API LuneVdbVolume *lune_vdb_read(const char *path, int maxVoxels, char *error, int errorSize);
+LUNE_PIPELINE_API void lune_vdb_free(LuneVdbVolume *volume);
+LUNE_PIPELINE_API void *lune_abc_read_open(const char *path, char *error, int errorSize);
+LUNE_PIPELINE_API int lune_abc_read_object_count(void *reader);
+LUNE_PIPELINE_API int lune_abc_read_object(void *reader, int index, LuneAbcObjectInfo *info);
+LUNE_PIPELINE_API void lune_abc_read_time_range(void *reader, double *startSeconds, double *endSeconds);
+LUNE_PIPELINE_API int lune_abc_read_transform(void *reader, int index, double seconds, double *matrix, char *error,
+                                              int errorSize);
+LUNE_PIPELINE_API LuneAbcMesh *lune_abc_read_mesh(void *reader, int index, double seconds, char *error, int errorSize);
+LUNE_PIPELINE_API void lune_abc_free_mesh(LuneAbcMesh *mesh);
+LUNE_PIPELINE_API int lune_abc_read_camera(void *reader, int index, double seconds, double *matrix,
+                                           double *verticalFovDegrees, double *aspect, double *nearPlane,
+                                           double *farPlane, char *error, int errorSize);
+LUNE_PIPELINE_API void lune_abc_read_close(void *reader);

@@ -1,95 +1,18 @@
 #include "simexport.h"
 
-#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
-#include <QLibrary>
 #include <QRegularExpression>
 #include <cmath>
 #include <memory>
-#ifdef Q_OS_WIN
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#endif
 
 #include "engine/render/imagerender.h"
 #include "engine/scene/animation.h"
 #include "engine/scene/scene.h"
-#include "pipeline/lunepipeline.h"
+#include "engine/io/pipelinelibrary.h"
 
 namespace
 {
-// lune_pipeline.dll's functions, resolved once.
-struct Pipeline
-{
-    QLibrary library;
-    bool loaded = false;
-    QString why;
-    LunePipelineLibrariesFn libraries = nullptr;
-    LuneVdbWriteFn vdbWrite = nullptr;
-    LuneAbcOpenFn abcOpen = nullptr;
-    LuneAbcAddObjectFn abcAddObject = nullptr;
-    LuneAbcWriteMeshFn abcWriteMesh = nullptr;
-    LuneAbcWriteTransformFn abcWriteTransform = nullptr;
-    LuneAbcAddCameraFn abcAddCamera = nullptr;
-    LuneAbcWriteCameraFn abcWriteCamera = nullptr;
-    LuneAbcCloseFn abcClose = nullptr;
-};
-
-Pipeline &pipeline()
-{
-    static Pipeline p;
-    static bool tried = false;
-    if (tried)
-        return p;
-    tried = true;
-    // In pipeline/ next to the executable, with the libraries it links. Windows looks for those
-    // in the DLL's own folder only when asked (LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR), which QLibrary
-    // doesn't: loaded here first, QLibrary then finds it loaded.
-    const QString path = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("pipeline/lune_pipeline"));
-#ifdef Q_OS_WIN
-    const QString dll = QDir::toNativeSeparators(path + QStringLiteral(".dll"));
-    HMODULE preload = LoadLibraryExW(reinterpret_cast<const wchar_t *>(dll.utf16()), nullptr,
-                                     LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-#endif
-    p.library.setFileName(path);
-    const bool loaded = p.library.load();
-#ifdef Q_OS_WIN
-    if (preload)
-        FreeLibrary(preload); // QLibrary holds its own reference
-#endif
-    if (!loaded) {
-        p.why = QFileInfo::exists(path + QStringLiteral(".dll"))
-                    ? QStringLiteral("lune_pipeline.dll didn't load (%1).").arg(p.library.errorString())
-                    : QStringLiteral("This Lune was built without OpenVDB and Alembic (third_party/vcpkg-pipeline, "
-                                     "see docs/rendering.md, \"Simulation export\").");
-        return p;
-    }
-    auto version = reinterpret_cast<LunePipelineVersionFn>(p.library.resolve("lune_pipeline_version"));
-    if (!version || version() != LUNE_PIPELINE_VERSION) {
-        p.why = QStringLiteral("lune_pipeline.dll is from another build of Lune.");
-        p.library.unload();
-        return p;
-    }
-    auto get = [&](auto &fn, const char *name) {
-        fn = reinterpret_cast<std::remove_reference_t<decltype(fn)>>(p.library.resolve(name));
-        return fn != nullptr;
-    };
-    if (!get(p.libraries, "lune_pipeline_libraries") || !get(p.vdbWrite, "lune_vdb_write")
-        || !get(p.abcOpen, "lune_abc_open") || !get(p.abcAddObject, "lune_abc_add_object")
-        || !get(p.abcWriteMesh, "lune_abc_write_mesh") || !get(p.abcWriteTransform, "lune_abc_write_transform")
-        || !get(p.abcAddCamera, "lune_abc_add_camera") || !get(p.abcWriteCamera, "lune_abc_write_camera")
-        || !get(p.abcClose, "lune_abc_close")) {
-        p.why = QStringLiteral("lune_pipeline.dll lacks some functions.");
-        p.library.unload();
-        return p;
-    }
-    p.loaded = true;
-    return p;
-}
-
 // QMatrix4x4 -> the pipeline's layout (column vectors, row-major).
 void toRowMajor(const QMatrix4x4 &m, double *out)
 {
@@ -166,7 +89,7 @@ bool writeVolume(const QString &path, const ImageRenderSession::FluidFields &f, 
         grid("vel", 3, velocity.data(), false, kVelocityTolerance);
     }
     char message[512] = {};
-    if (!pipeline().vdbWrite(QDir::toNativeSeparators(path).toUtf8().constData(), grids.data(), int(grids.size()),
+    if (!pipelineLibrary().vdbWrite(QDir::toNativeSeparators(path).toUtf8().constData(), grids.data(), int(grids.size()),
                              message, int(sizeof(message)))) {
         if (error)
             *error = QStringLiteral("Can't write %1: %2").arg(QDir::toNativeSeparators(path), QString::fromUtf8(message));
@@ -182,7 +105,7 @@ struct Abc
     ~Abc()
     {
         if (archive)
-            pipeline().abcClose(archive);
+            pipelineLibrary().abcClose(archive);
     }
 };
 
@@ -207,7 +130,7 @@ bool writeMesh(void *archive, int object, const Mesh *mesh, QString *error)
         triangles.assign(mesh->indices.begin(), mesh->indices.end());
     }
     char message[512] = {};
-    if (!pipeline().abcWriteMesh(archive, object, positions.data(), int(positions.size() / 3),
+    if (!pipelineLibrary().abcWriteMesh(archive, object, positions.data(), int(positions.size() / 3),
                                  normals.empty() ? nullptr : normals.data(), triangles.data(),
                                  int(triangles.size() / 3), message, int(sizeof(message))))
         return abcFailed(message, error);
@@ -217,7 +140,7 @@ bool writeMesh(void *archive, int object, const Mesh *mesh, QString *error)
 
 bool SimExport::available(QString *why)
 {
-    const Pipeline &p = pipeline();
+    const PipelineLibrary &p = pipelineLibrary();
     if (why)
         *why = p.why;
     return p.loaded;
@@ -225,7 +148,7 @@ bool SimExport::available(QString *why)
 
 QString SimExport::libraries()
 {
-    return available() ? QString::fromUtf8(pipeline().libraries()) : QString();
+    return available() ? QString::fromUtf8(pipelineLibrary().libraries()) : QString();
 }
 
 bool SimExport::run(QRhi::Implementation backend, QWindow *window, const Scene &source, const Options &options,
@@ -289,7 +212,7 @@ bool SimExport::run(QRhi::Implementation backend, QWindow *window, const Scene &
         char message[512] = {};
         // Frame f at time (f - 1) / fps: Houdini's convention (frame 1 at time 0), so its
         // Alembic SOP shows Lune's frame numbers.
-        abc.archive = pipeline().abcOpen(QDir::toNativeSeparators(options.abcFile).toUtf8().constData(), timeline.fps,
+        abc.archive = pipelineLibrary().abcOpen(QDir::toNativeSeparators(options.abcFile).toUtf8().constData(), timeline.fps,
                                          double(first - 1) / timeline.fps, message, int(sizeof(message)));
         if (!abc.archive)
             return fail(QStringLiteral("Can't write %1: %2")
@@ -303,14 +226,14 @@ bool SimExport::run(QRhi::Implementation backend, QWindow *window, const Scene &
             return n;
         };
         if (hasLiquid) {
-            liquidObject = pipeline().abcAddObject(abc.archive, unique(QStringLiteral("Liquid")).toUtf8().constData(),
+            liquidObject = pipelineLibrary().abcAddObject(abc.archive, unique(QStringLiteral("Liquid")).toUtf8().constData(),
                                                    message, int(sizeof(message)));
             if (liquidObject < 0)
                 return abcFailed(message, error);
         }
         // The scene camera (the first enabled one), so the other application frames the same.
         if (const Entity *cam = scene.sceneCamera()) {
-            cameraObject = pipeline().abcAddCamera(abc.archive,
+            cameraObject = pipelineLibrary().abcAddCamera(abc.archive,
                                                    unique(safeName(cam->name, QStringLiteral("Camera"))).toUtf8().constData(),
                                                    message, int(sizeof(message)));
             if (cameraObject < 0)
@@ -319,7 +242,7 @@ bool SimExport::run(QRhi::Implementation backend, QWindow *window, const Scene &
         for (const Entity &e : scene.entities()) {
             if (!e.mesh || !e.visible)
                 continue;
-            const int o = pipeline().abcAddObject(abc.archive,
+            const int o = pipelineLibrary().abcAddObject(abc.archive,
                                                   unique(safeName(e.name, QStringLiteral("Mesh"))).toUtf8().constData(),
                                                   message, int(sizeof(message)));
             if (o < 0)
@@ -372,7 +295,7 @@ bool SimExport::run(QRhi::Implementation backend, QWindow *window, const Scene &
             char message[512] = {};
             const double identity[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
             if (liquidObject >= 0) {
-                if (!pipeline().abcWriteTransform(abc.archive, liquidObject, identity, message, int(sizeof(message))))
+                if (!pipelineLibrary().abcWriteTransform(abc.archive, liquidObject, identity, message, int(sizeof(message))))
                     return abcFailed(message, error);
                 const MeshPtr liquid = session.liquidMesh(); // world space
                 if (!writeMesh(abc.archive, liquidObject, liquid.get(), error))
@@ -388,7 +311,7 @@ bool SimExport::run(QRhi::Implementation backend, QWindow *window, const Scene &
                 double m[16];
                 toRowMajor(t.matrix(), m);
                 const QSize size = options.imageSize.isEmpty() ? QSize(1920, 1080) : options.imageSize;
-                if (!pipeline().abcWriteCamera(abc.archive, cameraObject, m, lens.fieldOfView,
+                if (!pipelineLibrary().abcWriteCamera(abc.archive, cameraObject, m, lens.fieldOfView,
                                                double(size.width()) / double(size.height()), lens.nearPlane,
                                                lens.farPlane, message, int(sizeof(message))))
                     return abcFailed(message, error);
@@ -397,7 +320,7 @@ bool SimExport::run(QRhi::Implementation backend, QWindow *window, const Scene &
                 const Entity *e = scene.entity(id);
                 double m[16];
                 toRowMajor(e ? e->transform.matrix() : QMatrix4x4(), m);
-                if (!pipeline().abcWriteTransform(abc.archive, object, m, message, int(sizeof(message))))
+                if (!pipelineLibrary().abcWriteTransform(abc.archive, object, m, message, int(sizeof(message))))
                     return abcFailed(message, error);
                 if (f == first && !writeMesh(abc.archive, object, e ? e->mesh.get() : nullptr, error))
                     return false;

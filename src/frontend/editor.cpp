@@ -29,6 +29,7 @@
 #include <QProcess>
 #include <QProgressDialog>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QUrl>
 #include <cmath>
 #include <QSettings>
@@ -140,10 +141,13 @@ void Editor::createMenus()
     auto *importAction = new QAction("Import Mesh...", this);
     importAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_I));
     connect(importAction, &QAction::triggered, this, &Editor::importMeshFile);
+    auto *importVdb = new QAction("Import OpenVDB...", this);
+    connect(importVdb, &QAction::triggered, this, &Editor::importVdbFile);
     QMenu *file = menuBar()->addMenu("File");
     file->addActions({ newFile, openFile, saveFile, saveAs });
     file->addSeparator();
     file->addAction(importAction);
+    file->addAction(importVdb);
     // Export: the simulations for Houdini, Blender (greyed out, with the reason, without the
     // pipeline libraries).
     QMenu *exportMenu = file->addMenu("Export");
@@ -152,7 +156,7 @@ void Editor::createMenus()
     auto *exportAbc = exportMenu->addAction("Liquid and Meshes as Alembic...", this, [this] { exportSimulation(false); });
     QString noExport;
     if (!SimExport::available(&noExport)) {
-        for (QAction *a : { exportVdb, exportAbc }) {
+        for (QAction *a : { exportVdb, exportAbc, importVdb }) {
             a->setEnabled(false);
             a->setToolTip(noExport);
             a->setStatusTip(noExport);
@@ -531,7 +535,7 @@ void Editor::createPanels()
     connect(m_viewport, &Viewport::fluidCacheChanged, m_timeline, &TimelinePanel::setCachedFrames);
 
     // Drag and drop onto the viewport (from the Assets panel or the file manager).
-    m_viewport->setDropSuffixes({ "obj", "gltf", "glb", "hdr", "lune" });
+    m_viewport->setDropSuffixes({ "obj", "gltf", "glb", "hdr", "lune", "vdb" });
     connect(m_viewport, &Viewport::filesDropped, this, &Editor::dropFiles);
 
     // Created last so it sits above the panels.
@@ -661,6 +665,38 @@ void Editor::applyRenderSettings()
     ViewSettings v = m_viewport->viewSettings();
     m_renderSettings.applyTraced(v);
     m_viewport->setViewSettings(v);
+}
+
+void Editor::importVdbFile()
+{
+    const QString path = QFileDialog::getOpenFileName(this, "Import OpenVDB", lastDirectory(),
+                                                      QStringLiteral("OpenVDB (*.vdb)"));
+    if (path.isEmpty())
+        return;
+    QString error;
+    if (!addVdbVolume(path, &error))
+        QMessageBox::warning(this, "Import OpenVDB", error);
+}
+
+bool Editor::addVdbVolume(const QString &path, QString *error)
+{
+    QString why;
+    if (!SimExport::available(&why)) {
+        *error = why;
+        return false;
+    }
+    // Named after the sequence ("pyro.0042.vdb": "pyro").
+    QString base = QFileInfo(path).completeBaseName();
+    base.remove(QRegularExpression(QStringLiteral("[._-]?\\d+$")));
+    Entity e;
+    e.name = m_scene->uniqueName(base.isEmpty() ? QStringLiteral("VDB") : base);
+    FluidVolume f;
+    f.mode = FluidVolume::File;
+    f.file = path;
+    f.resolution = 256; // the most a volume takes: files are averaged down only past it
+    e.fluid = f;
+    m_undo->push(new AddEntityCommand(m_scene, m_selection, e));
+    return true;
 }
 
 void Editor::importMeshFile()
@@ -1379,6 +1415,13 @@ void Editor::dropFiles(const QStringList &paths, const QPointF &pos)
         const QString suffix = QFileInfo(path).suffix().toLower();
         if (suffix == QLatin1String("hdr")) {
             useEnvironmentImage(path);
+            continue;
+        }
+        if (suffix == QLatin1String("vdb")) {
+            // Placed by the file itself (its grid's transform), not at the drop point.
+            QString error;
+            if (!addVdbVolume(path, &error))
+                errors.append(error);
             continue;
         }
         if (suffix == QLatin1String("lune"))

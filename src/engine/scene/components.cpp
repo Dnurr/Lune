@@ -507,7 +507,9 @@ ComponentDesc fluidVolumeComponent()
     PropertyDesc advection = prop("advection", "solver", PropertyType::Enum);
     advection.options = { QStringLiteral("semi-Lagrangian"), QStringLiteral("MacCormack") };
     PropertyDesc mode = prop("mode", "", PropertyType::Enum);
-    mode.options = { QStringLiteral("simulate"), QStringLiteral("particles") };
+    mode.options = { QStringLiteral("simulate"), QStringLiteral("particles"), QStringLiteral("file") };
+    PropertyDesc file = prop("file", "file", PropertyType::File);
+    file.fileFilter = QStringLiteral("OpenVDB (*.vdb)");
     ComponentDesc c;
     c.name = QStringLiteral("Fluid Volume");
     c.properties = {
@@ -533,6 +535,8 @@ ComponentDesc fluidVolumeComponent()
         prop("period", "detail", PropertyType::Float, 0.2, 4.0, 1000.0),
         mode,
         prop("anisotropy", "look", PropertyType::Float, 0.01, -0.95, 0.95),
+        file,
+        prop("frame offset", "file", PropertyType::Float, 0.2, -1e6, 1e6),
     };
     c.present = [](const Entity &e) { return e.fluid.has_value(); };
     c.get = [](const Entity &e, int i) -> QVariant {
@@ -562,6 +566,8 @@ ComponentDesc fluidVolumeComponent()
         case 19: return double(f.detailPeriod);
         case 20: return int(f.mode);
         case 21: return double(f.anisotropy);
+        case 22: return f.file;
+        case 23: return double(f.frameOffset);
         }
         return {};
     };
@@ -596,8 +602,10 @@ ComponentDesc fluidVolumeComponent()
         case 17: f.detail = clamp(0.0, 10.0); break;
         case 18: f.detailScale = clamp(0.001, 100.0); break;
         case 19: f.detailPeriod = int(std::lround(qBound(4.0, x, 1000.0))); break;
-        case 20: f.mode = FluidVolume::Mode(qBound(0, v.toInt(), 1)); break;
+        case 20: f.mode = FluidVolume::Mode(qBound(0, v.toInt(), 2)); break;
         case 21: f.anisotropy = clamp(-0.95, 0.95); break;
+        case 22: f.file = v.toString(); break;
+        case 23: f.frameOffset = int(std::lround(qBound(-1e6, x, 1e6))); break;
         }
     };
     c.add = [](Entity &e) {

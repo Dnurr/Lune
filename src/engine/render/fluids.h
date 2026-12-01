@@ -17,6 +17,7 @@
 
 class Scene;
 class ParticleSystem;
+struct VdbFrame;
 
 // Gas simulated on grids: the Fluid Volume components of the scene (smoke, fire, dust), fed by
 // the Fluid Source components, drawn by ray marching.
@@ -88,6 +89,10 @@ class ParticleSystem;
 //   Particles  no simulation: each frame the particles as they are are splatted, and
 //              fluid_particle_resolve.comp makes that the density field (and clears the buffer).
 // At most MaxSmokeEmitters emitters per volume.
+//
+// Files (FluidVolume::File, docs/rendering.md "VDB import"): no simulation; each frame the
+// sequence's file (VdbCache, read in the background) uploaded into the density texture, which is
+// then the file's grid (rounded up to multiples of 8 voxels) placed by the file's transform.
 //
 // Shadows: each volume is also drawn into the shadow maps' translucency map, in every tile of
 // every shadowed light (fluid_shadow.vert: the box's faces toward the light; fluid_shadow.frag,
@@ -289,6 +294,11 @@ private:
         std::vector<int> particleSteps;
         QMatrix4x4 model;                 // box space -> world, this frame
         FluidVolume settings;             // this frame's, for drawing
+        // File mode: the textures are the file's grid (the velocity, pressure and divergence
+        // only 1x1x1), and the frame of the sequence in the density texture.
+        bool fileMode = false;
+        std::shared_ptr<const VdbFrame> file;
+        QString fileError;                // the last one reported
     };
     QRhiShaderResourceBindings *passBindings(Volume &v, Pass pass);
     // A copy (fluid_copy.comp): from the three textures to the other three. Its binding set is

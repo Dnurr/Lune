@@ -232,8 +232,8 @@ renderer studios use next to Houdini, in order of impact. Lune stays a VFX rende
 tiers that talks to Houdini both ways; procedural geometry (SOPs) is out of scope. Every new
 feature gets its scene in the comparisons with Mitsuba and Karma.
 
-- [ ] VDB import: render Houdini's simulations in Lune (density, temperature, velocity into the
-      Fluid Volume's fields, a sequence per frame) (Claude)
+- [x] VDB import: render Houdini's simulations in Lune: the Fluid Volume's File mode, a
+      sequence per frame, density and temperature, read in the background (Claude)
 - [ ] Alembic import: animated meshes and cameras (Claude)
 - [ ] Environment importance sampling in the traced render: the HDR's luminance as a 2D
       distribution, NEE towards the sky with MIS (Claude: the tables and buffers, Author: the

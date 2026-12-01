@@ -1277,6 +1277,47 @@ source's world velocity, read back as Lune has them; `--frames 20-24` gives the 
 as the whole range) and `demos/liquid_vortex.lune` (the liquid's mesh growing frame by frame,
 front faces outward, the cubes static).
 
+## Simulation import
+
+Another application's simulations, read through the same `lune_pipeline.dll` as the export
+(`engine/io/pipelinelibrary.*` loads it once for both; without it the imports are greyed out
+with the reason).
+
+### VDB import
+
+A Fluid Volume in **File** mode (`FluidVolume::File`) draws an OpenVDB sequence instead of
+simulating: a Pyro simulation from Houdini, or any `.vdb` per frame. File > Import OpenVDB, or a
+`.vdb` dropped on the viewport, makes one (named after the sequence, `resolution` 256).
+
+- **The sequence:** `file` is any file of it; the digits right before `.vdb` are the frame
+  number (`VdbSequence::frameFile()`: `pyro.0001.vdb` -> `pyro.0042.vdb`, the padding kept).
+  Timeline frame F reads number F + `frame offset`. A name without digits is one file for every
+  frame. A missing file is an empty frame (and a warning on the console).
+- **The grids** (`lune_vdb_read()`): the smoke is the float grid named `density`, else the first
+  fog volume, else the first float grid; the temperature (`emission` draws it) is `temperature`,
+  else `heat`, else `flame`. Both go into one dense grid over the smoke grid's active voxels,
+  as the volume's density texture (RGBA16F: x smoke, y temperature). A grid with a frustum
+  transform is refused. A temperature grid with another transform than the smoke's is sampled
+  (trilinear) at the smoke's voxels.
+- **The resolution:** at most `resolution` voxels along the longest axis (256 at most, the
+  traced render's majorant atlas): a larger file is averaged down by a whole number of voxels
+  per axis (`step`), so its smoke's mass stays.
+- **Placement:** the grid's own transform puts it in the world (where the other application
+  had it); the entity's position and rotation move it from there. `size` isn't used.
+- **Reading** (`VdbCache`, `engine/io/vdbsequence.*`): on two worker threads, three frames ahead
+  of the one drawn, kept within 2 GB for the process (the least recently used dropped first).
+  Until a frame is read, the last one stays on screen and `FluidSystem::pending()` is true, so
+  image renders wait for it.
+- **In FluidSystem:** like Particles mode, no simulation, no snapshots or cached frames, no
+  detail (no rest coordinates); the textures are the file's grid rounded up to multiples of 8
+  voxels (fewer remakes as a simulation's box grows; the padding is empty), the velocity,
+  pressure and divergence only 1x1x1. A new frame is uploaded as a slice per upload entry and
+  bumps `revision`, so the traced render starts over. The look (density, colors, emission,
+  anisotropy), the rasterized and traced renders, the shadows and the VDB export work as for a
+  simulated volume.
+- **Checked:** `liquid_vortex.lune`'s smoke exported to VDB and read back in File mode renders
+  the same traced image as the simulation (frame 251, 256 samples: mean radiance equal to 1e-5).
+
 ## Comparison with Mitsuba
 
 The validation of glass, absorption and dispersion: the same frame rendered by Lune and by
