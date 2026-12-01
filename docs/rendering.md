@@ -1260,10 +1260,17 @@ and `--export-sim` prints it.
 Getting them (once, about 30 minutes of building): with vcpkg,
 
 ```
-vcpkg install openvdb alembic --triplet x64-windows --x-install-root=<Lune>\third_party\vcpkg-pipeline
+vcpkg install openvdb alembic --triplet x64-windows --x-install-root=<Lune>\third_party\vcpkg-pipeline --overlay-ports=<Lune>\cmake\vcpkg-ports
 ```
 
-which leaves `third_party/vcpkg-pipeline/x64-windows` (not in git). CMake looks for it there
+The overlay (`cmake/vcpkg-ports/openvdb`) is vcpkg's own OpenVDB port moved to 13.2.0 (its
+`fix_cmake.patch` redone for that release): OpenVDB 13 is the first to know file version 225
+(half grids), which Houdini 21 writes; 12 reads such files with a warning and can't read their
+half grids. The reader turns half grids into float ones. Updating an install made with 12:
+`vcpkg remove openvdb` with the same `--x-install-root`, then the install above; CMake warns
+when it finds an older OpenVDB.
+
+That leaves `third_party/vcpkg-pipeline/x64-windows` (not in git). CMake looks for it there
 (`LUNE_THIRD_PARTY_DIR`, which a worktree can point at the main checkout's `third_party`),
 finds OpenVDB and Alembic through their CMake packages, builds `lune_pipeline` and copies
 `bin/*.dll` next to it (not `tbbmalloc_proxy.dll`, which would replace `malloc`); without

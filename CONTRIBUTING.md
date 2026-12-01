@@ -35,7 +35,7 @@ which ones it found when it configures. They go into `third_party/` (not in git)
 |---|---|---|
 | Vulkan SDK (`glslangValidator`) | The traced render on the GPU's RT cores (ray queries) | Installed system-wide; CMake finds it |
 | Intel Open Image Denoise 2.x | Denoising of traced images | Unpack the Windows release into `third_party/oidn-<version>` |
-| OpenVDB + Alembic (vcpkg) | Simulation export (`.vdb`, `.abc`) | `vcpkg install openvdb alembic --triplet x64-windows --x-install-root=third_party/vcpkg-pipeline`, about 30 minutes (docs/rendering.md, "Simulation export") |
+| OpenVDB + Alembic (vcpkg) | Simulation export (`.vdb`, `.abc`) | `vcpkg install openvdb alembic --triplet x64-windows --x-install-root=third_party/vcpkg-pipeline --overlay-ports=cmake/vcpkg-ports`, about 30 minutes (docs/rendering.md, "Simulation export") |
 
 When something fails to build, [docs/troubleshooting.md](docs/troubleshooting.md) has the
 common cases.

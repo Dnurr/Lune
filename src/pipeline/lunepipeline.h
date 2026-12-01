@@ -90,7 +90,8 @@ struct LuneVdbVolume
     char grids[1024];          // every grid of the file, "name (type)" separated by ", "
 };
 // The smoke: the float grid named "density", else the first fog volume, else the first float
-// grid. The temperature: "temperature", else "heat", else "flame" (float grids). `maxVoxels`: the
+// grid. The temperature: "temperature", else "heat", else "flame" (float grids). Half grids
+// (OpenVDB 13 and later) count as float grids. `maxVoxels`: the
 // most dense voxels along the longest axis. Null and `error` on failure.
 typedef LuneVdbVolume *(*LuneVdbReadFn)(const char *path, int maxVoxels, char *error, int errorSize);
 typedef void (*LuneVdbFreeFn)(LuneVdbVolume *volume);

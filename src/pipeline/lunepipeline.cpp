@@ -307,6 +307,40 @@ void copyName(char *out, size_t size, const std::string &name)
     out[n] = '\0';
 }
 
+// A scalar grid Lune reads: float, or half (OpenVDB 13's HalfGrid, file version 225, which
+// Houdini can write to halve a cache), turned into float on reading.
+bool isScalarGrid(const openvdb::GridBase &g)
+{
+#if OPENVDB_LIBRARY_MAJOR_VERSION_NUMBER >= 13
+    if (g.isType<openvdb::HalfGrid>())
+        return true;
+#endif
+    return g.isType<openvdb::FloatGrid>();
+}
+
+openvdb::FloatGrid::Ptr asFloatGrid(const openvdb::GridBase::Ptr &g)
+{
+    if (openvdb::FloatGrid::Ptr f = openvdb::gridPtrCast<openvdb::FloatGrid>(g))
+        return f;
+#if OPENVDB_LIBRARY_MAJOR_VERSION_NUMBER >= 13
+    if (const openvdb::HalfGrid::Ptr h = openvdb::gridPtrCast<openvdb::HalfGrid>(g)) {
+        openvdb::FloatGrid::Ptr f = openvdb::FloatGrid::create(float(h->background()));
+        f->setTransform(h->transform().copy());
+        f->setGridClass(h->getGridClass());
+        f->setName(h->getName());
+        openvdb::FloatGrid::Accessor acc = f->getAccessor();
+        for (auto it = h->cbeginValueOn(); it; ++it) {
+            if (it.isVoxelValue())
+                acc.setValue(it.getCoord(), float(*it));
+            else
+                f->tree().addTile(it.getLevel(), it.getCoord(), float(*it), true);
+        }
+        return f;
+    }
+#endif
+    throw std::runtime_error("the grid \"" + g->getName() + "\" isn't a float or half grid");
+}
+
 // Adds every active value of `grid` inside `box` (index space) into `out` (component `c` of 2),
 // voxel v of the box landing in dense voxel (v - box.min) / step.
 void accumulate(const openvdb::FloatGrid &grid, const openvdb::CoordBBox &box, int step, int nx, int ny, int nz,
@@ -350,7 +384,7 @@ LuneVdbVolume *lune_vdb_read(const char *path, int maxVoxels, char *error, int e
         std::string list, smokeName, fogName, firstFloat;
         for (const openvdb::GridBase::Ptr &g : *metas) {
             list += (list.empty() ? "" : ", ") + g->getName() + " (" + g->valueType() + ")";
-            if (!g->isType<openvdb::FloatGrid>())
+            if (!isScalarGrid(*g))
                 continue;
             if (g->getName() == "density" && smokeName.empty())
                 smokeName = g->getName();
@@ -363,19 +397,18 @@ LuneVdbVolume *lune_vdb_read(const char *path, int maxVoxels, char *error, int e
         if (smokeName.empty())
             smokeName = !fogName.empty() ? fogName : firstFloat;
         if (smokeName.empty())
-            throw std::runtime_error("no float grid in the file (grids: " + (list.empty() ? std::string("none") : list) + ")");
+            throw std::runtime_error("no float or half grid in the file (grids: " + (list.empty() ? std::string("none") : list) + ")");
         std::string heatName;
         for (const char *candidate : { "temperature", "heat", "flame" }) {
             for (const openvdb::GridBase::Ptr &g : *metas)
-                if (heatName.empty() && g->getName() == candidate && g->isType<openvdb::FloatGrid>())
+                if (heatName.empty() && g->getName() == candidate && isScalarGrid(*g))
                     heatName = candidate;
         }
         copyName(out->smokeGrid, sizeof(out->smokeGrid), smokeName);
         copyName(out->temperatureGrid, sizeof(out->temperatureGrid), heatName);
 
-        const openvdb::FloatGrid::Ptr smoke = openvdb::gridPtrCast<openvdb::FloatGrid>(file.readGrid(smokeName));
-        const openvdb::FloatGrid::Ptr heat =
-            heatName.empty() ? nullptr : openvdb::gridPtrCast<openvdb::FloatGrid>(file.readGrid(heatName));
+        const openvdb::FloatGrid::Ptr smoke = asFloatGrid(file.readGrid(smokeName));
+        const openvdb::FloatGrid::Ptr heat = heatName.empty() ? nullptr : asFloatGrid(file.readGrid(heatName));
         file.close();
         if (!smoke->transform().isLinear())
             throw std::runtime_error("the grid \"" + smokeName + "\" has a frustum (non-linear) transform");
