@@ -240,6 +240,9 @@ feature gets its scene in the comparisons with Mitsuba and Karma.
 - [ ] Environment importance sampling in the traced render: the HDR's luminance as a 2D
       distribution, NEE towards the sky with MIS (Claude: the tables and buffers, done; Author: the
       sampling and the weights). The comparison's weak point: an HDR with a sun is noisy today
+- [x] Render farm: several GPUs, in one machine or several, share an animation's frames or one
+      traced image's samples (`--gpu`, `--frames`, `--sample-offset`, `tools/render_farm.py`)
+      (Claude)
 - [ ] Area, spot and emissive-mesh lights in the traced render, a light tree for many lights
       (Claude: light records and the tree, Author: sampling)
 - [ ] Textures and node materials in the traced render: the material graph compiled into

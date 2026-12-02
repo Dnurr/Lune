@@ -323,11 +323,28 @@ void PathTracer::writeSampleBlocks(QRhiResourceUpdateBatch *rub)
     d[25] = qMax(0.0f, m_filterGlossy); // options.y
     static_assert(sizeof(d) <= kTraceUbufSize, "path_trace.comp's block");
     for (int i = 0; i < m_samplesThisFrame; ++i) {
-        const qint32 f[4] = { m_samples + i, m_size.width(), m_size.height(), MaxBounces };
+        const int index = m_sampleOffset + m_samples + i;
+        const qint32 f[4] = { index, m_size.width(), m_size.height(), MaxBounces };
         std::memcpy(d + 20, f, sizeof(f));
         rub->updateDynamicBuffer(m_ubuf.get(), quint32(i) * m_ubufStride, sizeof(d), d);
-        m_photonMap.prepare(rub, m_photonSettings, m_samples + i, i);
+        m_photonMap.prepare(rub, m_photonSettings, index, i);
     }
+    // path_trace.comp starts the sums over at index 0 only: from an offset, they start at zero here.
+    if (m_samples == 0 && m_sampleOffset > 0) {
+        const QByteArray zeros(qsizetype(m_size.width()) * m_size.height() * 4 * qsizetype(sizeof(float)), char(0));
+        for (QRhiTexture *t : { m_accumulation.get(), m_albedoGuide.get(), m_normalGuide.get() })
+            rub->uploadTexture(t, QRhiTextureUploadDescription(
+                                      QRhiTextureUploadEntry(0, 0, QRhiTextureSubresourceUploadDescription(zeros))));
+    }
+}
+
+void PathTracer::setSampleOffset(int offset)
+{
+    offset = qMax(0, offset);
+    if (offset == m_sampleOffset)
+        return;
+    m_sampleOffset = offset;
+    startOver();
 }
 
 void PathTracer::setVolumes(QRhiResourceUpdateBatch *rub, const std::vector<Volume> &volumes, bool pending)

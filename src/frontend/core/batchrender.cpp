@@ -15,6 +15,7 @@
 #include "engine/io/mitsubaexport.h"
 #include "engine/io/sceneio.h"
 #include "engine/io/simexport.h"
+#include "engine/render/gpuselect.h"
 #include "engine/render/imagerender.h"
 #include "engine/scene/animation.h"
 #include "engine/scene/scene.h"
@@ -75,6 +76,18 @@ bool loadScene(const QString &file, CommandLineScene &s)
 
 // Portable float map (.pfm) of a Format_RGBA32FPx4 image: RGB floats, little-endian, rows
 // from the bottom.
+// "first-last" (e.g. "1-48"): false if it isn't.
+bool parseFrames(const QString &text, int &first, int &last)
+{
+    const QStringList parts = text.split(QLatin1Char('-'));
+    bool okFirst = false, okLast = false;
+    if (parts.size() == 2) {
+        first = parts[0].toInt(&okFirst);
+        last = parts[1].toInt(&okLast);
+    }
+    return okFirst && okLast && first <= last;
+}
+
 bool savePfm(const QImage &image, const QString &path)
 {
     QFile file(path);
@@ -90,6 +103,60 @@ bool savePfm(const QImage &image, const QString &path)
             data.append(reinterpret_cast<const char *>(row + x * 4), 12);
     }
     return file.write(data) == data.size();
+}
+// Frames `first`..`last` of the timeline (clamped to it) as PNGs into `folder` (empty: a new
+// version folder's "frames", as F5), from the scene camera at each frame, in one session. Prints
+// each file as it's written (tools/render_farm.py follows them). Returns the exit code.
+int renderSequence(CommandLineScene &s, ViewSettings view, const QSize &size, int first, int last, QString folder)
+{
+    const Timeline timeline = s.scene.timeline();
+    first = qMax(first, timeline.start);
+    last = qMin(last, timeline.end);
+    if (first > last) {
+        print(stderr, QStringLiteral("--frames: the timeline goes from %1 to %2.").arg(timeline.start).arg(timeline.end));
+        return 2;
+    }
+    if (folder.isEmpty())
+        folder = QDir(RenderSettings::nextVersionFolder(s.settings.outputFolder(s.path))).filePath(QStringLiteral("frames"));
+    if (!QDir().mkpath(folder)) {
+        print(stderr, QStringLiteral("Can't create the folder ") + QDir::toNativeSeparators(folder));
+        return 1;
+    }
+    const QJsonObject display = s.state["display"].toObject();
+    const QJsonObject shading = s.state["shading"].toObject();
+    QString error;
+    ImageRenderSession session;
+    session.preferHardwareRayTracing(view.shading == Shading::Traced);
+    if (!session.begin(AppSettings::backend(), nullptr, size, float(display["exposure"].toDouble(0.0)),
+                       qMax(0, DisplaySettings::tonemapperIds().indexOf(display["tonemapper"].toString())), &error)) {
+        print(stderr, error);
+        return 1;
+    }
+    view.skybox = shading["skybox"].toBool(true);
+    view.post = shading["post"].toBool(true);
+    view.tracedShadows = shading["tracedShadows"].toBool(true);
+    const QString base = QFileInfo(s.path).completeBaseName();
+    for (int f = first; f <= last; ++f) {
+        s.scene.setFrame(f);
+        Animation::apply(s.scene);
+        OrbitCamera camera = s.camera; // the scene camera at this frame (it may be animated)
+        if (const Entity *cam = s.scene.sceneCamera())
+            camera = OrbitCamera::fromSceneCamera(cam->transform, *cam->camera);
+        const QImage image = session.render(s.scene, camera, view, float(timeline.seconds(f)), &error);
+        if (image.isNull()) {
+            print(stderr, error.isEmpty() ? QStringLiteral("Rendering failed.") : error);
+            return 1;
+        }
+        const QString path = QDir(folder).filePath(RenderSettings::fileName(base, f));
+        if (!image.save(path)) {
+            print(stderr, QStringLiteral("Can't write ") + QDir::toNativeSeparators(path));
+            return 1;
+        }
+        print(stdout, QDir::toNativeSeparators(path));
+    }
+    for (const QString &w : session.warnings())
+        print(stderr, QStringLiteral("Warning: ") + w);
+    return 0;
 }
 } // namespace
 
@@ -107,6 +174,43 @@ int renderFromCommandLine(const QStringList &arguments)
         }
         args.remove(samplesAt, 2);
     }
+    // --gpu N: on GPU N of Lune --list-gpus (a render farm: one Lune per GPU, tools/render_farm.py).
+    const int gpuAt = args.indexOf(QStringLiteral("--gpu"));
+    if (gpuAt >= 0) {
+        bool ok = false;
+        const int gpu = gpuAt + 1 < args.size() ? args.at(gpuAt + 1).toInt(&ok) : -1;
+        QString error;
+        if (!ok || !GpuSelect::choose(gpu, &error)) {
+            print(stderr, ok ? error : QStringLiteral("--gpu needs a GPU's number (Lune --list-gpus lists them)."));
+            return 2;
+        }
+        args.remove(gpuAt, 2);
+    }
+    // --sample-offset K: a traced .pfm from sample K on (with --samples N: samples K .. K+N-1), one
+    // share of an image whose samples a render farm splits (PathTracer::setSampleOffset).
+    int sampleOffset = 0;
+    const int offsetAt = args.indexOf(QStringLiteral("--sample-offset"));
+    if (offsetAt >= 0) {
+        bool ok = false;
+        sampleOffset = offsetAt + 1 < args.size() ? args.at(offsetAt + 1).toInt(&ok) : -1;
+        if (!ok || sampleOffset < 0) {
+            print(stderr, QStringLiteral("--sample-offset needs the index of the first sample (0 or more)."));
+            return 2;
+        }
+        args.remove(offsetAt, 2);
+    }
+    // --frames first-last: those frames of the timeline, as PNGs into a folder (what F5 writes,
+    // in one session: textures, pipelines and the simulations carry over from frame to frame).
+    int firstFrame = 0, lastFrame = -1;
+    const int framesAt = args.indexOf(QStringLiteral("--frames"));
+    if (framesAt >= 0) {
+        if (framesAt + 1 >= args.size() || !parseFrames(args.at(framesAt + 1), firstFrame, lastFrame)) {
+            print(stderr, QStringLiteral("--frames takes first-last, e.g. 1-48."));
+            return 2;
+        }
+        args.remove(framesAt, 2);
+    }
+    const bool sequence = framesAt >= 0;
     // --size WxH: the image's size instead of the Render Settings' (comparisons with another
     // renderer at its resolution).
     QSize sizeOverride;
@@ -133,8 +237,14 @@ int renderFromCommandLine(const QStringList &arguments)
     if (args.removeAll(QStringLiteral("--software-rays")) > 0)
         qputenv("LUNE_SOFTWARE_RAYS", "1");
     if (args.isEmpty() || args.size() > 2) {
-        print(stderr, QStringLiteral("Usage: Lune --render scene.lune [image.png | image.pfm] [--samples N] [--exact] "
-                                     "[--no-denoise] [--no-photons] [--size WxH] [--timings] [--software-rays]"));
+        print(stderr, QStringLiteral("Usage: Lune --render scene.lune [image.png | image.pfm | folder] [--samples N] "
+                                     "[--exact] [--no-denoise] [--no-photons] [--size WxH] [--timings] [--software-rays] "
+                                     "[--gpu N] [--frames first-last] [--sample-offset K]"));
+        return 2;
+    }
+    if (sampleOffset > 0
+        && (sequence || args.size() != 2 || !args.at(1).endsWith(QLatin1String(".pfm"), Qt::CaseInsensitive))) {
+        print(stderr, QStringLiteral("--sample-offset renders one traced .pfm (the farm merges the shares, then denoises)."));
         return 2;
     }
     CommandLineScene s;
@@ -165,6 +275,10 @@ int renderFromCommandLine(const QStringList &arguments)
     const QSize size = sizeOverride.isValid() ? sizeOverride : s.settings.imageSize(QSize(1920, 1080));
     const float seconds = float(s.scene.timeline().seconds(s.frame));
 
+    if (sequence)
+        return renderSequence(s, traced(imagePasses().front().view), size, firstFrame, lastFrame,
+                              args.size() == 2 ? QFileInfo(args.at(1)).absoluteFilePath() : QString());
+
     QString out;
     if (args.size() == 2) {
         out = QFileInfo(args.at(1)).absoluteFilePath();
@@ -184,6 +298,7 @@ int renderFromCommandLine(const QStringList &arguments)
             print(stderr, error);
             return 1;
         }
+        session.setSampleOffset(sampleOffset);
         view.skybox = shading["skybox"].toBool(true);
         view.post = false;
         view.tracedShadows = shading["tracedShadows"].toBool(true);
@@ -204,6 +319,8 @@ int renderFromCommandLine(const QStringList &arguments)
             // and the denoise; the device and the simulation's catch-up aren't in them.
             const ImageRenderSession::Timings t = session.timings();
             print(stdout, QStringLiteral("traced_samples %1").arg(t.samples));
+            if (sampleOffset > 0)
+                print(stdout, QStringLiteral("traced_sample_offset %1").arg(sampleOffset));
             print(stdout, QStringLiteral("traced_sampling_ms %1").arg(t.sampling, 0, 'f', 3));
             if (t.denoiseFilter >= 0.0)
                 print(stdout, QStringLiteral("traced_denoise_ms %1")
@@ -278,6 +395,21 @@ int renderFromCommandLine(const QStringList &arguments)
         return 1;
     }
     print(stdout, QDir::toNativeSeparators(out));
+    return 0;
+}
+
+int listGpusFromCommandLine()
+{
+    const std::vector<GpuSelect::Gpu> gpus = GpuSelect::list();
+    if (gpus.empty()) {
+        print(stderr, QStringLiteral("No GPU found (the list works on Windows)."));
+        return 1;
+    }
+    for (size_t i = 0; i < gpus.size(); ++i)
+        print(stdout, QStringLiteral("%1: %2 (%3 GB)")
+                          .arg(i)
+                          .arg(gpus[i].name)
+                          .arg(double(gpus[i].memory) / (1024.0 * 1024.0 * 1024.0), 0, 'f', 1));
     return 0;
 }
 

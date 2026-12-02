@@ -206,6 +206,8 @@ public:
     // Off for image renders (ImageRenderSession), which denoise the traced image once at the end:
     // the viewport denoises it progressively (PathTracer::setProgressiveDenoise).
     void setInteractive(bool interactive) { m_interactive = interactive; }
+    // PathTracer::setSampleOffset(): the traced image from sample `offset` on (a render farm's share).
+    void setTracedSampleOffset(int offset) { m_pathTracer.setSampleOffset(offset); }
     const ViewSettings &viewSettings() const { return m_view; }
     // False where the backend can't draw lines from triangles (OpenGL ES): Wireframe then
     // draws like Clay and wireOverlay is ignored.

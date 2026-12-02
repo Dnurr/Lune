@@ -1,6 +1,7 @@
 #include "imagerender.h"
 
 #include "denoiser.h"
+#include "gpuselect.h"
 #include "engine/scene/scene.h"
 #include "vkraytracing.h"
 
@@ -101,12 +102,18 @@ std::unique_ptr<QRhi> createRhi(QRhi::Implementation backend, QWindow *window,
 #ifdef Q_OS_WIN
     case QRhi::D3D11: {
         QRhiD3D11InitParams params;
-        rhi = QRhi::create(QRhi::D3D11, &params, flags);
+        QRhiD3D11NativeHandles adapter; // the GPU chosen with --gpu (GpuSelect), else the default
+        adapter.adapterLuidLow = GpuSelect::chosenLuidLow();
+        adapter.adapterLuidHigh = GpuSelect::chosenLuidHigh();
+        rhi = QRhi::create(QRhi::D3D11, &params, flags, GpuSelect::chosenLuid().isEmpty() ? nullptr : &adapter);
         break;
     }
     case QRhi::D3D12: {
         QRhiD3D12InitParams params;
-        rhi = QRhi::create(QRhi::D3D12, &params, flags);
+        QRhiD3D12NativeHandles adapter;
+        adapter.adapterLuidLow = GpuSelect::chosenLuidLow();
+        adapter.adapterLuidHigh = GpuSelect::chosenLuidHigh();
+        rhi = QRhi::create(QRhi::D3D12, &params, flags, GpuSelect::chosenLuid().isEmpty() ? nullptr : &adapter);
         break;
     }
 #endif
@@ -122,7 +129,9 @@ std::unique_ptr<QRhi> createRhi(QRhi::Implementation backend, QWindow *window,
         if (instance) {
             QRhiVulkanInitParams params;
             params.inst = instance;
-            rhi = QRhi::create(QRhi::Vulkan, &params, flags);
+            QRhiVulkanNativeHandles chosen; // the GPU chosen with --gpu: its physical device only
+            chosen.physDev = GpuSelect::vulkanDevice(instance, GpuSelect::chosenLuid());
+            rhi = QRhi::create(QRhi::Vulkan, &params, flags, chosen.physDev ? &chosen : nullptr);
         }
         break;
     }
@@ -303,6 +312,12 @@ ImageRenderSession::ImageRenderSession() = default;
 ImageRenderSession::~ImageRenderSession()
 {
     end();
+}
+
+void ImageRenderSession::setSampleOffset(int offset)
+{
+    if (d)
+        d->renderer.setTracedSampleOffset(offset);
 }
 
 bool ImageRenderSession::begin(QRhi::Implementation backend, QWindow *window, const QSize &size, float exposure,

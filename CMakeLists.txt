@@ -65,6 +65,7 @@ add_library(lune_engine STATIC
     src/engine/render/renderer.cpp
     src/engine/render/texturecache.cpp
     src/engine/render/envdistribution.cpp
+    src/engine/render/gpuselect.cpp
     src/engine/render/iblmaps.cpp
     src/engine/render/shadowmaps.cpp
     src/engine/render/imagerender.cpp
@@ -92,6 +93,9 @@ target_include_directories(lune_engine PUBLIC src)
 # QRhi headers (<rhi/qrhi.h>) are semi-public and ship with the GuiPrivate target
 # ShaderTools: node materials compile mesh.frag again at runtime (QShaderBaker)
 target_link_libraries(lune_engine PUBLIC Qt6::Gui Qt6::GuiPrivate lune_spectral PRIVATE cgltf Qt6::ShaderToolsPrivate)
+if(WIN32)
+    target_link_libraries(lune_engine PRIVATE dxgi) # GpuSelect: the adapters, by LUID
+endif()
 
 # ---------------------------------------------------------------------------
 # lune_editor_core: editor logic that doesn't need widgets (selection, undo

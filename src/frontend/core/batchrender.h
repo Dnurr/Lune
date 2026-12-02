@@ -21,8 +21,20 @@
 // the first denoise of a process also starts OIDN's device) instead (tools/compare_houdini.py).
 // --size WxH renders at that size instead of the Render Settings'.
 //
+// A render farm (several GPUs, in one machine or several: tools/render_farm.py) adds:
+//   --gpu N              render on GPU N of --list-gpus (GpuSelect: the device, the ray query
+//                        device and the denoiser on that card)
+//   --frames first-last  those frames as PNGs into a folder (the second argument; without it, a
+//                        new version folder's "frames", as F5), in one session, each file
+//                        printed as it's written
+//   --sample-offset K    a traced .pfm of samples K .. K+N-1 (--samples N): one share of an image
+//                        whose samples are split between GPUs, merged by the farm
+//
 // `args`: what follows "--render". Returns the process exit code (0: written).
 int renderFromCommandLine(const QStringList &args);
+
+// "Lune.exe --list-gpus": the GPUs --gpu can pick, one per line ("0: NVIDIA ... (12.0 GB)").
+int listGpusFromCommandLine();
 
 // The scene as a Mitsuba 3 scene in `folder` (MitsubaExport), from the camera and at the size
 // --render uses. `args`: what follows "--export-mitsuba".

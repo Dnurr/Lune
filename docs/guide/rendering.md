@@ -44,6 +44,29 @@ earlier one. The MP4 needs **ffmpeg** on the `PATH`; without it you get the fram
 Renders come from the scene's camera (see [Cameras](scenes.md#cameras)), without the editor's
 overlays, and follow the viewport's Sky and Post toggles.
 
+## Rendering on several GPUs
+
+A long render can be shared by several GPUs, in one PC or several, with
+`tools/render_farm.py` (Python 3, nothing to install):
+
+```bat
+Lune.exe --list-gpus
+python tools/render_farm.py frames scene.lune --job D:\farm\shot1 --gpus 0,1
+python tools/render_farm.py image scene.lune --job D:\farm\still --samples 1024 --gpus 0,1
+```
+
+* **frames** splits an animation into chunks of frames; the frames and the MP4 land in the job
+  folder.
+* **image** splits one Traced image into ranges of samples, then merges and denoises them: the
+  result is the same image one GPU would make with all the samples.
+* **Another PC:** make the job folder a shared folder, then on the other PC run
+  `python tools/render_farm.py join \\PC\share\shot1 --gpus 0`. The scene and its files
+  (HDRs, textures, VDB, Alembic) must be at the same paths on both PCs; `--scene` points to the
+  other PC's copy of the `.lune`.
+
+A faster GPU simply takes more pieces. `status` shows what's done; the details are in
+[Rendering](../rendering.md#render-farm).
+
 ## Render Settings
 
 Render > Render Settings, saved with the scene:

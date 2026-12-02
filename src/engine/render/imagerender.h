@@ -71,6 +71,8 @@ public:
     void preferHardwareRayTracing(bool on) { m_preferRayTracing = on; }
     // After begin(): whether the device is such a Vulkan ray tracing device.
     bool hardwareRayTracing() const;
+    // After begin(): traced images start at sample `offset` (PathTracer::setSampleOffset).
+    void setSampleOffset(int offset);
 
     // Creates the device and an image target of `size`. False (and `error`) if it can't.
     // `linear`: a float target holding the scene's linear radiance (no exposure, tonemapping or

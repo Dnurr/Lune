@@ -24,6 +24,9 @@ int main(int argc, char *argv[]) {
     const QStringList args = QApplication::arguments();
     if (args.size() > 1 && args.at(1) == QLatin1String("--render"))
         return renderFromCommandLine(args.mid(2));
+    // "Lune.exe --list-gpus": the GPUs --render --gpu N can render on (a render farm).
+    if (args.size() > 1 && args.at(1) == QLatin1String("--list-gpus"))
+        return listGpusFromCommandLine();
     // "Lune.exe --export-mitsuba scene.lune folder": the scene for Mitsuba 3 (a path-traced reference).
     if (args.size() > 1 && args.at(1) == QLatin1String("--export-mitsuba"))
         return exportMitsubaFromCommandLine(args.mid(2));

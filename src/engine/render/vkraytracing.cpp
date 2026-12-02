@@ -1,4 +1,5 @@
 #include "vkraytracing.h"
+#include "gpuselect.h"
 
 #if QT_CONFIG(vulkan) && __has_include(<vulkan/vulkan.h>)
 #include <QVulkanFunctions>
@@ -101,6 +102,8 @@ bool createDevice(QVulkanInstance *inst, Device *out, QString *error, QString *l
     f->vkEnumeratePhysicalDevices(inst->vkInstance(), &count, nullptr);
     std::vector<VkPhysicalDevice> pds(count);
     f->vkEnumeratePhysicalDevices(inst->vkInstance(), &count, pds.data());
+    // The GPU chosen with --gpu (GpuSelect), if it has ray queries; else the first discrete one.
+    const VkPhysicalDevice chosen = GpuSelect::vulkanDevice(inst, GpuSelect::chosenLuid());
     for (VkPhysicalDevice pd : pds) {
         VkPhysicalDeviceProperties p;
         f->vkGetPhysicalDeviceProperties(pd, &p);
@@ -113,7 +116,7 @@ bool createDevice(QVulkanInstance *inst, Device *out, QString *error, QString *l
                         .arg(VK_API_VERSION_MAJOR(p.apiVersion))
                         .arg(VK_API_VERSION_MINOR(p.apiVersion))
                         .arg(rt ? QStringLiteral("yes") : QStringLiteral("no"));
-        if (rt && (!out->physDev || p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU))
+        if (rt && (chosen ? pd == chosen : (!out->physDev || p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)))
             out->physDev = pd;
     }
     if (!out->physDev)

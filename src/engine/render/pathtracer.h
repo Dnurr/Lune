@@ -140,6 +140,11 @@ public:
     // renders add several: each frame's own work (the raster passes, waiting for the GPU) is
     // then shared by them.
     void setSamplesPerFrame(int samples) { m_samplesPerFrame = qBound(1, samples, MaxSamplesPerFrame); }
+    // The first sample's index (0: as usual): a render farm splits one image's samples between
+    // GPUs, each rendering its range of the same sequence (offset K, then K + 1, ...), and the
+    // ranges' averages, weighed by their counts, are the image of all the samples. Starts over.
+    void setSampleOffset(int offset);
+    int sampleOffset() const { return m_sampleOffset; }
 
 private:
     void rebuildBindings();
@@ -167,6 +172,7 @@ private:
     bool m_active = false;
     int m_samplesThisFrame = 0; // prepare()'s, added by render()
     int m_samplesPerFrame = 1;
+    int m_sampleOffset = 0; // setSampleOffset
     quint32 m_ubufStride = 256; // a sample's block in m_ubuf (its size rounded to the alignment)
     bool m_hold = false;
     quint64 m_generation = ~quint64(0);

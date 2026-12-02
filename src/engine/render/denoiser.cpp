@@ -1,4 +1,5 @@
 #include "denoiser.h"
+#include "gpuselect.h"
 
 #include <QCoreApplication>
 #include <QLibrary>
@@ -105,8 +106,15 @@ bool load(Api &a)
         a.error = QStringLiteral("OpenImageDenoise.dll lacks functions Lune needs (an older version?).");
         return false;
     }
-    // The fastest device OIDN finds (a GPU where it has a module for it).
-    a.device = a.newDevice(OIDN_DEVICE_TYPE_DEFAULT);
+    // On the GPU chosen with --gpu (GpuSelect) where OIDN can run there; else the fastest device
+    // OIDN finds (a GPU where it has a module for it).
+    const QByteArray luid = GpuSelect::chosenLuid();
+    if (!luid.isEmpty()) {
+        if (auto byLuid = reinterpret_cast<decltype(&oidnNewDeviceByLUID)>(a.library.resolve("oidnNewDeviceByLUID")))
+            a.device = byLuid(luid.constData());
+    }
+    if (!a.device)
+        a.device = a.newDevice(OIDN_DEVICE_TYPE_DEFAULT);
     const char *message = nullptr;
     if (a.device)
         a.commitDevice(a.device);

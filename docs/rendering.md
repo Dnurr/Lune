@@ -1212,6 +1212,41 @@ and makes `display.frag` pass the HDR scene through, with no exposure, tonemappi
 effects, into an RGBA32F target read back as is. It also prints `frame_ms` (the average of 30
 frames, each waited for) and `gpu_ms` (the GPU's part, from timestamps).
 
+## Render farm
+
+Several GPUs share one render, in one machine or several (`tools/render_farm.py`,
+`GpuSelect`, the command line's farm options in `batchrender.cpp`).
+
+- **Choosing the GPU:** `Lune --list-gpus` numbers the GPUs and `--render ... --gpu N` renders
+  on one. A GPU is named by its LUID, the identifier Windows gives an adapter and that DXGI,
+  Vulkan (`VkPhysicalDeviceIDProperties::deviceLUID`) and OIDN (`oidnNewDeviceByLUID`) all
+  report, so the QRhi device (Direct3D through `QRhiD3D11/12NativeHandles::adapterLuid*`,
+  Vulkan through an imported physical device), the Vulkan device with ray queries
+  (`VkRayTracing::createDevice`) and the denoiser all land on that card. The list comes from
+  Vulkan (discrete and integrated GPUs): DXGI can show a card twice, once more under the LUID a
+  virtual display driver (an IddCx monitor) gives it. Without `--gpu`, each device picks as it
+  always did.
+- **Frames:** `--render scene.lune folder --frames a-b` renders those frames as F5 would, in one
+  session, printing each file. A chunk that starts mid-timeline simulates from the start before
+  its first frame, so its frames are the same as a continuous render's (checked on
+  `smoke_plume.lune`: frame 32 as the first of a chunk and inside a sequence, identical).
+- **One image's samples:** `--render out.pfm --samples N --sample-offset K --no-denoise` traces
+  samples K .. K+N-1 of the pixel's sequence (`PathTracer::setSampleOffset`: `frame.x` starts at
+  K, and the photon map follows the index). `path_trace.comp` starts its sums over at index 0
+  only, so from an offset the accumulation and the guides are zeroed by an upload. The
+  sequence is one scrambled Sobol sequence, so the shares' averages weighed by their counts are
+  the image all the samples make: `materials.lune`, 64 samples in four shares against 64 in
+  one render, mean ratio 1.000001 and a mean difference of 0.016%, where two independent
+  64-sample renders differ by 3.1%.
+- **The farm:** `tools/render_farm.py` (standard library only). A job folder holds
+  `job.json` (what to render), `claims/` and `done/`. A worker per GPU takes the next piece by
+  creating its claim file exclusively (`O_EXCL`, which holds on a shared folder too), renders
+  it with `Lune.exe`, writes its done file; the worker that sees every piece done takes the
+  `finish` claim and makes the MP4 (ffmpeg) or merges the shares (`<scene>.pfm`), denoises the
+  merge with OIDN's `oidnDenoise` (color only: the shares carry no guides) and writes a PNG
+  preview (Reinhard and sRGB, not the scene's tonemapper). Other machines `join` the same
+  folder with their GPUs. A dead worker's claim stays until deleted (`status` lists them).
+
 ## Simulation export
 
 Lune's simulations in the formats the rest of a pipeline reads (Houdini, Blender, Nuke,
