@@ -89,7 +89,10 @@ Every roadmap item says who writes it; items marked Claude are open to contribut
    doesn't compile fails the build.
 4. **Check the image** when the change touches rendering (below).
 5. **Update the docs** in the same change: the docs describe the code as it is, so a pass, a
-   binding, a file format field or a limit that changes is changed in docs/ too.
+   binding, a file format field or a limit that changes is changed in docs/ too. To see the
+   website as it will be published: `pip install -r docs/requirements.txt`, then
+   `zensical serve` (http://localhost:8000). A new page goes in both `zensical.toml` (`nav`)
+   and `docs/SUMMARY.md` (GitBook).
 6. **Commit messages:** `Area: what changed`, the area as the docs name it (`Traced`,
    `Fluids`, `Simulation export`, `Editor`, `Docs`...), then a body that says why and what was
    measured. Look at `git log` for examples.

@@ -25,3 +25,6 @@ third_party/
 
 # Output of tools/compare_houdini.py (<scene folder>/compare_houdini/)
 compare_houdini/
+
+# The documentation website, built by zensical (zensical.toml)
+site/

@@ -1,0 +1,2 @@
+# The documentation website (zensical.toml, .github/workflows/docs.yml).
+zensical==0.1.4

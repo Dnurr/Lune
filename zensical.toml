@@ -1,0 +1,118 @@
+# The documentation website (https://dnurr.github.io/Lune/), built from docs/ by Zensical
+# (https://zensical.org, the successor of Material for MkDocs) and published by
+# .github/workflows/docs.yml on every push to main. The same docs/ feeds the GitBook site
+# (.gitbook.yaml): keep `nav` below in step with docs/SUMMARY.md.
+#
+# Locally: pip install -r docs/requirements.txt, then `zensical serve` (http://localhost:8000).
+
+[project]
+site_name = "Lune"
+site_description = "A real-time renderer and editor for visual effects: a rasterized preview, a path tracer, GPU simulations of particles, liquids and smoke."
+site_author = "Stefano Russo"
+site_url = "https://dnurr.github.io/Lune/"
+copyright = "Copyright &copy; 2026 Stefano Russo &middot; Apache License 2.0"
+docs_dir = "docs"
+# GitBook's table of contents and the site's own build requirements aren't pages.
+exclude_docs = """
+SUMMARY.md
+requirements.txt
+"""
+
+repo_url = "https://github.com/Dnurr/Lune"
+repo_name = "Dnurr/Lune"
+edit_uri = "edit/main/docs/"
+
+nav = [
+  { "Lune" = "README.md" },
+  { "User guide" = [
+    { "Getting started" = "guide/getting-started.md" },
+    { "The editor" = "guide/interface.md" },
+    { "Controls" = "guide/controls.md" },
+    { "Building a scene" = "guide/scenes.md" },
+    { "Shading and rendering" = "guide/rendering.md" },
+    { "Animation" = "guide/animation.md" },
+    { "Simulations" = "guide/simulations.md" },
+    { "Houdini and Blender" = "guide/pipeline.md" },
+  ] },
+  { "Technical reference" = [
+    { "Architecture" = "architecture.md" },
+    { "Rendering" = "rendering.md" },
+    { "Node materials" = "materials.md" },
+    { "Scene file format" = "scene-format.md" },
+    { "Extending Lune" = "extending.md" },
+  ] },
+  { "Project" = [
+    { "Roadmap" = "roadmap.md" },
+    { "Troubleshooting" = "troubleshooting.md" },
+  ] },
+]
+
+extra_css = ["stylesheets/lune.css"]
+
+[project.theme]
+language = "en"
+logo = "images/logo.png"
+favicon = "images/favicon.png"
+features = [
+  "content.action.edit",
+  "content.code.copy",
+  "content.tooltips",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.instant.prefetch",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+  "toc.follow",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[[project.extra.social]]
+icon = "fontawesome/brands/github"
+link = "https://github.com/Dnurr/Lune"
+
+[project.markdown_extensions]
+abbr = {}
+admonition = {}
+attr_list = {}
+def_list = {}
+footnotes = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+pymdownx.arithmatex.generic = true
+pymdownx.betterem = {}
+pymdownx.details = {}
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.line_spans = "__span"
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.keys = {}
+pymdownx.magiclink = {}
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
+pymdownx.tasklist.custom_checkbox = true

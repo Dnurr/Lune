@@ -227,8 +227,11 @@ docs/                  documentation
 
 ## Documentation
 
-The documentation is also a website: **[myin-studios.gitbook.io/lune](https://myin-studios.gitbook.io/lune/)**,
-built from `docs/` (GitBook's Git Sync; edits on either side become commits).
+The documentation is also a website, in two places built from the same `docs/`:
+**[dnurr.github.io/Lune](https://dnurr.github.io/Lune/)** (GitHub Pages, rebuilt on every push by
+`.github/workflows/docs.yml` with [Zensical](https://zensical.org)) and
+**[myin-studios.gitbook.io/lune](https://myin-studios.gitbook.io/lune/)** (GitBook's Git Sync;
+edits on either side become commits).
 
 - [User guide](docs/guide/getting-started.md): using Lune, from a first scene to renders, animation and simulations.
 - [Architecture](docs/architecture.md): layers, how an edit flows through the editor, design decisions.
