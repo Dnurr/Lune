@@ -64,6 +64,7 @@ add_library(lune_engine STATIC
     src/engine/render/camera.cpp
     src/engine/render/renderer.cpp
     src/engine/render/texturecache.cpp
+    src/engine/render/envdistribution.cpp
     src/engine/render/iblmaps.cpp
     src/engine/render/shadowmaps.cpp
     src/engine/render/imagerender.cpp

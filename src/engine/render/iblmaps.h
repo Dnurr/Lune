@@ -38,6 +38,8 @@ struct IblSource
 //                roughness = level / (PrefilterLevels - 1) (prefilter.frag)
 //   brdfLut      2D, LutSize: split-sum BRDF terms per (NdotV, roughness) (brdf_lut.frag),
 //                computed once since it doesn't depend on the environment
+//   distribution 2D R32F: the source's luminance as the CDFs that importance sample it in the
+//                traced render (EnvironmentDistribution, built on the CPU)
 //
 // Every cube pass draws a fullscreen triangle per face (and per mip) with cube.vert,
 // which gives the fragment shader the world direction of each texel.
@@ -66,6 +68,9 @@ public:
     QRhiTexture *irradiance() const { return m_irradiance.get(); }
     QRhiTexture *prefiltered() const { return m_prefiltered.get(); }
     QRhiTexture *brdfLut() const { return m_lut.get(); }
+    // EnvironmentDistribution's texels, Width x (Height + 1); read with texelFetch (nearest).
+    // The same texture for the maps' whole life: only its contents change with the source.
+    QRhiTexture *distribution() const { return m_distribution.get(); }
     QRhiSampler *cubeSampler() const { return m_cubeSampler.get(); } // trilinear, clamped
     // Bilinear, clamped: for the irradiance map, which has no mips (on OpenGL a mipmapping
     // filter on a texture without mips makes it incomplete, and it reads as black).
@@ -99,6 +104,7 @@ private:
     std::unique_ptr<QRhiSampler> m_cubeSampler, m_irradianceSampler, m_lutSampler, m_equirectSampler;
     std::unique_ptr<QRhiTexture> m_equirect; // the source image, RGBA16F
     std::unique_ptr<QRhiTexture> m_environment, m_irradiance, m_prefiltered, m_lut;
+    std::unique_ptr<QRhiTexture> m_distribution;
     std::unique_ptr<QRhiRenderPassDescriptor> m_rp; // RGBA16F color only: every pass
 
     std::array<Pass, 6> m_convertPasses;                    // equirect -> environment, per face

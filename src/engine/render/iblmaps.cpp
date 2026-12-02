@@ -1,4 +1,5 @@
 #include "iblmaps.h"
+#include "envdistribution.h"
 #include "shadernames.h"
 
 #include <QFile>
@@ -112,6 +113,8 @@ void IblMaps::initialize(QRhi *rhi)
     m_irradiance = texture(IrradianceSize, T::CubeMap);
     m_prefiltered = texture(PrefilterSize, T::CubeMap | T::MipMapped);
     m_lut = texture(LutSize, {});
+    m_distribution.reset(m_rhi->newTexture(T::R32F, QSize(EnvironmentDistribution::Width, EnvironmentDistribution::Height + 1)));
+    m_distribution->create();
     // Until the first source is set: a 1x1 placeholder, so the conversion SRBs can exist.
     m_equirect.reset(m_rhi->newTexture(T::RGBA16F, QSize(1, 1)));
     m_equirect->create();
@@ -185,6 +188,7 @@ void IblMaps::release()
     m_irradiance.reset();
     m_prefiltered.reset();
     m_lut.reset();
+    m_distribution.reset();
     m_cubeSampler.reset();
     m_irradianceSampler.reset();
     m_lutSampler.reset();
@@ -210,6 +214,13 @@ void IblMaps::setSourceImage(const HdrImage &image, QRhiResourceUpdateBatch *rub
     m_equirect->create();
     rub->uploadTexture(m_equirect.get(), QRhiTextureUploadDescription(
                                              QRhiTextureUploadEntry(0, 0, QRhiTextureSubresourceUploadDescription(data))));
+
+    // The traced render's importance sampling tables, from the same image.
+    const EnvironmentDistribution distribution = EnvironmentDistribution::build(image);
+    const QByteArray tables(reinterpret_cast<const char *>(distribution.texels.data()),
+                            qsizetype(distribution.texels.size() * sizeof(float)));
+    rub->uploadTexture(m_distribution.get(), QRhiTextureUploadDescription(
+                                                 QRhiTextureUploadEntry(0, 0, QRhiTextureSubresourceUploadDescription(tables))));
 
     // The conversion passes read the new texture.
     using B = QRhiShaderResourceBinding;

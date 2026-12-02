@@ -913,6 +913,35 @@ To check it: `demos/liquid_traced.lune` with the stats overlay on (the liquid me
 against the rasterized liquid (Rendered shading) at the same frame: the same shapes, now with
 refraction and caustics from the path tracer.
 
+### Environment importance sampling (Author)
+
+The tables are ready ([rendering.md](rendering.md#traced-render), "The sky's importance sampling
+tables"): `envTable(x, y)` reads binding 22, rows 0..`ENV_H`-1 each row's inclusive CDF over its
+`ENV_W` columns, row `ENV_H` the CDF over the rows. Today the sky reaches a surface only when a
+BRDF sample happens to leave the scene towards it; with these tables the sky becomes a light like
+the others: next event estimation towards it, and MIS against the BRDF's (or the phase's) pdf.
+
+1. **`envSearch(y, count, u)`:** a binary search for the first index of row `y` whose value is
+   above `u` (the CDFs are inclusive: the texel whose interval [cdf(i-1), cdf(i)) holds `u`).
+2. **`sampleEnvironment(u1, u2, out pdf)`:** the row from the CDF over the rows (`u1`), the
+   column from that row's CDF (`u2`); a point inside the texel from where `u` falls in its
+   interval, `(u - cdf(i-1)) / p(i)`; the texel's (u, v) to a direction (polar angle v * pi from
+   +Y, longitude (u - 0.5) * 2 pi, as `equirect_to_cube.frag`), then to the world with
+   `transpose(mat3(envRotation))`. The pdf per solid angle: p(row) * ENV_H * p(column) * ENV_W
+   (the density over the unit square) divided by 2 pi^2 sin(polar angle) (the square's area
+   element on the sphere: d(omega) = 2 pi^2 sin(theta) du dv).
+3. **`environmentPdf(dir)`:** the same pdf for a given world direction, for the MIS weight of a
+   BRDF sample that leaves the scene.
+4. **NEE at an opaque surface**, after the lights: one sample, a shadow ray to infinity,
+   `f * environment(dir) * NdotL * Tr / pdf` weighed by the power heuristic against `brdfPdf()`.
+5. **NEE in a volume**, after the lights: the same with the phase function.
+6. **The escape:** the sky a path finds after a BRDF or phase sample is weighed by
+   `prevPdf^2 / (prevPdf^2 + environmentPdf(dir)^2)`; camera rays and glass (`prevPdf < 0`)
+   keep it all.
+
+Check: the comparison with Mitsuba on a scene lit by an HDR with a sun (the same mean, ratio
+1.000; much less noise at the same samples).
+
 ### Smoke in the traced render (Author)
 
 The renderer side is in rendering.md, "Traced smoke": `path_trace.comp` sees the Fluid Volumes

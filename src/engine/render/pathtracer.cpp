@@ -213,8 +213,8 @@ void PathTracer::rebuildBindings()
     if (!m_bindingsDirty && generation == m_generation && m_photonMap.generation() == m_photonGeneration)
         return;
     const Inputs &in = m_inputs;
-    if (!in.lights || !in.environment || !in.environmentMap || !in.cubeSampler || !in.spectralCie || !in.spectralTable
-        || !in.spectralSampler)
+    if (!in.lights || !in.environment || !in.environmentMap || !in.cubeSampler || !in.environmentDistribution
+        || !in.spectralCie || !in.spectralTable || !in.spectralSampler)
         return; // not traced until the Renderer gives them
     auto volumeFields = [this](int i) {
         return i < int(m_volumes.size()) && m_volumes[size_t(i)].fields ? m_volumes[size_t(i)].fields : m_volumeStandIn.get();
@@ -247,6 +247,7 @@ void PathTracer::rebuildBindings()
                               B::sampledTexture(19, cs, volumeFields(3), m_linear.get()),
                               B::sampledTexture(20, cs, m_volumeMaxima.get(), m_nearest.get()),
                               B::sampledTexture(21, cs, m_volumeBricks.get(), m_nearest.get()),
+                              B::texture(22, cs, in.environmentDistribution),
                               B::texture(25, cs, in.spectralCie),
                               B::texture(26, cs, in.spectralTable),
                               B::sampler(27, cs, in.spectralSampler),
@@ -606,7 +607,8 @@ void PathTracer::traceSamples(QRhiCommandBuffer *cb)
 {
     if (m_rt) {
         const Inputs &in = m_inputs;
-        if (!in.lights || !in.environment || !in.environmentMap || !in.spectralCie || !in.spectralTable)
+        if (!in.lights || !in.environment || !in.environmentMap || !in.environmentDistribution || !in.spectralCie
+            || !in.spectralTable)
             return; // not traced until the Renderer gives them
         RtPathTracer::Resources r;
         r.rays = m_rays;
@@ -618,6 +620,7 @@ void PathTracer::traceSamples(QRhiCommandBuffer *cb)
         r.lights = in.lights;
         r.environment = in.environment;
         r.environmentMap = in.environmentMap;
+        r.environmentDistribution = in.environmentDistribution;
         r.spectralCie = in.spectralCie;
         r.spectralTable = in.spectralTable;
         r.photonUniforms = m_photonMap.uniforms();

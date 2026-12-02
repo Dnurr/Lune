@@ -570,9 +570,9 @@ scene (`m_sceneRays`, see [Ray tracing](#ray-tracing)), the **Traced** shading
   render (the comparisons with Mitsuba). `path_trace.comp` reads them as `options.xy`.
 
 `path_trace.comp` gets the whole-scene ray scene (bindings 8..11, `raytrace.glsl`), mesh.frag's
-lights and environment blocks (2, 3) and the sky's cube (4), the spectral tables (25..27,
-`spectral.glsl`), and the lookups: `hashU32()`, `random(rng)`, `randomFree(rng)` and
-`environment(dir)`. The rasterized passes before it (shadow maps, caustic maps) still run in this
+lights and environment blocks (2, 3), the sky's cube (4) and its importance sampling tables
+(22), the spectral tables (25..27, `spectral.glsl`), and the lookups: `hashU32()`, `random(rng)`,
+`randomFree(rng)`, `environment(dir)` and `envTable(x, y)`. The rasterized passes before it (shadow maps, caustic maps) still run in this
 mode; leaving them out is an optimization for later.
 
 **Random numbers.** `random()` is low discrepancy: a scrambled Sobol sequence (Burley 2020,
@@ -589,6 +589,26 @@ and a plane under the environment, 1280 x 720, against an independent PCG refere
 mean (ratio 1.000), about 10x less error at the same samples (relative MSE 0.0007 instead of
 0.006 at 64, 0.00015 instead of 0.0015 at 256), each sample about 25% dearer: ~8x faster to a
 given error.
+
+**The sky's importance sampling tables.** An HDR with a small bright sun lights the scene mostly
+through a few texels that a BRDF sample rarely hits. `EnvironmentDistribution`
+(`envdistribution.*`) turns the environment's source image into the tables that pick a direction
+with a probability proportional to the light it sends: the image resampled onto a fixed 2048 x
+1024 equirectangular grid (averaged where it's larger, as the cube's half floats clamp it),
+each texel weighed by its luminance times the sine of its polar angle (the solid angle of an
+equirectangular texel), then each row's CDF over its columns and the CDF over the rows (the
+rows' sums). `IblMaps` builds them on the CPU with the cube, when the source changes, and
+uploads them into one R32F texture of 2048 x 1025 texels that lives as long as the maps (only its
+contents change, so the path tracer's bindings stay): rows 0..1023 the rows' CDFs, row 1024 the
+CDF over the rows in its first 1024 columns. The CDFs are inclusive (no leading 0; the last
+value is exactly 1), and a row without light gets a uniform one, so every texel stays reachable.
+`path_trace.comp` reads them at binding 22 with `envTable(x, y)`, a `texelFetch` through the
+spectral tables' nearest sampler: a texture and no new sampler, because the shader already has
+Direct3D 11's 8 storage resources. The grid is `equirect_to_cube.frag`'s, in the environment's
+own space (`mat3(envRotation) * dir`). `tst_hdrimage` checks the tables (rising, ending at 1, the
+rows weighed by solid angle, a sun found by the search, a black sky uniform). The sampling, its
+pdf and the MIS weights are the integrator's: see "Environment importance sampling" in
+[materials.md](materials.md).
 
 ### Hardware ray tracing (RT cores)
 

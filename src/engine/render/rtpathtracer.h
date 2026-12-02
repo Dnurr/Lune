@@ -44,6 +44,7 @@ public:
         QRhiBuffer *lights = nullptr;       // binding 2 (dynamic uniform)
         QRhiBuffer *environment = nullptr;  // binding 3 (dynamic uniform)
         QRhiTexture *environmentMap = nullptr; // binding 4 (cube)
+        QRhiTexture *environmentDistribution = nullptr; // binding 22 (2D R32F: IblMaps::distribution())
         QRhiTexture *spectralCie = nullptr;    // binding 25 (2D)
         QRhiTexture *spectralTable = nullptr;  // binding 26 (3D)
         QRhiBuffer *photonUniforms = nullptr;  // binding 13 (dynamic uniform, a block per sample)

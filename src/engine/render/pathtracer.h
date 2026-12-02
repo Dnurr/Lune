@@ -68,13 +68,14 @@ public:
     };
 
     // What path_trace.comp reads from the Renderer (not owned): mesh.frag's lights and
-    // environment blocks, the sky's cube, the spectral tables.
+    // environment blocks, the sky's cube and its importance sampling tables, the spectral tables.
     struct Inputs
     {
         QRhiBuffer *lights = nullptr;
         QRhiBuffer *environment = nullptr;
         QRhiTexture *environmentMap = nullptr;
         QRhiSampler *cubeSampler = nullptr;
+        QRhiTexture *environmentDistribution = nullptr; // IblMaps::distribution()
         QRhiTexture *spectralCie = nullptr;
         QRhiTexture *spectralTable = nullptr;
         QRhiSampler *spectralSampler = nullptr;

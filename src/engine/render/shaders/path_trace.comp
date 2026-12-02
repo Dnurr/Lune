@@ -42,6 +42,16 @@ layout(std140, binding = 3) uniform environmentBuf {
     vec4 envParams;   // x: intensity, w: the environment seen directly (0: hidden, the background off)
 };
 layout(binding = 4) uniform samplerCube environmentMap; // the sky (its full-resolution cube)
+// The sky's importance sampling tables (EnvironmentDistribution, from IblMaps): ENV_W x (ENV_H + 1)
+// R32F texels, read with envTable(). Rows 0 .. ENV_H-1: row y's inclusive CDF over its ENV_W
+// columns (the last is 1). Row ENV_H, columns 0 .. ENV_H-1: the inclusive CDF over the rows. The
+// grid is equirect_to_cube.frag's, in the environment's own space (mat3(envRotation) * world dir):
+// column x at longitude ((x + 0.5) / ENV_W - 0.5) * 2 pi (atan(dir.z, dir.x)), row y at polar
+// angle (y + 0.5) / ENV_H * pi from +Y. A texel's weight is its luminance times sin(polar angle).
+// A texture rather than a storage buffer: Direct3D 11's 8 storage resources are all taken.
+layout(binding = 22) uniform texture2D environmentDistribution;
+#define ENV_W 2048 // EnvironmentDistribution::Width
+#define ENV_H 1024 // EnvironmentDistribution::Height
 
 #include "raytrace.glsl"
 #include "spectral.glsl" // spectralCoefficients(), spectralEval(), spectralCieAt() (bindings 25..27)
@@ -144,6 +154,13 @@ float random(inout uint state)
 #else
     return randomFree(state);
 #endif
+}
+
+// Texel (x, y) of the sky's importance sampling tables (see environmentDistribution): exact
+// values, no filtering (the spectral lookups' nearest sampler).
+float envTable(int x, int y)
+{
+    return texelFetch(sampler2D(environmentDistribution, spectralSampler), ivec2(x, y), 0).r;
 }
 
 // The environment's light arriving from world direction `dir` (linear, intensity included).

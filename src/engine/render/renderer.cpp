@@ -1535,6 +1535,7 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
             in.environment = m_envUbuf.get();
             in.environmentMap = m_ibl.environment();
             in.cubeSampler = m_ibl.cubeSampler();
+            in.environmentDistribution = m_ibl.distribution();
             in.spectralCie = m_spectral.cie();
             in.spectralTable = m_spectral.table();
             in.spectralSampler = m_spectral.sampler();

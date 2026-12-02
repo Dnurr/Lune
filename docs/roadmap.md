@@ -238,7 +238,7 @@ feature gets its scene in the comparisons with Mitsuba and Karma.
       transforms, moving or deforming meshes, lenses) at every frame (Claude). Not yet:
       materials and face sets, curves and points, reading heavy meshes in the background
 - [ ] Environment importance sampling in the traced render: the HDR's luminance as a 2D
-      distribution, NEE towards the sky with MIS (Claude: the tables and buffers, Author: the
+      distribution, NEE towards the sky with MIS (Claude: the tables and buffers, done; Author: the
       sampling and the weights). The comparison's weak point: an HDR with a sun is noisy today
 - [ ] Area, spot and emissive-mesh lights in the traced render, a light tree for many lights
       (Claude: light records and the tree, Author: sampling)
