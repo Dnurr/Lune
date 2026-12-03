@@ -12,10 +12,10 @@
 //                z, w = kelvin at temperature 0 and 1 (linear in between and beyond:
 //                kelvin = z + temperature * (w - z))
 //
-// Blackbody: the color of a black body at that kelvin (Planck's law through the CIE matching
-// functions, to linear Rec.709, normalized to luminance 1), and a brightness growing like
-// kelvin^4 (Stefan-Boltzmann), relative to kelvin at temperature 1 so `emission` keeps its
-// meaning. The flame adds the same color at its own brightness, flame * fire.y.
+// Blackbody: Planck's law at three wavelengths, one per channel (within ~10% of the exact CIE
+// integral's color over 1000..6500 K), so both the color and the visible brightness follow the
+// kelvin; divided by the luminance at temperature 1, so `emission` is still the brightness there.
+// The flame adds its temperature's color at luminance flame * fire.y.
 //
 // Until then: the color model only, without the flame (the look before Pyro).
 vec3 fireEmission(float temperature, float flame, float emission, vec3 color, vec4 fire)
