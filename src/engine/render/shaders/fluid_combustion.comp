@@ -50,6 +50,21 @@ void main()
     vec4 vel = texelFetch(velocityIn, cell, 0);
     vec4 den = texelFetch(densityIn, cell, 0);
 
-    imageStore(velocityOut, cell, vec4(vel.xyz, 0.0));
+    float dt = step.x;
+    
+    float ignite = smoothstep(combustion.x, combustion.x + 0.05, den.y);
+    float fuel   = max(den.z, 0.0);
+    float burnt  = fuel * (1.0 - exp(-combustion.y * dt)) * ignite;
+
+    den.z -= burnt * (1.0 - combustion.z);
+    den.y += burnt * combustion.w;
+    den.x += burnt * combustion2.z;
+
+    float burning = min(1.0, burnt / max(combustion.y * dt, 1e-6));
+    den.w         = max(den.w * exp(-dt / combustion2.y), burning);
+
+    float expansion = burnt * combustion2.x / dt;
+
+    imageStore(velocityOut, cell, vec4(vel.xyz, expansion));
     imageStore(densityOut, cell, den);
 }

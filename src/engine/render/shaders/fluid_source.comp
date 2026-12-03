@@ -57,11 +57,13 @@ void main()
         float radius = sources[i * 3].w;
         float smoke  = sources[i * 3 + 1].x;
         float heat   = sources[i * 3 + 1].y;
+        float fuel   = sources[i * 3 + 1].z;
         vec3 srcVel  = sources[i * 3 + 2].xyz;
         float d      = distance(p, center);
         float w      = 1.0 - smoothstep(0.0, radius, d);
         den.x        += smoke * w * dt;
         den.y        += heat  * w * dt;
+        den.z        += fuel  * w * dt;
         vel.xyz      = mix(vel.xyz, srcVel, w);
     }
 
