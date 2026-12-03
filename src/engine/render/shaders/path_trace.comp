@@ -337,6 +337,58 @@ bool volumeScatter(Ray ray, float tMax, inout uint rng, out float t, out int vol
 // The integrator (Author). See "The traced render (Author)" in docs/materials.md.
 // ---------------------------------------------------------------------------------------------
 
+int EnvSearch(int y, int count, float u)
+{
+    int lo = 0, hi = count - 1;
+    while (lo < hi) {
+        int mid = (lo + hi) / 2;
+        if (envTable(mid, y) > u) hi = mid;
+        else lo = mid + 1;
+    }
+    return lo;
+}
+
+vec3 SampleEnvironment(float u1, float u2, out float pdf)
+{
+    int y       = EnvSearch(ENV_H, ENV_H, u1);
+    float rowLo = y > 0 ? envTable(y - 1, ENV_H) : 0.0;
+    float pRow  = envTable(y, ENV_H) - rowLo;
+
+    int x       = EnvSearch(y, ENV_W, u2);
+    float colLo = x > 0 ? envTable(x - 1, y) : 0.0;
+    float pCol  = envTable(x, y) - colLo;
+
+    float fu = clamp((u2 - colLo) / max(pCol, 1e-12), 0.0, 1.0);
+    float fv = clamp((u1 - rowLo) / max(pRow, 1e-12), 0.0, 1.0);
+    float u  = (float(x) + fu) / float(ENV_W);
+    float v  = (float(y) + fv) / float(ENV_H);
+
+    float theta = v * PI;
+    float phi   = (u - 0.5) * 2.0 * PI;
+    float sinT  = sin(theta);
+    vec3 dirEnv = vec3(sinT * cos(phi), cos(theta), sinT * sin(phi));
+
+    pdf = sinT > 1e-6 ? (pRow * float(ENV_H) * (pCol * float(ENV_W)) / (2.0 * PI * PI * sinT)) : 0.0;
+    return transpose(mat3(envRotation)) * dirEnv;
+}
+
+float EnvironmentPDF(vec3 dir)
+{
+    vec3 d     = mat3(envRotation) * dir;
+    float u    = atan(d.z, d.x) / (2.0 * PI) + 0.5;
+    float cosT = clamp(d.y, -1.0, 1.0);
+    float v    = acos(cosT) / PI;
+
+    int x      = clamp(int(u * float(ENV_W)), 0, ENV_W - 1);
+    int y      = clamp(int(v * float(ENV_H)), 0, ENV_H - 1);
+
+    float pRow = envTable(y, ENV_H) - (y > 0 ? envTable(y - 1, ENV_H) : 0.0);
+    float pCol = envTable(x, y) - (x > 0 ? envTable(x - 1, y) : 0.0);
+    
+    float sinT = sqrt(max(1.0 - cosT * cosT, 0.0));
+    return sinT > 1e-6 ? (pRow * float(ENV_H)) * (pCol * float(ENV_W)) / (2.0 * PI * PI * sinT) : 0.0;
+}
+
 // The light arriving along `ray` (unit direction), linear RGB. `rng`: this path's random numbers
 // (random(rng)). frame.w: the most bounces a path may take. Each bounce: the free flight through
 // the volumes (a scattering event samples the Henyey-Greenstein phase), the lights by next event
@@ -469,7 +521,14 @@ vec3 radiance(Ray ray, inout uint rng)
             }
         }
         if (!hit && !scattered) {
-            if (bounce > 0 || backgroundShown()) L += clampPath(throughput * environment(ray.dir), bounce);
+            if (bounce > 0 || backgroundShown()) {
+                float w = 1.0;
+                if (prevPdf >= 0.0) {
+                    float pE = EnvironmentPDF(ray.dir);
+                    w = prevPdf * prevPdf / (prevPdf * prevPdf + pE * pE);
+                }
+                L += clampPath(throughput * environment(ray.dir) * w, bounce);
+            }
             break;
         }
 
@@ -507,6 +566,18 @@ vec3 radiance(Ray ray, inout uint rng)
                     float w  = pL * pL / (pL * pL + ph * ph);
                     L       += clampPath(throughput * ph * Le * Tr / pL * w, bounce);
                 }
+            }
+
+            float pE;
+            vec3 lDir = SampleEnvironment(random(rng), random(rng), pE);
+            Hit sh;
+
+            if (pE > 0.0 && !traceGlass(Ray(P, lDir), 1e-3, 1e30, sh))
+            {
+                vec3 Tr  = volumeTransmittance(Ray(P, lDir), 1e30, rng);
+                float ph = phaseHG(dot(ray.dir, lDir), g);
+                float w  = pE * pE / (pE * pE + ph * ph);
+                L += clampPath(throughput * ph * environment(lDir) * Tr / pE * w, bounce);
             }
 
             vec3 next = samplePhaseHG(ray.dir, g, rng);
@@ -664,6 +735,20 @@ vec3 radiance(Ray ray, inout uint rng)
                     float w  = pL * pL / (pL * pL + pB * pB);
                     L += clampPath(throughput * f * Le * NdotL * Tr / pL * w, bounce);
                 }
+            }
+
+            float pE;
+            vec3 lDir   = SampleEnvironment(random(rng), random(rng), pE);
+            float NdotL = dot(N, lDir);
+            Hit shadow;
+
+            if (pE > 0.0 && NdotL > 0.0 && !traceGlass(Ray(P, lDir), 1e-3, 1e30, shadow))
+            {
+                vec3 Tr  = volumeTransmittance(Ray(P, lDir), 1e30, rng);
+                vec3 f   = EvalBRDFk(N, V, lDir, baseColor, metallic, roughness, roughness * roughness * 0.5);
+                float pB = brdfPdf(N, V, lDir, roughness, pSpec);
+                float w  = pE * pE / (pE * pE + pB * pB);
+                L += clampPath(throughput * f * environment(lDir) * NdotL * Tr / pE * w, bounce);
             }
 
             vec3 next;
