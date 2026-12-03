@@ -1,4 +1,5 @@
 #include "renderer.h"
+#include "shadercache.h"
 #include "shadernames.h"
 
 #include "camera.h"
@@ -834,7 +835,8 @@ QShader Renderer::compileFragment(const QString &source, const QString &name, QS
     QShader shader = baker.bake();
     if (!shader.isValid())
         *error = QStringLiteral("Shader error: ") + baker.errorMessage().trimmed();
-    return withReflectedMemberNames(shader);
+    // Direct3D 11: the bytecode from the disk cache (else QRhi compiles the HLSL at every launch).
+    return withCachedBytecode(m_rhi, withReflectedMemberNames(shader));
 }
 
 // mesh.frag's includes, from the shader sources in the resources (:/shadersrc/).

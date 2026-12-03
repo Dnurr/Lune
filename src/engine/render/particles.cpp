@@ -1,4 +1,5 @@
 #include "particles.h"
+#include "shadercache.h"
 #include "shadernames.h"
 
 #include <QFile>
@@ -321,7 +322,8 @@ QRhiComputePipeline *ParticleSystem::graphPipeline(const QString &code, QString 
             baker.setGeneratedShaders(targets);
             baker.setGeneratedShaderVariants({ QShader::StandardShader });
             baker.setSourceString(source.toUtf8(), QShader::ComputeStage, "particle graph");
-            const QShader shader = withReflectedMemberNames(baker.bake());
+            // Direct3D 11: the bytecode from the disk cache (a graph's HLSL takes D3DCompile ~10 s).
+            const QShader shader = withCachedBytecode(m_rhi, withReflectedMemberNames(baker.bake()));
             if (!shader.isValid()) {
                 g.error = QStringLiteral("Shader error: ") + baker.errorMessage().trimmed();
             } else {

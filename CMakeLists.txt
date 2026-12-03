@@ -82,6 +82,7 @@ add_library(lune_engine STATIC
     src/engine/render/vkraytracing.cpp
     src/engine/render/fluids.cpp
     src/engine/render/shadernames.cpp
+    src/engine/render/shadercache.cpp
     src/engine/render/spectraltables.cpp
     src/engine/render/causticmaps.cpp
     src/engine/render/bvh.cpp
@@ -94,7 +95,8 @@ target_include_directories(lune_engine PUBLIC src)
 # ShaderTools: node materials compile mesh.frag again at runtime (QShaderBaker)
 target_link_libraries(lune_engine PUBLIC Qt6::Gui Qt6::GuiPrivate lune_spectral PRIVATE cgltf Qt6::ShaderToolsPrivate)
 if(WIN32)
-    target_link_libraries(lune_engine PRIVATE dxgi) # GpuSelect: the adapters, by LUID
+    # dxgi: GpuSelect, the adapters by LUID. d3dcompiler: the runtime shaders' bytecode (shadercache.cpp).
+    target_link_libraries(lune_engine PRIVATE dxgi d3dcompiler)
 endif()
 
 # ---------------------------------------------------------------------------
