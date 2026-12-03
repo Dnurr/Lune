@@ -3,8 +3,23 @@
 #include <QList>
 #include <QRegularExpression>
 
+QShader withDxbcBindingMaps(QShader shader)
+{
+    const QList<QShaderKey> keys = shader.availableShaders();
+    for (const QShaderKey &key : keys) {
+        if (key.source() != QShader::DxbcShader || !shader.nativeResourceBindingMap(key).isEmpty())
+            continue;
+        const QShaderKey hlsl(QShader::HlslShader, key.sourceVersion(), key.sourceVariant());
+        const QShader::NativeResourceBindingMap map = shader.nativeResourceBindingMap(hlsl);
+        if (!map.isEmpty())
+            shader.setResourceBindingMap(key, map);
+    }
+    return shader;
+}
+
 QShader withReflectedMemberNames(QShader shader)
 {
+    shader = withDxbcBindingMaps(std::move(shader));
     QList<QByteArray> names;
     for (const QShaderDescription::UniformBlock &block : shader.description().uniformBlocks()) {
         for (const QShaderDescription::BlockVariable &member : block.members)

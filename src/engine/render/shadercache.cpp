@@ -1,4 +1,5 @@
 #include "engine/render/shadercache.h"
+#include "engine/render/shadernames.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -115,6 +116,7 @@ AsyncShader::AsyncShader(QRhi *rhi, QShader baked)
             if (!bytecode.isEmpty()) {
                 file.setFileTime(QDateTime::currentDateTime(), QFileDevice::FileModificationTime);
                 m_shader.setShader(DxbcKey, QShaderCode(bytecode, hlsl.entryPoint()));
+                m_shader = withDxbcBindingMaps(std::move(m_shader)); // the HLSL's registers
                 return;
             }
         }
@@ -141,6 +143,7 @@ bool AsyncShader::ready()
         return false;
     if (!m_compile->bytecode.isEmpty()) {
         m_shader.setShader(DxbcKey, QShaderCode(m_compile->bytecode, m_compile->entry));
+        m_shader = withDxbcBindingMaps(std::move(m_shader)); // the HLSL's registers
         std::lock_guard lock(cacheMutex());
         QSaveFile out(m_compile->path);
         if (out.open(QIODevice::WriteOnly)) {

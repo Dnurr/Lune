@@ -4,7 +4,9 @@
 # /O1) stays HLSL source in the .qsb, without an error, and Direct3D 11 compiles it at runtime,
 # on the GUI thread, at every launch (the window frozen for half a minute). Here: if the .qsb
 # still holds HLSL 50 and no DXBC, compile it with fxc with no time limit and add the DXBC
-# (qsb -r), which QRhi's D3D11 backend prefers to the source.
+# (qsb -r), which QRhi's D3D11 backend prefers to the source. qsb -r gives the DXBC no native
+# resource binding map: the renderer copies the HLSL's when it loads the shader
+# (withDxbcBindingMaps() in shadernames.h), else Direct3D 11 binds by the wrong registers.
 #
 #   -DQSB=<qsb.exe> -DFXC=<fxc.exe> -DFILE=<the .qsb>
 if(NOT EXISTS "${FILE}")
