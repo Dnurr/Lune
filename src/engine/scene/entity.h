@@ -337,7 +337,7 @@ struct FluidVolume
                                                  // 0 scatters light evenly, > 0 forward (smoke
                                                  // glows against the light), < 0 back; -0.95..0.95
     // Fire (fluid_fire.glsl, Pyro): the glow's model, the flame field's own brightness (density.w,
-    // combustion), and the black body's kelvin at temperature 0 and 1 (linear in between and past).
+    // combustion), and the black body's kelvin at temperature 0 and 1 (clamped: hotter gas stays at the high one).
     Fire fire = FireColor;
     float flame = 0.0f;
     float kelvinLow = 800.0f;

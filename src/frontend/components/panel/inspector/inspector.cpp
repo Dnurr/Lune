@@ -140,9 +140,22 @@ void InspectorPanel::rebuild()
 
         // Groups (e.g. the effects of Post Process): a heading that opens and closes the
         // group's rows, with the group's "enabled" switch in it when it has one.
+        // Each group once, where its first property is, with all its properties: properties added
+        // later to an older group (their index can't move: scene files and get/set use it) join it.
+        std::vector<int> order;
+        {
+            QStringList groups;
+            for (const PropertyDesc &p : comp.properties)
+                if (!groups.contains(p.group))
+                    groups.append(p.group);
+            for (const QString &g : groups)
+                for (int pi = 0; pi < int(comp.properties.size()); ++pi)
+                    if (comp.properties[size_t(pi)].group == g)
+                        order.push_back(pi);
+        }
         QString group;
         QBoxLayout *rows = section->contentLayout(); // where the rows go: the section, or the open group
-        for (int pi = 0; pi < int(comp.properties.size()); ++pi) {
+        for (int pi : order) {
             const PropertyDesc &prop = comp.properties[size_t(pi)];
             Row row { ci, pi, {} };
             if (prop.group != group) {
