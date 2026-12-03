@@ -16,9 +16,27 @@
 // integral's color over 1000..6500 K), so both the color and the visible brightness follow the
 // kelvin; divided by the luminance at temperature 1, so `emission` is still the brightness there.
 // The flame adds its temperature's color at luminance flame * fire.y.
-//
-// Until then: the color model only, without the flame (the look before Pyro).
+vec3 PlanckRGB(float kelvin)
+{
+    const vec3 lambda = vec3(0.620, 0.520, 0.430);
+    vec3 lS           = lambda * lambda * lambda * lambda * lambda;
+    return 1.0 / (lS * (exp(14388.0 / (lambda * kelvin)) - 1.0));
+}
+
+float FireLuminance(vec3 c)
+{
+    return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
 vec3 fireEmission(float temperature, float flame, float emission, vec3 color, vec4 fire)
 {
-    return color * emission * temperature;
+    if (fire.x < 0.5) return color * (emission * temperature + fire.y * flame);
+
+    float t      = clamp(temperature, 0.0, 1.0);
+    float kelvin = max(fire.z + t * (fire.w - fire.z), 1.0);
+    vec3 glow    = PlanckRGB(kelvin);
+    float hot    = FireLuminance(PlanckRGB(max(fire.w, 1.0)));
+    vec3 tint    = glow / max(FireLuminance(glow), 1e-30);
+
+    return emission * glow / hot + fire.y * flame * tint;
 }
