@@ -248,6 +248,7 @@ set(LUNE_COMPUTE_SHADERS
         src/engine/render/shaders/fluid_divergence.comp
         src/engine/render/shaders/fluid_pressure.comp
         src/engine/render/shaders/fluid_project.comp
+        src/engine/render/shaders/fluid_combustion.comp
         src/engine/render/shaders/fluid_particle_splat.comp
         src/engine/render/shaders/fluid_particle_clear.comp
         src/engine/render/shaders/fluid_particle_resolve.comp

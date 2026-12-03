@@ -1,0 +1,55 @@
+#version 440
+
+// Fluid solver: combustion (Pyro). Author: to be written.
+//
+// Runs after the forces and before the divergence, only for volumes with combustion enabled.
+// Where the gas is hotter than the ignition temperature, part of the fuel burns over dt:
+//   burnt = fuel * (1 - exp(-burn rate * dt)) (only above ignition; never more than the fuel
+//           there, whatever dt)
+//   fuel        -= burnt * (1 - fuel inefficiency)
+//   temperature += burnt * temperature output
+//   smoke       += burnt * smoke output
+//   flame        = max(flame * exp(-dt / flame lifespan), the burning now, 0..1)
+//   expansion    = burnt * gas release / dt: new gas made per second, written to velocity.w;
+//                  fluid_divergence.comp subtracts it, so the pressure pushes the gas out of
+//                  the voxels that burn (the fire's breath)
+//
+// Until then: the fields copied as they are, no expansion.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in; // FluidSystem::GroupSize
+
+#define MAX_FLUID_SOURCES 8 // FluidSystem::MaxSources
+
+// The step being simulated (FluidSystem in engine/render/fluids.h); the same for every pass of
+// a step. Grid coordinates are in voxels: voxel (i, j, k) covers [i, i + 1) x [j, j + 1) x
+// [k, k + 1), its center at +0.5. Velocities are in voxels per second, along the grid's axes.
+layout(std140, binding = 0) uniform FluidBuf {
+    uvec4 grid;    // xyz = voxels along each axis, w = sources this step
+    vec4  step;    // x = dt (seconds), y = time at the step's end (seconds), z = voxel size (world units)
+    vec4  solver;  // x = dissipation, y = cooling (fractions per second), z = buoyancy, w = weight
+    vec4  solver2; // x = vorticity, y, z = stratified air, w = particles feed this volume
+    vec4  up;      // xyz = world up in grid axes
+    vec4  sources[MAX_FLUID_SOURCES * 3];
+    // FluidVolume's combustion parameters (engine/scene/entity.h)
+    vec4  combustion;  // x = ignition temperature, y = burn rate (fraction of the fuel per second),
+                       // z = fuel inefficiency (0..1), w = temperature output (per unit of fuel burnt)
+    vec4  combustion2; // x = gas release (per unit of fuel burnt), y = flame lifespan (seconds),
+                       // z = smoke output (per unit of fuel burnt), w = 1 (combustion on)
+};
+
+layout(binding = 1) uniform sampler3D velocityIn; // xyz = velocity (voxels / s), w = expansion (last step's)
+layout(binding = 2) uniform sampler3D densityIn;  // x = smoke, y = temperature, z = fuel, w = flame
+layout(binding = 5, rgba16f) uniform writeonly image3D velocityOut; // xyz as they are, w = expansion (per second)
+layout(binding = 6, rgba16f) uniform writeonly image3D densityOut;  // smoke, temperature, fuel, flame after burning
+
+void main()
+{
+    ivec3 cell = ivec3(gl_GlobalInvocationID);
+    if (any(greaterThanEqual(uvec3(cell), grid.xyz)))
+        return;
+    vec4 vel = texelFetch(velocityIn, cell, 0);
+    vec4 den = texelFetch(densityIn, cell, 0);
+
+    imageStore(velocityOut, cell, vec4(vel.xyz, 0.0));
+    imageStore(densityOut, cell, den);
+}

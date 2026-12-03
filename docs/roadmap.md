@@ -250,8 +250,22 @@ feature gets its scene in the comparisons with Mitsuba and Karma.
       bindings, Author: the evaluation at a hit)
 - [ ] FLIP / APIC liquid solver: particles carrying velocity, pressure on a grid, collisions,
       the surface rebuilt every frame (Author, Claude: grids, buffers, the cache)
-- [ ] Pyro: combustion (fuel, heat, flame), collisions with meshes, multigrid pressure, sparse
-      grids past 256 voxels a side (Author, Claude: the sparse storage)
+- [ ] Pyro, in phases:
+  - [ ] 0. Solver basics: true RK2 back-trace in the advection and in the MacCormack
+        correction (Author)
+  - [ ] 1. Combustion: fuel burnt above an ignition temperature into heat, flame and smoke,
+        gas expansion feeding the divergence (Author; Claude: the fuel and flame channels, the
+        pass, the parameters, the UI and scene IO)
+  - [ ] 2. Fire look: blackbody emission from temperature, flame color ramp, exposure (Author;
+        Claude: the ramp parameters and their upload)
+  - [ ] 3. Detail: turbulence and disturbance forces, shredding, confinement by temperature
+        (Author; Claude: the parameters)
+  - [ ] 4. Multigrid pressure (V-cycle), optionally a MAC grid (Author; Claude: the level
+        textures and the dispatches)
+  - [ ] 5. Collisions with meshes: an SDF of the colliders, their velocity, the boundary in
+        advection and pressure (Author; Claude: the SDF bake on the GPU)
+  - [ ] 6. Cache and grids: flame and fuel in the brick cache, VDB fields, sparse grids past
+        256 voxels a side (Claude; Author: sparse-aware stencils)
 - [ ] Render passes (AOVs: direct, indirect, volume, emission, Cryptomatte) into multichannel EXR,
       with OCIO color management (Claude, Author: the passes' split in the integrator)
 - [ ] Motion blur in both tiers (Author; see 8)

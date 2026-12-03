@@ -305,8 +305,20 @@ struct FluidVolume
                                 // height above the box's lowest point (0: the same everywhere);
                                 // hot gas rises until it's no warmer than the air around it
 
+    // Combustion (fluid_combustion.comp, Pyro): fuel (density.z, added by Fluid Sources) burns
+    // where the gas is hotter than `ignitionTemperature`, into heat, flame (density.w), smoke
+    // and new gas (velocity.w: the expansion the divergence pass adds, the fire's push).
+    bool combustion = false;
+    float ignitionTemperature = 0.2f; // the temperature fuel starts to burn at
+    float burnRate = 0.9f;            // fraction of the fuel above ignition burnt per second
+    float fuelInefficiency = 0.3f;    // fraction of the burnt fuel left unburnt, as fuel (0..1)
+    float temperatureOutput = 0.3f;   // heat made per unit of fuel burnt
+    float gasRelease = 10.0f;         // gas made per unit of fuel burnt (the expansion)
+    float flameLifespan = 0.4f;       // seconds a flame lasts once its fuel is gone
+    float smokeOutput = 0.2f;         // smoke made per unit of fuel burnt
+
     // Look (fluid_volume.frag)
-    QColor color { 0xD0, 0xD0, 0xD8 };          // the smoke's scattering color (sRGB)
+    QColor color { 0xD0, 0xD0, 0xD8 };         // the smoke's scattering color (sRGB)
     QColor extinction { 0xFF, 0xFF, 0xFF };     // extinction per channel, relative to `density`
                                                  // (white: grey smoke; less red: the light that
                                                  // gets through, and the shadows, turn red)
@@ -349,7 +361,7 @@ struct FluidVolume
     }
 };
 
-// Where gas comes from: a sphere around the entity's position adding smoke, heat and velocity
+// Where gas comes from: a sphere around the entity's position adding smoke, heat, fuel and velocity
 // to every Fluid Volume it overlaps.
 struct FluidSource
 {
@@ -357,6 +369,7 @@ struct FluidSource
     float radius = 0.4f;                 // world units
     float density = 1.0f;                // smoke added per second, at the center
     float temperature = 1.0f;            // heat added per second, at the center
+    float fuel = 0.0f;                   // fuel added per second, at the center (combustion)
     QVector3D velocity { 0.0f, 0.0f, 0.0f }; // world units / s, given to the gas inside
 
     bool operator==(const FluidSource &) const = default;

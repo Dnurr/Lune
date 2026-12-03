@@ -26,13 +26,14 @@ layout(std140, binding = 0) uniform FluidBuf {
                    // y * dot(p, up.xyz) + z (0 at the box's lowest corner); buoyancy
                    // pushes with the temperature above it
     vec4  up;      // xyz = world up in grid axes (unit length): buoyancy goes along it, weight against it
-    // Per source, 3 vec4: center (voxels) and radius (voxels); density and temperature added per
-    // second at the center; velocity (voxels / s). Sources are already in grid space.
+    // Per source, 3 vec4: center (voxels) and radius (voxels); density, temperature and fuel
+    // (x, y, z) added per second at the center; velocity (voxels / s). Sources are already in
+    // grid space.
     vec4  sources[MAX_FLUID_SOURCES * 3];
 };
 
 layout(binding = 1) uniform sampler3D velocityIn;   // xyz = velocity (voxels / s); linear filtering, clamped
-layout(binding = 2) uniform sampler3D densityIn;    // x = smoke, y = temperature; linear, clamped
+layout(binding = 2) uniform sampler3D densityIn;    // x = smoke, y = temperature, z = fuel, w = flame (combustion); linear, clamped
 layout(binding = 5, rgba16f) uniform writeonly image3D velocityOut;
 layout(binding = 6, rgba16f) uniform writeonly image3D densityOut;
 

@@ -55,8 +55,9 @@ void fixVolumeStorageView(QRhi *rhi, QRhiTexture *texture)
 #endif
 }
 
-// FluidBuf in fluid_*.comp: uvec4 grid, vec4 step, solver, solver2, up, vec4 sources[MaxSources * 3].
-constexpr int kFluidUbufSize = 5 * 16 + FluidSystem::MaxSources * 3 * 16;
+// FluidBuf in fluid_*.comp: uvec4 grid, vec4 step, solver, solver2, up, vec4 sources[MaxSources * 3],
+// then vec4 combustion, combustion2 (declared by fluid_combustion.comp only: the others end before).
+constexpr int kFluidUbufSize = 5 * 16 + FluidSystem::MaxSources * 3 * 16 + 2 * 16;
 // VolumeBuf in fluid_volume.vert/.frag: mat4 viewProj, model, worldToBox, then 12 vec4.
 constexpr int kVolumeUbufSize = 3 * 64 + 12 * 16;
 // ShadowBuf in fluid_shadow.vert/.frag: mat4 lightViewProj, model, worldToBox, then 6 vec4.
@@ -332,6 +333,7 @@ void FluidSystem::initialize(QRhi *rhi)
     m_pipes[AdvectPredict] = compute("fluid_advect.comp", m_passLayout.get());
     m_pipes[AdvectCorrect] = compute("fluid_advect_correct.comp", m_passLayout.get());
     m_pipes[Rest] = compute("fluid_rest.comp", m_passLayout.get());
+    m_pipes[Combustion] = compute("fluid_combustion.comp", m_passLayout.get());
     m_clearPipe = compute("fluid_clear.comp", m_clearLayout.get());
     m_copyPipe = compute("fluid_copy.comp", m_copyLayout.get());
     m_copyRestPipe = compute("fluid_copy_rest.comp", m_copyRestLayout.get());
@@ -1250,7 +1252,7 @@ void FluidSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float seco
                 const QVector3D vel = toLocal.mapVector(s.fluidSource->velocity) / voxel;
                 float *src = u + 20 + sourceCount * 12;
                 src[0] = c.x(); src[1] = c.y(); src[2] = c.z(); src[3] = s.fluidSource->radius / voxel;
-                src[4] = s.fluidSource->density; src[5] = s.fluidSource->temperature;
+                src[4] = s.fluidSource->density; src[5] = s.fluidSource->temperature; src[6] = s.fluidSource->fuel;
                 src[8] = vel.x(); src[9] = vel.y(); src[10] = vel.z();
                 ++sourceCount;
             }
@@ -1274,6 +1276,15 @@ void FluidSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float seco
             u[13] = bf.ambientLapse * voxel;        // per voxel of height
             u[14] = -u[13] * lowest;
             u[16] = up.x(); u[17] = up.y(); u[18] = up.z(); // up, in grid axes
+            float *burn = u + 20 + MaxSources * 12;  // combustion, combustion2
+            burn[0] = bf.ignitionTemperature;
+            burn[1] = bf.burnRate;
+            burn[2] = bf.fuelInefficiency;
+            burn[3] = bf.temperatureOutput;
+            burn[4] = bf.gasRelease;
+            burn[5] = bf.flameLifespan;
+            burn[6] = bf.smokeOutput;
+            burn[7] = bf.combustion ? 1.0f : 0.0f;
 
             // The particles first: each emitter's step, then their sums for the source pass.
             if (stepsParticles) {
@@ -1306,6 +1317,11 @@ void FluidSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float seco
             v.d ^= 1;
             pass(Forces);
             v.v ^= 1;
+            if (bf.combustion) { // fuel into heat, flame, smoke and expansion (velocity.w)
+                pass(Combustion);
+                v.v ^= 1;
+                v.d ^= 1;
+            }
             pass(Divergence);
             for (int it = 0; it < bf.pressureIterations; ++it) {
                 pass(Pressure);

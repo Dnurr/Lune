@@ -66,6 +66,7 @@ inside it emit smoke (**density**), heat (**temperature**) and **velocity** with
 | solver | **dissipation** (smoke fading), **cooling**, **buoyancy** (hot smoke rises), **weight** (dense smoke sinks), **vorticity** (keeps small swirls alive), **pressure iterations**, **advection** (**MacCormack** keeps it sharper than **semi-Lagrangian**) |
 | look | smoke **color** and **extinction**, **density**, **emission** and its color (fire glows from the temperature), **anisotropy** (light scattered forward or back), **samples** (preview quality) |
 | detail | A noise finer than the grid, carried by the smoke: **amount**, **scale**, **period** |
+| combustion | Fire (in progress): **enabled**, **ignition temperature**, **burn rate**, **fuel inefficiency**, **temperature output**, **gas release** (how hard the fire pushes outward), **flame lifespan**, **smoke output**. Sources add **fuel**, which burns where the gas is hot enough |
 
 The **mode** switches what fills the volume: **simulate** (the solver), **particles** (the
 emitters' particles become the smoke) or **file** (an OpenVDB sequence from Houdini or any

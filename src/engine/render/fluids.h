@@ -214,6 +214,7 @@ private:
         AdvectPredict, // fluid_advect.comp into the predicted fields (MacCormack)
         AdvectCorrect, // fluid_advect_correct.comp
         Rest,          // fluid_rest.comp (detail)
+        Combustion,    // fluid_combustion.comp (Pyro), between Forces and Divergence
         PassCount
     };
     // A volume's fields after some step: velocity, density, pressure (the formats of the pairs).

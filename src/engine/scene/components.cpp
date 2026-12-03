@@ -537,6 +537,14 @@ ComponentDesc fluidVolumeComponent()
         prop("anisotropy", "look", PropertyType::Float, 0.01, -0.95, 0.95),
         file,
         prop("frame offset", "file", PropertyType::Float, 0.2, -1e6, 1e6),
+        prop("enabled", "combustion", PropertyType::Bool),
+        prop("ignition temperature", "combustion", PropertyType::Float, 0.005, -1e3, 1e3),
+        prop("burn rate", "combustion", PropertyType::Float, 0.005, 0.0, 100.0),
+        prop("fuel inefficiency", "combustion", PropertyType::Float, 0.005, 0.0, 1.0),
+        prop("temperature output", "combustion", PropertyType::Float, 0.005, 0.0, 1e3),
+        prop("gas release", "combustion", PropertyType::Float, 0.05, 0.0, 1e3),
+        prop("flame lifespan", "combustion", PropertyType::Float, 0.005, 0.01, 100.0),
+        prop("smoke output", "combustion", PropertyType::Float, 0.005, 0.0, 1e3),
     };
     c.present = [](const Entity &e) { return e.fluid.has_value(); };
     c.get = [](const Entity &e, int i) -> QVariant {
@@ -568,6 +576,14 @@ ComponentDesc fluidVolumeComponent()
         case 21: return double(f.anisotropy);
         case 22: return f.file;
         case 23: return double(f.frameOffset);
+        case 24: return f.combustion;
+        case 25: return double(f.ignitionTemperature);
+        case 26: return double(f.burnRate);
+        case 27: return double(f.fuelInefficiency);
+        case 28: return double(f.temperatureOutput);
+        case 29: return double(f.gasRelease);
+        case 30: return double(f.flameLifespan);
+        case 31: return double(f.smokeOutput);
         }
         return {};
     };
@@ -606,6 +622,14 @@ ComponentDesc fluidVolumeComponent()
         case 21: f.anisotropy = clamp(-0.95, 0.95); break;
         case 22: f.file = v.toString(); break;
         case 23: f.frameOffset = int(std::lround(qBound(-1e6, x, 1e6))); break;
+        case 24: f.combustion = v.toBool(); break;
+        case 25: f.ignitionTemperature = clamp(-1e3, 1e3); break;
+        case 26: f.burnRate = clamp(0.0, 100.0); break;
+        case 27: f.fuelInefficiency = clamp(0.0, 1.0); break;
+        case 28: f.temperatureOutput = clamp(0.0, 1e3); break;
+        case 29: f.gasRelease = clamp(0.0, 1e3); break;
+        case 30: f.flameLifespan = clamp(0.01, 100.0); break;
+        case 31: f.smokeOutput = clamp(0.0, 1e3); break;
         }
     };
     c.add = [](Entity &e) {
@@ -629,6 +653,7 @@ ComponentDesc fluidSourceComponent()
         { QStringLiteral("density"), PropertyType::Float, 0.01, 0.0, 1e4 },
         { QStringLiteral("temperature"), PropertyType::Float, 0.01, -1e4, 1e4 },
         { QStringLiteral("velocity"), PropertyType::Vector3, 0.02 },
+        { QStringLiteral("fuel"), PropertyType::Float, 0.01, 0.0, 1e4 },
     };
     c.present = [](const Entity &e) { return e.fluidSource.has_value(); };
     c.get = [](const Entity &e, int i) -> QVariant {
@@ -641,6 +666,7 @@ ComponentDesc fluidSourceComponent()
         case 2: return double(s.density);
         case 3: return double(s.temperature);
         case 4: return QVariant::fromValue(s.velocity);
+        case 5: return double(s.fuel);
         }
         return {};
     };
@@ -655,6 +681,7 @@ ComponentDesc fluidSourceComponent()
         case 2: s.density = float(qBound(0.0, x, 1e4)); break;
         case 3: s.temperature = float(qBound(-1e4, x, 1e4)); break;
         case 4: s.velocity = v.value<QVector3D>(); break;
+        case 5: s.fuel = float(qBound(0.0, x, 1e4)); break;
         }
     };
     c.add = [](Entity &e) {

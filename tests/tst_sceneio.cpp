@@ -221,6 +221,10 @@ private slots:
         box.fluid->emissionColor = QColor(255, 90, 10);
         box.fluid->extinction = QColor(180, 220, 255);
         box.fluid->anisotropy = 0.6f;
+        box.fluid->combustion = true;
+        box.fluid->ignitionTemperature = 0.35f;
+        box.fluid->gasRelease = 25.0f;
+        box.fluid->flameLifespan = 0.7f;
         scene.createEntity(box);
         Entity source;
         source.name = QStringLiteral("Vent");
@@ -228,6 +232,7 @@ private slots:
         source.fluidSource->radius = 0.25f;
         source.fluidSource->temperature = 3.0f;
         source.fluidSource->velocity = QVector3D(0.0f, 2.0f, 0.0f);
+        source.fluidSource->fuel = 1.5f;
         scene.createEntity(source);
 
         QString error;
@@ -235,9 +240,14 @@ private slots:
         const QJsonObject json = readJson(path)["entities"].toArray()[0].toObject()["components"].toObject()["Fluid Volume"].toObject();
         QCOMPARE(json["solver.pressure iterations"].toDouble(), 40.0);
         QCOMPARE(json["look.anisotropy"].toDouble(), 0.6);
+        QCOMPARE(json["combustion.enabled"].toBool(), true);
+        QCOMPARE(json["combustion.gas release"].toDouble(), 25.0);
         FluidVolume drawnOtherwise = *box.fluid; // only the look: the same simulation
         drawnOtherwise.anisotropy = -0.3f;
         QVERIFY(drawnOtherwise.sameSimulation(*box.fluid));
+        FluidVolume burntOtherwise = *box.fluid; // combustion is the simulation's
+        burntOtherwise.burnRate = 2.0f;
+        QVERIFY(!burntOtherwise.sameSimulation(*box.fluid));
         Scene loaded;
         QStringList warnings;
         QVERIFY2(SceneIO::load(loaded, path, nullptr, &warnings, &error), qPrintable(error));
