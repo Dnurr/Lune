@@ -181,9 +181,12 @@ void LiquidMesher::initialize(QRhi *rhi)
 
 void LiquidMesher::release()
 {
-    if (m_job.valid())
+    if (m_job.valid()) {
+        m_jobCancel->store(true);
         m_job.wait();
+    }
     m_job = {};
+    m_jobCancel.reset();
     m_readback.reset();
     m_mesh.reset();
     m_meshDrops.clear();
@@ -311,11 +314,14 @@ void LiquidMesher::collect(Readback &r)
     m_jobSeconds = r.seconds;
     m_jobMaterial = first.material;
     m_jobSmoothing = first.smoothing;
-    m_job = std::async(std::launch::async, &LiquidMesher::build, std::move(drops), first.smoothing);
+    m_jobCancel = std::make_shared<std::atomic<bool>>(false);
+    m_job = std::async(std::launch::async, &LiquidMesher::build, std::move(drops), first.smoothing, m_jobCancel);
 }
 
-LiquidMesher::Result LiquidMesher::build(std::vector<LiquidSurface::Drop> drops, float smoothing)
+LiquidMesher::Result LiquidMesher::build(std::vector<LiquidSurface::Drop> drops, float smoothing,
+                                        std::shared_ptr<const std::atomic<bool>> cancel)
 {
+    auto cancelled = [&] { return cancel && cancel->load(std::memory_order_relaxed); };
     QElapsedTimer timer;
     timer.start();
     Result out;
@@ -386,6 +392,8 @@ LiquidMesher::Result LiquidMesher::build(std::vector<LiquidSurface::Drop> drops,
     const float outside = LiquidSurface::field(QVector3D(), nullptr, 0, smoothing);
     std::vector<float> field(reached.size(), outside);
     parallelFor(nz, [&](int z) {
+        if (cancelled())
+            return;
         std::vector<LiquidSurface::Drop> near;
         for (int y = 0; y < ny; ++y)
             for (int x = 0; x < nx; ++x) {
@@ -405,6 +413,9 @@ LiquidMesher::Result LiquidMesher::build(std::vector<LiquidSurface::Drop> drops,
             }
     });
 
+    if (cancelled())
+        return {};
+
     // Surface nets: a vertex in each cell the field changes sign in, at the average of where it
     // crosses 0 along the cell's edges; its normal from the gradient of the field interpolated
     // in the cell (pointing to lower values: out of the liquid).
@@ -416,7 +427,9 @@ LiquidMesher::Result LiquidMesher::build(std::vector<LiquidSurface::Drop> drops,
     mesh->name = QStringLiteral("Liquid");
     mesh->source = QStringLiteral("liquid:");
     std::unordered_map<size_t, quint32> cellVertex; // cell (by its lowest point's index) -> vertex
-    for (int z = 0; z + 1 < nz; ++z)
+    for (int z = 0; z + 1 < nz; ++z) {
+        if (cancelled())
+            return {};
         for (int y = 0; y + 1 < ny; ++y)
             for (int x = 0; x + 1 < nx; ++x) {
                 float v[8];
@@ -457,6 +470,7 @@ LiquidMesher::Result LiquidMesher::build(std::vector<LiquidSurface::Drop> drops,
                 cellVertex.emplace(index(x, y, z), quint32(mesh->vertices.size()));
                 mesh->vertices.push_back(mv);
             }
+    }
 
     // A quad across each grid edge the field changes sign along, joining the vertices of the
     // four cells around it; wound so its front faces out of the liquid.
@@ -477,7 +491,9 @@ LiquidMesher::Result LiquidMesher::build(std::vector<LiquidSurface::Drop> drops,
         const int s = ac <= bd ? 0 : 1;
         mesh->indices.insert(mesh->indices.end(), { q[s], q[s + 1], q[(s + 2) % 4], q[s], q[(s + 2) % 4], q[(s + 3) % 4] });
     };
-    for (int z = 1; z + 1 < nz; ++z)
+    for (int z = 1; z + 1 < nz; ++z) {
+        if (cancelled())
+            return {};
         for (int y = 1; y + 1 < ny; ++y)
             for (int x = 1; x + 1 < nx; ++x) {
                 const float v0 = field[index(x, y, z)];
@@ -490,6 +506,7 @@ LiquidMesher::Result LiquidMesher::build(std::vector<LiquidSurface::Drop> drops,
                 if (in0 != (field[index(x, y, z + 1)] > 0.0f))
                     quad(vertexOf(x - 1, y - 1, z), vertexOf(x, y - 1, z), vertexOf(x, y, z), vertexOf(x - 1, y, z), !in0);
             }
+    }
 
     // The winding above is meant to face out; if the enclosed volume comes out negative, every
     // triangle is turned (the normals, from the field, are right either way).

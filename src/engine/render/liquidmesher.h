@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QString>
+#include <atomic>
 #include <future>
 #include <memory>
 #include <vector>
@@ -98,7 +99,11 @@ private:
         MeshPtr mesh;
         Stats stats;
     };
-    static Result build(std::vector<LiquidSurface::Drop> drops, float smoothing);
+    // `cancel`: set when the mesher is released (closing Lune, a new device): the job stops
+    // at the next slice of the grid and gives back no mesh, so release() doesn't wait for a
+    // whole surface meshed on every core.
+    static Result build(std::vector<LiquidSurface::Drop> drops, float smoothing,
+                        std::shared_ptr<const std::atomic<bool>> cancel);
     // The cache (see above): a kept mesh of exactly these drops, or false; keeping a new one.
     static bool cached(const std::vector<LiquidSurface::Drop> &drops, float smoothing, Result &out);
     static void keep(const std::vector<LiquidSurface::Drop> &drops, float smoothing, const Result &result);
@@ -109,6 +114,7 @@ private:
     quint64 m_readKey = 0;                    // the particles, time and settings last read back
     bool m_readKeyValid = false;
     std::future<Result> m_job;                // under way when valid()
+    std::shared_ptr<std::atomic<bool>> m_jobCancel; // stops m_job (release())
     std::vector<LiquidSurface::Drop> m_jobDrops; // what the job meshes
     float m_jobSeconds = -1.0f;
     quint64 m_jobMaterial = 0;

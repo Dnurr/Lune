@@ -230,14 +230,7 @@ qt_add_resources(Lune "spectral"
 )
 
 # Compute shaders need GLSL ES 3.1 / GLSL 4.3 where the backend is OpenGL.
-qt6_add_shaders(Lune "compute_shaders"
-    PREFIX "/shaders"
-    BASE "src/engine/render/shaders"
-    GLSL "310es,430"
-    HLSL 50
-    PRECOMPILE
-    MSL 12
-    FILES
+set(LUNE_COMPUTE_SHADERS
         src/engine/render/shaders/particles.comp
         src/engine/render/shaders/particle_sort.comp
         src/engine/render/shaders/fluid_clear.comp
@@ -273,6 +266,40 @@ qt6_add_shaders(Lune "compute_shaders"
         src/engine/render/shaders/liquid_thickness.frag
         src/engine/render/shaders/liquid_smooth.frag
 )
+qt6_add_shaders(Lune "compute_shaders"
+    PREFIX "/shaders"
+    BASE "src/engine/render/shaders"
+    GLSL "310es,430"
+    HLSL 50
+    PRECOMPILE
+    MSL 12
+    FILES
+        ${LUNE_COMPUTE_SHADERS}
+)
+
+# A compute shader fxc takes longer than qsb's 30 seconds over (path_trace.comp) stays HLSL source
+# in its .qsb, and Direct3D 11 would compile it at runtime on every launch: the window frozen for
+# half a minute (and closing Lune then seems to hang). cmake/precompile_hlsl.cmake compiles it
+# after qsb, with no time limit, and adds the DXBC.
+if(WIN32)
+    find_program(LUNE_FXC fxc)
+    if(NOT LUNE_FXC)
+        file(GLOB LUNE_FXC_CANDIDATES "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64/fxc.exe")
+        if(LUNE_FXC_CANDIDATES)
+            list(SORT LUNE_FXC_CANDIDATES COMPARE NATURAL ORDER DESCENDING)
+            list(GET LUNE_FXC_CANDIDATES 0 LUNE_FXC)
+        endif()
+    endif()
+    foreach(LUNE_SHADER IN LISTS LUNE_COMPUTE_SHADERS)
+        if(LUNE_SHADER MATCHES "[.]comp$")
+            get_filename_component(LUNE_SHADER_NAME "${LUNE_SHADER}" NAME)
+            add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/.qsb/${LUNE_SHADER_NAME}.qsb" APPEND
+                COMMAND "${CMAKE_COMMAND}" "-DQSB=$<TARGET_FILE:Qt6::qsb>" "-DFXC=${LUNE_FXC}"
+                        "-DFILE=${CMAKE_CURRENT_BINARY_DIR}/.qsb/${LUNE_SHADER_NAME}.qsb"
+                        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/precompile_hlsl.cmake")
+        endif()
+    endforeach()
+endif()
 
 # The traced render on the RT cores (RtPathTracer): path_trace.comp built again with
 # GL_EXT_ray_query (raytrace.glsl's LUNE_RAY_QUERY traceGlass), SPIR-V 1.4 from glslangValidator
