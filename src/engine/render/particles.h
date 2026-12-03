@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "engine/material/particlegraph.h"
+#include "engine/render/shadercache.h"
 #include "engine/scene/entity.h"
 
 class Scene;
@@ -207,14 +208,16 @@ private:
     void retire(std::unique_ptr<QRhiBuffer> &buffer);
     void retire(std::unique_ptr<QRhiShaderResourceBindings> &srb);
     void retire(Emitter &e);
-    // The simulation pipeline for a graph's code, compiled on first use; null (and `error` set)
-    // if it doesn't compile.
-    QRhiComputePipeline *graphPipeline(const QString &code, QString *error);
+    // The simulation pipeline for a graph's code, baked on first use; null (and `error` set)
+    // if it doesn't compile, or null with `compiling` set while its bytecode is compiled on
+    // another thread (AsyncShader: ask again on a later frame).
+    QRhiComputePipeline *graphPipeline(const QString &code, QString *error, bool *compiling);
     void setError(EntityId emitter, const QString &error);
 
     struct GraphShader
     {
         QString error;
+        AsyncShader shader; // the pipeline is made once it's ready
         std::unique_ptr<QRhiComputePipeline> pipeline;
     };
     std::unordered_map<QString, GraphShader> m_graphShaders; // by generated code

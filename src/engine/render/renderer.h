@@ -20,6 +20,7 @@
 #include "fluids.h"
 #include "iblmaps.h"
 #include "particles.h"
+#include "shadercache.h"
 #include "liquids.h"
 #include "liquidmesher.h"
 #include "postprocess.h"
@@ -229,13 +230,14 @@ public:
     // Why a material image couldn't be loaded (empty if fine, loading, or never used).
     QString textureError(const QString &image) const { return m_textures.error(image); }
     // Something the last frame drew is still loading (textures): render again soon.
-    // Also while particles catch up with a long jump in time (ParticleSystem::pending()).
+    // Also while particles catch up with a long jump in time (ParticleSystem::pending()), and
+    // while a node material's shader compiles on another thread (AsyncShader).
     // Frames the fluid volumes show without simulating (FluidSystem::cachedFrames()).
     QList<QPair<int, int>> fluidCachedFrames() const { return m_fluids.cachedFrames(); }
     bool needsAnotherFrame() const
     {
         return m_textures.loading() || m_particles.pending() || m_fluids.pending() || m_pathTracer.busy()
-               || m_liquidHold || m_liquidMesher.busy();
+               || m_liquidHold || m_liquidMesher.busy() || m_shadersCompiling;
     }
     // Shading::Traced: samples accumulated so far (0 in the other modes).
     int tracedSamples() const { return m_pathTracer.samples(); }
@@ -300,26 +302,28 @@ private:
     // A node material shader, by generated code. Scene pipelines are rebuilt after
     // initialize() (they reference the scene render pass); compiled shaders are kept. The
     // shadow variant is compiled only for materials that need it (clip, blend).
+    // The fragment shaders are AsyncShaders: until one is ready its pipeline isn't made (the
+    // entity is drawn like a plain material meanwhile, m_shadersCompiling asks for a frame).
     struct MaterialShader
     {
-        QShader fragment;
+        AsyncShader fragment;
         QString error;
         std::unique_ptr<QRhiGraphicsPipeline> pipeline; // opaque and clip
         // Blend: blended over the scene, no depth writes; by MeshCull (two-sided, or one side
         // for closed meshes, drawn back faces first).
         std::array<std::unique_ptr<QRhiGraphicsPipeline>, 3> blendPipelines;
         bool shadowCompiled = false;
-        QShader shadowFragment;
+        AsyncShader shadowFragment;
         QString shadowError;
         std::unique_ptr<QRhiGraphicsPipeline> clipShadowPipeline, translucentShadowPipeline;
         // Caustic maps: the glass front pass (caustic_material.glsl), [mirrored].
         bool causticCompiled = false;
-        QShader causticFragment;
+        AsyncShader causticFragment;
         QString causticError;
         std::array<std::unique_ptr<QRhiGraphicsPipeline>, 2> causticPipelines;
         // Liquids: the material on a liquid's surface (liquid_material.glsl, fullscreen).
         bool liquidCompiled = false;
-        QShader liquidFragment;
+        AsyncShader liquidFragment;
         QString liquidError;
         std::unique_ptr<QRhiGraphicsPipeline> liquidPipeline;
     };
@@ -361,6 +365,7 @@ private:
     std::unique_ptr<QRhiShaderResourceBindings> m_causticLayoutSrb; // layout of the slots' causticSrb
     QHash<MaterialId, QString> m_materialErrors;
     bool m_materialErrorsChanged = false;
+    bool m_shadersCompiling = false; // some material pipeline of the last frame waits for its AsyncShader
 
 
     QRhi *m_rhi = nullptr;

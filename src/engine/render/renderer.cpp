@@ -1,5 +1,4 @@
 #include "renderer.h"
-#include "shadercache.h"
 #include "shadernames.h"
 
 #include "camera.h"
@@ -835,8 +834,7 @@ QShader Renderer::compileFragment(const QString &source, const QString &name, QS
     QShader shader = baker.bake();
     if (!shader.isValid())
         *error = QStringLiteral("Shader error: ") + baker.errorMessage().trimmed();
-    // Direct3D 11: the bytecode from the disk cache (else QRhi compiles the HLSL at every launch).
-    return withCachedBytecode(m_rhi, withReflectedMemberNames(shader));
+    return withReflectedMemberNames(shader);
 }
 
 // mesh.frag's includes, from the shader sources in the resources (:/shadersrc/).
@@ -862,7 +860,7 @@ Renderer::MaterialShader &Renderer::materialShader(const QString &code)
         if (source.isEmpty())
             s.error = QStringLiteral("mesh.frag has no material markers (//@material-begin, //@material-end).");
         else
-            s.fragment = compileFragment(source, QStringLiteral("material"), &s.error);
+            s.fragment = AsyncShader(m_rhi, compileFragment(source, QStringLiteral("material"), &s.error));
         it = m_materialShaders.emplace(code, std::move(s)).first;
     }
     return it->second;
@@ -871,8 +869,13 @@ Renderer::MaterialShader &Renderer::materialShader(const QString &code)
 QRhiGraphicsPipeline *Renderer::scenePipeline(MaterialShader &s, bool blend, QString *error, MeshCull cull)
 {
     auto &pipeline = blend ? s.blendPipelines[size_t(cull)] : s.pipeline;
+    if (s.error.isEmpty() && !pipeline && !s.fragment.ready()) {
+        m_shadersCompiling = true;
+        error->clear();
+        return nullptr;
+    }
     if (s.error.isEmpty() && !pipeline) {
-        pipeline = createMeshPipeline(s.fragment, blend, cull);
+        pipeline = createMeshPipeline(s.fragment.shader(), blend, cull);
         if (!pipeline)
             s.error = QStringLiteral("The material's pipeline couldn't be created.");
     }
@@ -893,11 +896,16 @@ QRhiGraphicsPipeline *Renderer::shadowPipeline(MaterialShader &s, const QString 
         if (source.isEmpty() || m_shadowMaterialSource.isEmpty())
             s.shadowError = QStringLiteral("The material's shadow shader can't be built.");
         else
-            s.shadowFragment = compileFragment(source, QStringLiteral("material shadow"), &s.shadowError);
+            s.shadowFragment = AsyncShader(m_rhi, compileFragment(source, QStringLiteral("material shadow"), &s.shadowError));
     }
     auto &pipeline = translucent ? s.translucentShadowPipeline : s.clipShadowPipeline;
+    if (s.shadowError.isEmpty() && !pipeline && !s.shadowFragment.ready()) {
+        m_shadersCompiling = true;
+        error->clear();
+        return nullptr;
+    }
     if (s.shadowError.isEmpty() && !pipeline) {
-        pipeline = m_shadows.createMaterialPipeline(s.shadowFragment, m_shadowLayoutSrb.get(), translucent);
+        pipeline = m_shadows.createMaterialPipeline(s.shadowFragment.shader(), m_shadowLayoutSrb.get(), translucent);
         if (!pipeline)
             s.shadowError = QStringLiteral("The material's shadow pipeline couldn't be created.");
     }
@@ -918,11 +926,16 @@ QRhiGraphicsPipeline *Renderer::causticPipeline(MaterialShader &s, const QString
         if (source.isEmpty() || m_causticMaterialSource.isEmpty())
             s.causticError = QStringLiteral("The material's caustic shader can't be built.");
         else
-            s.causticFragment = compileFragment(source, QStringLiteral("material caustics"), &s.causticError);
+            s.causticFragment = AsyncShader(m_rhi, compileFragment(source, QStringLiteral("material caustics"), &s.causticError));
     }
     auto &pipeline = s.causticPipelines[mirrored ? 1 : 0];
+    if (s.causticError.isEmpty() && !pipeline && !s.causticFragment.ready()) {
+        m_shadersCompiling = true;
+        error->clear();
+        return nullptr;
+    }
     if (s.causticError.isEmpty() && !pipeline) {
-        pipeline = m_caustics.createMaterialPipeline(s.causticFragment, m_causticLayoutSrb.get(), mirrored);
+        pipeline = m_caustics.createMaterialPipeline(s.causticFragment.shader(), m_causticLayoutSrb.get(), mirrored);
         if (!pipeline)
             s.causticError = QStringLiteral("The material's caustic pipeline couldn't be created.");
     }
@@ -944,13 +957,18 @@ QRhiGraphicsPipeline *Renderer::liquidPipeline(MaterialShader &s, const QString 
         if (source.isEmpty() || m_liquidMaterialSource.isEmpty())
             s.liquidError = QStringLiteral("The material's liquid shader can't be built.");
         else
-            s.liquidFragment = compileFragment(source, QStringLiteral("material liquid"), &s.liquidError);
+            s.liquidFragment = AsyncShader(m_rhi, compileFragment(source, QStringLiteral("material liquid"), &s.liquidError));
+    }
+    if (s.liquidError.isEmpty() && !s.liquidPipeline && m_liquidSrb && !s.liquidFragment.ready()) {
+        m_shadersCompiling = true;
+        error->clear();
+        return nullptr;
     }
     if (s.liquidError.isEmpty() && !s.liquidPipeline && m_liquidSrb) {
         // Fullscreen into the scene (kept); the liquid's pixels replace the scene's.
         s.liquidPipeline.reset(m_rhi->newGraphicsPipeline());
         s.liquidPipeline->setShaderStages({ { QRhiShaderStage::Vertex, loadShader(QStringLiteral("fullscreen.vert")) },
-                                           { QRhiShaderStage::Fragment, s.liquidFragment } });
+                                           { QRhiShaderStage::Fragment, s.liquidFragment.shader() } });
         s.liquidPipeline->setShaderResourceBindings(m_liquidSrb.get());
         s.liquidPipeline->setRenderPassDescriptor(m_sceneKeepRp.get());
         if (!s.liquidPipeline->create()) {
@@ -1019,6 +1037,7 @@ QList<QRhiShaderResourceBinding> Renderer::causticBindings(QRhiBuffer *entityUni
 void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const OrbitCamera &camera, const Scene *scene,
                       EntityId selected)
 {
+    m_shadersCompiling = false; // set again by the material pipelines still waiting for theirs
     // --- Environment: the first enabled one, or the default gradient ---
     Environment environment;
     QMatrix4x4 envRotation; // world direction -> environment direction

@@ -1,5 +1,4 @@
 #include "particles.h"
-#include "shadercache.h"
 #include "shadernames.h"
 
 #include <QFile>
@@ -291,7 +290,7 @@ void ParticleSystem::setError(EntityId emitter, const QString &error)
     m_errorsChanged = true;
 }
 
-QRhiComputePipeline *ParticleSystem::graphPipeline(const QString &code, QString *error)
+QRhiComputePipeline *ParticleSystem::graphPipeline(const QString &code, QString *error, bool *compiling)
 {
     auto it = m_graphShaders.find(code);
     if (it == m_graphShaders.end()) {
@@ -322,24 +321,32 @@ QRhiComputePipeline *ParticleSystem::graphPipeline(const QString &code, QString 
             baker.setGeneratedShaders(targets);
             baker.setGeneratedShaderVariants({ QShader::StandardShader });
             baker.setSourceString(source.toUtf8(), QShader::ComputeStage, "particle graph");
-            // Direct3D 11: the bytecode from the disk cache (a graph's HLSL takes D3DCompile ~10 s).
-            const QShader shader = withCachedBytecode(m_rhi, withReflectedMemberNames(baker.bake()));
-            if (!shader.isValid()) {
+            const QShader shader = withReflectedMemberNames(baker.bake());
+            if (!shader.isValid())
                 g.error = QStringLiteral("Shader error: ") + baker.errorMessage().trimmed();
-            } else {
-                g.pipeline.reset(m_rhi->newComputePipeline());
-                g.pipeline->setShaderStage({ QRhiShaderStage::Compute, shader });
-                g.pipeline->setShaderResourceBindings(m_simLayout.get());
-                if (!g.pipeline->create()) {
-                    g.pipeline.reset();
-                    g.error = QStringLiteral("The graph's simulation pipeline can't be created.");
-                }
-            }
+            else // Direct3D 11: its bytecode from the disk cache, or compiled on a worker (~10 s)
+                g.shader = AsyncShader(m_rhi, shader);
         }
         it = m_graphShaders.emplace(code, std::move(g)).first;
     }
-    *error = it->second.error;
-    return it->second.pipeline.get();
+    GraphShader &g = it->second;
+    *compiling = false;
+    if (g.error.isEmpty() && !g.pipeline) {
+        if (!g.shader.ready()) {
+            *compiling = true;
+            error->clear();
+            return nullptr;
+        }
+        g.pipeline.reset(m_rhi->newComputePipeline());
+        g.pipeline->setShaderStage({ QRhiShaderStage::Compute, g.shader.shader() });
+        g.pipeline->setShaderResourceBindings(m_simLayout.get());
+        if (!g.pipeline->create()) {
+            g.pipeline.reset();
+            g.error = QStringLiteral("The graph's simulation pipeline can't be created.");
+        }
+    }
+    *error = g.error;
+    return g.pipeline.get();
 }
 
 void ParticleSystem::retire(std::unique_ptr<QRhiBuffer> &buffer)
@@ -524,9 +531,19 @@ void ParticleSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float s
         }
         QString graphError = e.graph.error;
         e.pipeline = nullptr;
+        bool compiling = false;
         if (!graph.nodes.empty() && e.graph.ok())
-            e.pipeline = graphPipeline(e.graph.code, &graphError);
+            e.pipeline = graphPipeline(e.graph.code, &graphError, &compiling);
         setError(entity.id, graphError);
+        if (compiling) {
+            // Its shader is compiling on another thread: nothing simulated or drawn until it's
+            // ready (another frame is asked for), then the emitter catches up from the start.
+            e.driven = false;
+            e.buildSteps = {};
+            e.stepsDone = -1;
+            m_pending = true;
+            continue;
+        }
         // The graph's objects (and their state at the first frame, for spotting edits).
         std::vector<const Entity *> objects;
         std::vector<Entity> linkedReference = forceReference;
