@@ -284,6 +284,13 @@ struct FluidVolume
         Particles,
         File
     };
+    // How hot gas glows (fluid_fire.glsl): emissionColor times the temperature, or the color
+    // and brightness of a black body at the temperature mapped to kelvin.
+    enum Fire
+    {
+        FireColor,
+        Blackbody
+    };
 
     bool enabled = true;
     QVector3D size { 4.0f, 4.0f, 4.0f };
@@ -329,6 +336,12 @@ struct FluidVolume
     float anisotropy = 0.0f;                     // the phase function's g (Henyey-Greenstein):
                                                  // 0 scatters light evenly, > 0 forward (smoke
                                                  // glows against the light), < 0 back; -0.95..0.95
+    // Fire (fluid_fire.glsl, Pyro): the glow's model, the flame field's own brightness (density.w,
+    // combustion), and the black body's kelvin at temperature 0 and 1 (linear in between and past).
+    Fire fire = FireColor;
+    float flame = 0.0f;
+    float kelvinLow = 800.0f;
+    float kelvinHigh = 2400.0f;
 
     // Detail (fluid_volume.frag, fluid_shadow.frag): a noise finer than the grid, carried by the
     // fluid through rest coordinates (FluidSystem: two half-resolution fields, reset in turn)
@@ -354,6 +367,8 @@ struct FluidVolume
         for (FluidVolume *f : { &a, &b }) {
             f->color = f->extinction = f->emissionColor = QColor();
             f->density = f->emission = f->detailScale = f->anisotropy = 0.0f;
+            f->fire = FireColor;
+            f->flame = f->kelvinLow = f->kelvinHigh = 0.0f;
             f->samples = 0;
             f->detail = f->detail > 0.0f ? 1.0f : 0.0f;
         }

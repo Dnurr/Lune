@@ -59,7 +59,7 @@ void fixVolumeStorageView(QRhi *rhi, QRhiTexture *texture)
 // then vec4 combustion, combustion2 (declared by fluid_combustion.comp only: the others end before).
 constexpr int kFluidUbufSize = 5 * 16 + FluidSystem::MaxSources * 3 * 16 + 2 * 16;
 // VolumeBuf in fluid_volume.vert/.frag: mat4 viewProj, model, worldToBox, then 12 vec4.
-constexpr int kVolumeUbufSize = 3 * 64 + 12 * 16;
+constexpr int kVolumeUbufSize = 3 * 64 + 13 * 16;
 // ShadowBuf in fluid_shadow.vert/.frag: mat4 lightViewProj, model, worldToBox, then 6 vec4.
 constexpr int kShadowUbufSize = 3 * 64 + 6 * 16;
 // SplatBuf in fluid_particle_splat.comp: mat4 toGrid, uvec4 grid, vec4 amounts, vec4 params.
@@ -1085,10 +1085,14 @@ void FluidSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float seco
             rub->updateDynamicBuffer(v.clearUniforms.get(), 0, 16, grid); // clear and copy passes
         }
 
-        // Without emission the frames keep only the smoke (half the memory); switching drops them.
-        if (const bool smokeOnly = f.emission <= 0.0f; smokeOnly != v.smokeOnly) {
+        // Without emission the frames keep only the smoke (half the memory), and the flame only
+        // when it's drawn; switching drops them.
+        const bool smokeOnly = f.emission <= 0.0f;
+        const bool keepFlame = f.combustion && f.flame > 0.0f;
+        if (smokeOnly != v.smokeOnly || keepFlame != v.keepFlame) {
             dropFrames(v);
             v.smokeOnly = smokeOnly;
+            v.keepFlame = keepFlame;
         }
 
         // A cached frame: drawn as it is (unpacked once), the simulation stays where it was.
@@ -1372,7 +1376,8 @@ void FluidSystem::simulate(QRhiCommandBuffer *cb, const Scene *scene, float seco
                 if (page < int(v.pages.size()) && v.counter && frame.table->create()) {
                     const int bound = page + 1 < int(v.pages.size()) ? 2 : 1;
                     const quint32 header[4] = { 0, 0, quint32(page),
-                                                quint32((v.smokeOnly ? 1 : 0) | (bound == 2 ? 2 : 0) | (rest ? 4 : 0)) };
+                                                quint32((v.smokeOnly ? 1 : 0) | (bound == 2 ? 2 : 0) | (rest ? 4 : 0)
+                                                        | (v.keepFlame ? 8 : 0)) };
                     rub->uploadStaticBuffer(frame.table.get(), 0, 16, header);
                     QRhiTexture *pageA = v.pages[size_t(page)].get();
                     QRhiTexture *pageB = bound == 2 ? v.pages[size_t(page + 1)].get() : m_spareBrickPage.get();
@@ -1563,6 +1568,8 @@ void FluidSystem::prepareDraw(QRhiResourceUpdateBatch *rub, const QMatrix4x4 &cl
         x[36] = m_shadowMaps && hasLight ? float(shadowLight) : -1.0f; // shadow
         const bool rest = v.shown ? bool(v.unpackedRest[0]) : bool(v.restA[0]);
         putDetail(x + 40, v.settings, rest && v.settings.detail > 0.0f, v.shown ? v.unpackedStep : v.stepsDone);
+        const QVector4D fire = fireUniform(v.settings);
+        x[48] = fire.x(); x[49] = fire.y(); x[50] = fire.z(); x[51] = fire.w();
         rub->updateDynamicBuffer(v.drawUniforms.get(), 0, kVolumeUbufSize, data);
     }
 }

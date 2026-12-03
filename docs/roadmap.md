@@ -251,9 +251,9 @@ feature gets its scene in the comparisons with Mitsuba and Karma.
 - [ ] FLIP / APIC liquid solver: particles carrying velocity, pressure on a grid, collisions,
       the surface rebuilt every frame (Author, Claude: grids, buffers, the cache)
 - [ ] Pyro, in phases:
-  - [ ] 0. Solver basics: true RK2 back-trace in the advection and in the MacCormack
+  - [x] 0. Solver basics: true RK2 back-trace in the advection and in the MacCormack
         correction (Author)
-  - [ ] 1. Combustion: fuel burnt above an ignition temperature into heat, flame and smoke,
+  - [x] 1. Combustion: fuel burnt above an ignition temperature into heat, flame and smoke,
         gas expansion feeding the divergence (Author; Claude: the fuel and flame channels, the
         pass, the parameters, the UI and scene IO)
   - [ ] 2. Fire look: blackbody emission from temperature, flame color ramp, exposure (Author;

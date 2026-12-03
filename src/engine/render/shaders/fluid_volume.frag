@@ -1,6 +1,7 @@
 #version 440
 #extension GL_GOOGLE_include_directive : require
 #include "fluid_noise.glsl"
+#include "fluid_fire.glsl" // fireEmission()
 
 // A Fluid Volume seen through one pixel: ray marching from the camera (or where the ray enters
 // the box) to where it leaves it, or to the scene's surface if that's nearer. Author: to be
@@ -39,8 +40,10 @@ layout(std140, binding = 0) uniform VolumeBuf {
     vec4 detail;         // x = detail amount, y = rest field A's weight (B's: 1 - y), z = 1 when the
                          // rest fields are there (0: no detail)
     vec4 detailFrequency; // xyz: noise cycles across the box per axis (rest coordinates are 0..1)
+    vec4 fire;           // fireEmission()'s: x = model (0 color, 1 blackbody), y = flame brightness,
+                         // z, w = kelvin at temperature 0 and 1
 };
-layout(binding = 1) uniform sampler3D density;        // x = smoke, y = temperature; linear, clamped
+layout(binding = 1) uniform sampler3D density;        // x = smoke, y = temperature, z = fuel, w = flame; linear, clamped
 layout(binding = 2) uniform sampler2D sceneDistance;  // view depth of the scene per pixel, like
                                                       // particle.frag's (texelFetch at gl_FragCoord)
 // Detail (FluidVolume::detail, fluid_rest.comp): rest coordinates carried by the fluid, two fields
@@ -157,7 +160,7 @@ void main()
     {
         vec3 p = o + dir * (tEnter + (float(i) + 0.5) * dt);
         
-        vec2 s      = textureLod(density, p + 0.5, 0.0).xy;
+        vec4 s      = textureLod(density, p + 0.5, 0.0);
         
         if (s.x > 1e-4)
         {
@@ -193,7 +196,7 @@ void main()
         vec3 world = (model * vec4(p, 1.0)).xyz;
 
         L += T * (1.0 - stepT) * scatteredLight * shadow * sunShadow(world);
-        L += T * emissionColor.rgb * s.y * look.z * ds;
+        L += T * fireEmission(s.y, s.w, look.z, emissionColor.rgb, fire) * ds;
         T *= stepT;
     }
 

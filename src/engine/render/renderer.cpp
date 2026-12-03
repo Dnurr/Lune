@@ -1840,6 +1840,7 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Orb
             v.color = t.color;
             v.extinction = t.extinction;
             v.emissionColor = t.emissionColor;
+            v.fire = FluidSystem::fireUniform(t.settings);
             v.revision = t.revision;
             v.step = t.step;
             v.rest[0] = t.rest[0];

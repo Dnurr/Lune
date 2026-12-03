@@ -6,6 +6,7 @@
 // Bindings 15..21 and 28..36 (path_trace.comp's other bindings are 0..14 and 25..27).
 
 #include "fluid_noise.glsl" // FBM(): the detail noise, the same as fluid_volume.frag's
+#include "fluid_fire.glsl"  // fireEmission(): the fire's glow, the same as fluid_volume.frag's
 
 #define MAX_TRACE_VOLUMES 4 // PathTracer::MaxVolumes
 #define VOLUME_BRICK 8      // voxels per side of a majorant grid cell (PathTracer::BrickSize)
@@ -27,12 +28,14 @@ struct TraceVolume
                          // z = 1 with the rest fields (0: no detail), w = 1 + |x|: the most the
                          // detail factor multiplies the smoke by (in the majorants already)
     vec4 detailFrequency; // xyz: noise cycles across the box per axis (rest coordinates are 0..1)
+    vec4 fire;           // fireEmission()'s: x = model (0 color, 1 blackbody), y = flame brightness,
+                         // z, w = kelvin at temperature 0 and 1
 };
 layout(std140, binding = 15) uniform TraceVolumesBuf {
     ivec4 volumeInfo;    // x = volumes in use (0..MAX_TRACE_VOLUMES)
     TraceVolume volumes[MAX_TRACE_VOLUMES];
 };
-// Each volume's fields: x = smoke, y = temperature; linear filtering, clamped. Unused ones: a 1x1x1
+// Each volume's fields: x = smoke, y = temperature, z = fuel, w = flame; linear filtering, clamped. Unused ones: a 1x1x1
 // texture of zeros. Separate bindings, not an array: a path picks its volume per pixel, and
 // indexing an array of samplers with a non-uniform index isn't portable.
 layout(binding = 16) uniform sampler3D volumeDensity0;
@@ -134,22 +137,23 @@ void volumeRest(int i, vec3 world, out vec3 a, out vec3 b)
     b *= volumes[i].detailFrequency.xyz;
 }
 
-// Volume `i`'s fields at a world position: x = smoke, y = temperature (0 outside the box).
-vec2 volumeFields(int i, vec3 world)
+// Volume `i`'s fields at a world position: x = smoke, y = temperature, z = fuel, w = flame (0
+// outside the box; none below 0).
+vec4 volumeFields(int i, vec3 world)
 {
     vec3 uvw = (volumes[i].worldToBox * vec4(world, 1.0)).xyz + 0.5;
     if (any(lessThan(uvw, vec3(0.0))) || any(greaterThan(uvw, vec3(1.0))))
-        return vec2(0.0);
-    vec2 s;
+        return vec4(0.0);
+    vec4 s;
     if (i == 0)
-        s = textureLod(volumeDensity0, uvw, 0.0).xy;
+        s = textureLod(volumeDensity0, uvw, 0.0);
     else if (i == 1)
-        s = textureLod(volumeDensity1, uvw, 0.0).xy;
+        s = textureLod(volumeDensity1, uvw, 0.0);
     else if (i == 2)
-        s = textureLod(volumeDensity2, uvw, 0.0).xy;
+        s = textureLod(volumeDensity2, uvw, 0.0);
     else
-        s = textureLod(volumeDensity3, uvw, 0.0).xy;
-    return max(s, vec2(0.0));
+        s = textureLod(volumeDensity3, uvw, 0.0);
+    return max(s, vec4(0.0));
 }
 
 // The largest smoke anywhere in volume `i`: what volumeFields().x never exceeds there, times

@@ -324,7 +324,7 @@ if(TARGET Vulkan::glslangValidator)
                     "${LUNE_RQ_SRC}" -o "${LUNE_RQ_SPV}"
             DEPENDS ${LUNE_SHADER_DIR}/${LUNE_RQ_NAME}.comp ${LUNE_SHADER_DIR}/raytrace.glsl ${LUNE_SHADER_DIR}/brdf.glsl
                     ${LUNE_SHADER_DIR}/spectral.glsl ${LUNE_SHADER_DIR}/photons.glsl ${LUNE_SHADER_DIR}/dispersion.glsl ${LUNE_SHADER_DIR}/trace_volumes.glsl
-                    ${LUNE_SHADER_DIR}/fluid_noise.glsl
+                    ${LUNE_SHADER_DIR}/fluid_noise.glsl ${LUNE_SHADER_DIR}/fluid_fire.glsl
                     ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rayquery_variant.cmake
             COMMENT "Compiling ${LUNE_RQ_NAME}.comp for ray queries (${LUNE_RQ_NAME}_rq.spv)"
             VERBATIM)
@@ -481,4 +481,5 @@ qt6_add_resources(Lune "shadersrc"
         src/engine/render/shaders/particle_nodes.glsl
         src/engine/render/shaders/fluid_volume.frag
         src/engine/render/shaders/fluid_noise.glsl
+        src/engine/render/shaders/fluid_fire.glsl
 )

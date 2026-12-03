@@ -10,15 +10,19 @@
 // rg16 images aren't in GLSL ES, so two bytes a channel). A brick takes
 //   smoke and temperature  2 slots: texel (x, y, z % 4) of slot z / 4 = (smoke, temperature)
 //   smoke only             1 slot:  texel (x, y, z / 2) = (smoke of z even, smoke of z odd)
+//   + flame                1 slot more (combustion drawn with a flame brightness), right after
+//                          those: texel (x, y, z / 2) = (flame of z even, flame of z odd)
 //   + rest coordinates     1 slot more (with detail, see fluid_rest.comp): the brick's 4^3 texels
 //                          of both rest fields, 3 texels each (A.xy, A.z B.x, B.yz), texel
 //                          3 * (x + 4 * (y + 4 * z)) + j of the slot (x fastest, 8 x 8 x 4)
 // Smoke only is for volumes without emission: drawing needs the temperature only for the fire.
+// The rest coordinates' slot comes after the fields' (smoke, temperature, flame).
 // The pass binds two pages (the CPU's `firstPage` and the next): slots past them are left out
 // (table entry 0xFFFFFFFF, `leftOut` set) and the frame isn't cached.
 //
 // Quantization: values of any size into 0..1, finer near 0 (where the smoke fades):
 //   smoke s >= 0:  s / (1 + s)            temperature t:  0.5 + 0.5 * t / (1 + |t|)
+//   flame: 0..1 as it is
 //   rest coordinates: 0..1 as they are
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in; // one brick
@@ -27,7 +31,7 @@ layout(std140, binding = 0) uniform CopyBuf {
     uvec4 grid; // xyz = voxels along each axis
 };
 
-layout(binding = 1) uniform sampler3D densityIn; // x = smoke, y = temperature
+layout(binding = 1) uniform sampler3D densityIn; // x = smoke, y = temperature, w = flame
 
 // The volume's pool counter: slots taken so far, over all its frames.
 layout(std430, binding = 2) buffer PoolCounter {
@@ -40,7 +44,8 @@ layout(std430, binding = 3) buffer FrameTable {
     uint count;     // bricks of the frame (with anything in them)
     uint leftOut;   // 1 if some had no slot
     uint firstPage; // the page bound as pageA; pageB is the next (if two are bound)
-    uint flags;     // bit 0: smoke only; bit 1: two pages bound (else one); bit 2: rest coordinates
+    uint flags;     // bit 0: smoke only; bit 1: two pages bound (else one); bit 2: rest coordinates;
+                    // bit 3: the flame
     uint entries[];
 };
 
@@ -89,21 +94,24 @@ void main()
     ivec3 local = ivec3(gl_LocalInvocationID);
     ivec3 cell = brick * 8 + local;
     bool inside = all(lessThan(uvec3(cell), grid.xyz));
-    vec2 v = inside ? texelFetch(densityIn, cell, 0).xy : vec2(0.0);
+    vec4 fields = inside ? texelFetch(densityIn, cell, 0) : vec4(0.0);
+    vec2 v = fields.xy;
     bool smokeOnly = (flags & 1u) != 0u;
     uint pages = (flags & 2u) != 0u ? 2u : 1u;
     bool rest = (flags & 4u) != 0u;
+    bool flame = (flags & 8u) != 0u;
 
     if (gl_LocalInvocationIndex == 0u)
         occupied = 0u;
     barrier();
-    if (inside && (v.x > Empty || (!smokeOnly && abs(v.y) > Empty)))
+    if (inside && (v.x > Empty || (!smokeOnly && abs(v.y) > Empty) || (flame && fields.w > Empty)))
         atomicOr(occupied, 1u);
     barrier();
 
     uvec3 bricks = (grid.xyz + 7u) / 8u;
     uint index = uint(brick.x) + bricks.x * (uint(brick.y) + bricks.y * uint(brick.z));
-    uint fieldSlots = smokeOnly ? 1u : 2u;
+    uint flameSlot = smokeOnly ? 1u : 2u;
+    uint fieldSlots = flameSlot + (flame ? 1u : 0u);
     if (gl_LocalInvocationIndex == 0u) {
         uint entry = 0u;
         if (occupied != 0u) {
@@ -139,6 +147,13 @@ void main()
         store(restSlot, slotTexel(t), vec4(bytes(a.x), bytes(a.y)));
         store(restSlot, slotTexel(t + 1), vec4(bytes(a.z), bytes(b.x)));
         store(restSlot, slotTexel(t + 2), vec4(bytes(b.y), bytes(b.z)));
+    }
+
+    // The flame: two voxels a texel, like smoke only (the even thread writes both).
+    if (flame && (local.z & 1) == 0) {
+        bool oddInside = all(lessThan(uvec3(cell + ivec3(0, 0, 1)), grid.xyz));
+        float odd = oddInside ? texelFetch(densityIn, cell + ivec3(0, 0, 1), 0).w : 0.0;
+        store(slot + flameSlot, ivec3(local.xy, local.z / 2), vec4(bytes(fields.w), bytes(odd)));
     }
 
     if (smokeOnly) {

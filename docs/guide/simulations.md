@@ -64,7 +64,7 @@ inside it emit smoke (**density**), heat (**temperature**) and **velocity** with
 |---|---|
 | grid | **size** of the box, **resolution** (voxels along its longest side: finer smoke, slower) |
 | solver | **dissipation** (smoke fading), **cooling**, **buoyancy** (hot smoke rises), **weight** (dense smoke sinks), **vorticity** (keeps small swirls alive), **pressure iterations**, **advection** (**MacCormack** keeps it sharper than **semi-Lagrangian**) |
-| look | smoke **color** and **extinction**, **density**, **emission** and its color (fire glows from the temperature), **anisotropy** (light scattered forward or back), **samples** (preview quality) |
+| look | smoke **color** and **extinction**, **density**, **emission** and its color (fire glows from the temperature), **fire** (**color**, or **blackbody**: the color of hot matter from the temperature, mapped to kelvin between **kelvin low** at temperature 0 and **kelvin high** at 1), **flame** (the brightness of the burning zone, with combustion), **anisotropy** (light scattered forward or back), **samples** (preview quality) |
 | detail | A noise finer than the grid, carried by the smoke: **amount**, **scale**, **period** |
 | combustion | Fire (in progress): **enabled**, **ignition temperature**, **burn rate**, **fuel inefficiency**, **temperature output**, **gas release** (how hard the fire pushes outward), **flame lifespan**, **smoke output**. Sources add **fuel**, which burns where the gas is hot enough |
 

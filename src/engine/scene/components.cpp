@@ -508,6 +508,8 @@ ComponentDesc fluidVolumeComponent()
     advection.options = { QStringLiteral("semi-Lagrangian"), QStringLiteral("MacCormack") };
     PropertyDesc mode = prop("mode", "", PropertyType::Enum);
     mode.options = { QStringLiteral("simulate"), QStringLiteral("particles"), QStringLiteral("file") };
+    PropertyDesc fire = prop("fire", "look", PropertyType::Enum);
+    fire.options = { QStringLiteral("color"), QStringLiteral("blackbody") };
     PropertyDesc file = prop("file", "file", PropertyType::File);
     file.fileFilter = QStringLiteral("OpenVDB (*.vdb)");
     ComponentDesc c;
@@ -545,6 +547,10 @@ ComponentDesc fluidVolumeComponent()
         prop("gas release", "combustion", PropertyType::Float, 0.05, 0.0, 1e3),
         prop("flame lifespan", "combustion", PropertyType::Float, 0.005, 0.01, 100.0),
         prop("smoke output", "combustion", PropertyType::Float, 0.005, 0.0, 1e3),
+        fire,
+        prop("flame", "look", PropertyType::Float, 0.02, 0.0, 1e4),
+        prop("kelvin low", "look", PropertyType::Float, 10.0, 0.0, 40000.0),
+        prop("kelvin high", "look", PropertyType::Float, 10.0, 0.0, 40000.0),
     };
     c.present = [](const Entity &e) { return e.fluid.has_value(); };
     c.get = [](const Entity &e, int i) -> QVariant {
@@ -584,6 +590,10 @@ ComponentDesc fluidVolumeComponent()
         case 29: return double(f.gasRelease);
         case 30: return double(f.flameLifespan);
         case 31: return double(f.smokeOutput);
+        case 32: return int(f.fire);
+        case 33: return double(f.flame);
+        case 34: return double(f.kelvinLow);
+        case 35: return double(f.kelvinHigh);
         }
         return {};
     };
@@ -630,6 +640,10 @@ ComponentDesc fluidVolumeComponent()
         case 29: f.gasRelease = clamp(0.0, 1e3); break;
         case 30: f.flameLifespan = clamp(0.01, 100.0); break;
         case 31: f.smokeOutput = clamp(0.0, 1e3); break;
+        case 32: f.fire = FluidVolume::Fire(qBound(0, v.toInt(), 1)); break;
+        case 33: f.flame = clamp(0.0, 1e4); break;
+        case 34: f.kelvinLow = clamp(0.0, 40000.0); break;
+        case 35: f.kelvinHigh = clamp(0.0, 40000.0); break;
         }
     };
     c.add = [](Entity &e) {

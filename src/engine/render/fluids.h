@@ -4,6 +4,7 @@
 #include <QMatrix4x4>
 #include <QPair>
 #include <QVector3D>
+#include <QVector4D>
 #include <array>
 #include <list>
 #include <map>
@@ -106,6 +107,12 @@ public:
     static constexpr float SmokeRadiusCap = 6.0f; // the most voxels a particle's smoke reaches
     static constexpr int GroupSize = 8;           // local size of fluid_*.comp, on each axis
     static constexpr int MaxStepsPerFrame = 120;
+    // fluid_fire.glsl's `fire`: the glow's model, the flame's brightness, kelvin at temperature 0
+    // and 1 (VolumeBuf.fire, TraceVolume.fire).
+    static QVector4D fireUniform(const FluidVolume &f)
+    {
+        return QVector4D(float(f.fire), f.flame, f.kelvinLow, f.kelvinHigh);
+    }
     // GPU work one frame may take, in voxel passes (voxels x passes of a step): catching up
     // after a jump or an edit is spread over frames under it.
     static constexpr double FrameBudget = 4.0e8;
@@ -159,7 +166,7 @@ public:
     struct TracedVolume
     {
         EntityId id = InvalidEntity;
-        QRhiTexture *density = nullptr; // x = smoke, y = temperature (RGBA16F, 3D)
+        QRhiTexture *density = nullptr; // x = smoke, y = temperature, z = fuel, w = flame (RGBA16F, 3D)
         QMatrix4x4 model;               // box space (the cube -0.5..0.5) -> world
         int nx = 0, ny = 0, nz = 0;
         float voxelSize = 1.0f;
@@ -273,6 +280,7 @@ private:
         std::unique_ptr<QRhiBuffer> counter; // the pool's slots taken (one uint, on the GPU)
         quint32 knownSlots = 0;           // the counter as last read back (it's at least this)
         bool smokeOnly = false;           // how the frames are kept (no emission: smoke only)
+        bool keepFlame = false;           // and with the flame (combustion and a flame brightness)
         quint64 generation = 0;           // bumped when the cache is dropped
         // To Smoke particles: their sums per voxel (fluid_particle_accum.glsl; made when first
         // fed), the splat passes' uniforms (one SplatBuf per emitter per step, dynamic offsets),

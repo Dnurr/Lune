@@ -225,6 +225,9 @@ private slots:
         box.fluid->ignitionTemperature = 0.35f;
         box.fluid->gasRelease = 25.0f;
         box.fluid->flameLifespan = 0.7f;
+        box.fluid->fire = FluidVolume::Blackbody;
+        box.fluid->flame = 3.0f;
+        box.fluid->kelvinHigh = 3000.0f;
         scene.createEntity(box);
         Entity source;
         source.name = QStringLiteral("Vent");
@@ -242,8 +245,13 @@ private slots:
         QCOMPARE(json["look.anisotropy"].toDouble(), 0.6);
         QCOMPARE(json["combustion.enabled"].toBool(), true);
         QCOMPARE(json["combustion.gas release"].toDouble(), 25.0);
+        QCOMPARE(json["look.fire"].toString(), QStringLiteral("blackbody"));
+        QCOMPARE(json["look.kelvin high"].toDouble(), 3000.0);
         FluidVolume drawnOtherwise = *box.fluid; // only the look: the same simulation
         drawnOtherwise.anisotropy = -0.3f;
+        drawnOtherwise.fire = FluidVolume::FireColor;
+        drawnOtherwise.flame = 0.5f;
+        drawnOtherwise.kelvinLow = 1200.0f;
         QVERIFY(drawnOtherwise.sameSimulation(*box.fluid));
         FluidVolume burntOtherwise = *box.fluid; // combustion is the simulation's
         burntOtherwise.burnRate = 2.0f;

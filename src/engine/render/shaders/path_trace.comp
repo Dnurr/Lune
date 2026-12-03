@@ -255,10 +255,10 @@ void VolumeDDA(Ray ray, float tMax, bool isScatter, inout uint rng, out vec3 tra
 
                     if (isScatter)
                     {
-                        vec2 f      = volumeFields(i, x);
+                        vec4 f      = volumeFields(i, x);
                         vec3 sigma  = volumeSigmaT(i, f.x);
                         float avg   = dot(sigma, vec3(1.0 / 3.0));
-                        emitted    += volumes[i].emissionColor.rgb * volumes[i].look.y * f.y / maj;
+                        emitted    += fireEmission(f.y, f.w, volumes[i].look.y, volumes[i].emissionColor.rgb, volumes[i].fire) / maj;
                         float B     = volumeDetailBound(i);
 
                         if (randomFree(rng) < avg * B / maj && randomFree(rng) * B < volumeDetail(i, x))

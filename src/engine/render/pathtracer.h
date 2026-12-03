@@ -5,6 +5,7 @@
 #include <QMatrix4x4>
 #include <QSize>
 #include <QVector3D>
+#include <QVector4D>
 #include <memory>
 #include <vector>
 
@@ -49,7 +50,7 @@ public:
     // A Fluid Volume as traced (from FluidSystem::tracedVolumes()): its fields and its look.
     struct Volume
     {
-        QRhiTexture *fields = nullptr; // x = smoke, y = temperature (3D, RGBA16F); not owned
+        QRhiTexture *fields = nullptr; // x = smoke, y = temperature, z = fuel, w = flame (3D, RGBA16F); not owned
         QMatrix4x4 model;              // box space (the cube -0.5..0.5) -> world
         int nx = 1, ny = 1, nz = 1;
         float voxelSize = 1.0f;
@@ -57,6 +58,7 @@ public:
         float emission = 0.0f;         // brightness per unit of temperature
         float anisotropy = 0.0f;       // the phase function's g (Henyey-Greenstein)
         QVector3D color, extinction, emissionColor; // linear
+        QVector4D fire;                // fluid_fire.glsl's (FluidSystem::fireUniform())
         quint64 revision = 0;          // changes whenever the fields do (FluidSystem)
         int step = 0;
         // Detail (FluidVolume::detail): rest fields A and B (3D, half resolution; not owned, null

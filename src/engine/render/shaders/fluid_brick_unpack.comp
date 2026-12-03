@@ -2,7 +2,8 @@
 
 // Fluid cache (FluidSystem): a cached frame back as dense fields, for drawing it. One workgroup
 // per brick of 8^3 voxels: its voxels from the brick pool (see fluid_brick_pack.comp for the
-// layout), decoded, or zero for an empty brick. Smoke-only frames give a temperature of 0.
+// layout), decoded, or zero for an empty brick. Smoke-only frames give a temperature of 0, frames
+// without the flame a flame of 0; the fuel is never kept (0).
 // Frames with rest coordinates also give the two rest fields (half resolution); an empty brick
 // gives its texels' own positions (a freshly reset field).
 
@@ -19,11 +20,11 @@ layout(std430, binding = 3) readonly buffer FrameTable {
     uint count;
     uint leftOut;
     uint firstPage;
-    uint flags; // bit 0: smoke only; bit 2: rest coordinates
+    uint flags; // bit 0: smoke only; bit 2: rest coordinates; bit 3: the flame
     uint entries[];
 };
 
-layout(binding = 4, rgba16f) uniform writeonly image3D densityOut; // x = smoke, y = temperature
+layout(binding = 4, rgba16f) uniform writeonly image3D densityOut; // x = smoke, y = temperature, w = flame
 layout(binding = 5, rgba16f) uniform writeonly image3D restAOut;   // half resolution
 layout(binding = 6, rgba16f) uniform writeonly image3D restBOut;
 
@@ -64,7 +65,10 @@ void main()
     uint entry = entries[uint(brick.x) + bricks.x * (uint(brick.y) + bricks.y * uint(brick.z))];
     bool filled = entry != 0u && entry != 0xFFFFFFFFu;
     bool smokeOnly = (flags & 1u) != 0u;
+    bool flame = (flags & 8u) != 0u;
     uint slot = entry - 1u;
+    uint flameSlot = smokeOnly ? 1u : 2u;
+    uint fieldSlots = flameSlot + (flame ? 1u : 0u);
 
     // The rest coordinates: one thread per texel of the half-resolution fields.
     if ((flags & 4u) != 0u && all(equal(local & 1, ivec3(0)))) {
@@ -76,7 +80,7 @@ void main()
             vec3 b = a;
             if (filled) {
                 int t = 3 * (h.x + 4 * (h.y + 4 * h.z));
-                uint restSlot = slot + (smokeOnly ? 1u : 2u);
+                uint restSlot = slot + fieldSlots;
                 vec4 t0 = fetch(restSlot, slotTexel(t)), t1 = fetch(restSlot, slotTexel(t + 1));
                 vec4 t2 = fetch(restSlot, slotTexel(t + 2));
                 a = vec3(word(t0.xy), word(t0.zw), word(t1.xy));
@@ -90,7 +94,12 @@ void main()
     if (any(greaterThanEqual(uvec3(cell), grid.xyz)))
         return;
     vec2 v = vec2(0.0);
+    float f = 0.0;
     if (filled) {
+        if (flame) {
+            vec4 b = fetch(slot + flameSlot, ivec3(local.xy, local.z / 2));
+            f = word((local.z & 1) == 0 ? b.xy : b.zw);
+        }
         if (smokeOnly) {
             vec4 b = fetch(slot, ivec3(local.xy, local.z / 2));
             v.x = smoke(word((local.z & 1) == 0 ? b.xy : b.zw));
@@ -100,5 +109,5 @@ void main()
             v = vec2(smoke(word(b.xy)), t / max(1.0 - abs(t), 1e-6));
         }
     }
-    imageStore(densityOut, cell, vec4(v, 0.0, 0.0));
+    imageStore(densityOut, cell, vec4(v, 0.0, f));
 }

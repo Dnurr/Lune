@@ -16,8 +16,8 @@
 namespace
 {
 constexpr quint32 kTraceUbufSize = 112; // path_trace.comp's binding 0: one sample's
-// trace_volumes.glsl's TraceVolumesBuf: volumeInfo, then per volume 2 mat4 and 6 vec4.
-constexpr quint32 kVolumeRecordSize = 2 * 64 + 8 * 16;
+// trace_volumes.glsl's TraceVolumesBuf: volumeInfo, then per volume 2 mat4 and 9 vec4.
+constexpr quint32 kVolumeRecordSize = 2 * 64 + 9 * 16;
 // MaxBuf of trace_volume_columns/max/bricks.comp: ivec4 grid, ivec4 bricks.
 constexpr quint32 kMaxUbufSize = 32;
 
@@ -380,6 +380,7 @@ void PathTracer::setVolumes(QRhiResourceUpdateBatch *rub, const std::vector<Volu
         x[58] = detail ? 1.0f : 0.0f;
         x[59] = 1.0f + (detail ? std::abs(v.detail) : 0.0f); // the most the detail multiplies the smoke by
         x[60] = v.detailFrequency.x(); x[61] = v.detailFrequency.y(); x[62] = v.detailFrequency.z();
+        x[64] = v.fire.x(); x[65] = v.fire.y(); x[66] = v.fire.z(); x[67] = v.fire.w();
     }
     rub->updateDynamicBuffer(m_volumeUbuf.get(), 0, kVolumeUbufSize, data);
     // What starts the image over: the block, and each volume's fields.
