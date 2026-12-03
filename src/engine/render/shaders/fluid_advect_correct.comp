@@ -53,7 +53,9 @@ void main()
     vec3 p = vec3(cell) + 0.5;
     vec3 v = texelFetch(velocityIn, cell, 0).xyz;
 
-    vec3 fwd = (p + v * step.x) / vec3(grid.xyz);
+    vec3 midF  = p + 0.5 * step.x * v;
+    vec3 vMidF = textureLod(velocityIn, midF / vec3(grid.xyz), 0.0).xyz;
+    vec3 fwd   = (p + step.x * vMidF) / vec3(grid.xyz);
 
     vec4 vTilde = textureLod(predictedVelocity, fwd, 0.0);
     vec4 dTilde = textureLod(predictedDensity,  fwd, 0.0);
@@ -67,7 +69,9 @@ void main()
     vec4 vel = vHat + 0.5 * (v0 - vTilde);
     vec4 den = dHat + 0.5 * (d0 - dTilde);
 
-    vec3 b     = p - v * step.x;
+    vec3 midB  = p - 0.5 * step.x * v;
+    vec3 vMidB = textureLod(velocityIn, midB / vec3(grid.xyz), 0.0).xyz;
+    vec3 b     = p - step.x * vMidB;
     ivec3 b0   = ivec3(floor(b - 0.5));
     ivec3 last = ivec3(grid.xyz) - 1;
 

@@ -46,7 +46,7 @@ void main()
 
     vec3 mid  = p - 0.5 * step.x * v;
     vec3 vMid = textureLod(velocityIn, mid / vec3(grid.xyz), 0.0).xyz;
-    vec3 back = p - v * step.x; // p - step.x * vMid
+    vec3 back = p - step.x * vMid;
 
     vec3 uv     = back / vec3(grid.xyz);
     vec4 vel = textureLod(velocityIn, uv, 0.0);

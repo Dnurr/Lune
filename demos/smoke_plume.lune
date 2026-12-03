@@ -1,31 +1,43 @@
 {
-    "format": "lune-scene",
-    "version": 1,
-    "timeline": {
-        "start": 1,
-        "end": 48,
-        "fps": 24
-    },
-    "materials": [],
     "editor": {
         "camera": {
             "distance": 11,
-            "pitch": 10,
+            "flySpeed": 4,
+            "mode": "free",
+            "pitch": 7.100001811981201,
             "target": [
-                0,
-                2.5,
-                0
+                -0.09880154579877853,
+                1.308890461921692,
+                -0.0944981500506401
             ],
-            "yaw": 30
+            "yaw": 29.399995803833008
         },
         "display": {
             "exposure": 0,
             "tonemapper": "agx"
         },
+        "render": {
+            "height": 1080,
+            "passes": [
+                "rendered",
+                "wireframe",
+                "clay",
+                "unlit",
+                "preview"
+            ],
+            "tracedClamp": 10,
+            "tracedDenoise": true,
+            "tracedFilterGlossy": 0.30000001192092896,
+            "tracedPhotonRadius": 0,
+            "tracedPhotons": 262144,
+            "tracedSamples": 256,
+            "viewportSize": true,
+            "width": 1920
+        },
         "shading": {
-            "mode": "rendered",
-            "post": false,
-            "skybox": true,
+            "mode": "traced",
+            "post": true,
+            "skybox": false,
             "tracedShadows": true
         },
         "timeline": {
@@ -34,9 +46,6 @@
     },
     "entities": [
         {
-            "id": 1,
-            "name": "Plane",
-            "mesh": "primitive:plane",
             "components": {
                 "Material": {
                     "metallic": 0,
@@ -63,12 +72,12 @@
                         20
                     ]
                 }
-            }
+            },
+            "id": 1,
+            "mesh": "primitive:plane",
+            "name": "Plane"
         },
         {
-            "id": 2,
-            "name": "Environment",
-            "mesh": null,
             "components": {
                 "Environment": {
                     "background": true,
@@ -96,12 +105,12 @@
                         1
                     ]
                 }
-            }
+            },
+            "id": 2,
+            "mesh": null,
+            "name": "Environment"
         },
         {
-            "id": 3,
-            "name": "Sun",
-            "mesh": null,
             "components": {
                 "Light": {
                     "color": "#fff4e6",
@@ -129,22 +138,50 @@
                         1
                     ]
                 }
-            }
+            },
+            "id": 3,
+            "mesh": null,
+            "name": "Sun"
         },
         {
-            "id": 4,
-            "name": "Smoke",
-            "mesh": null,
             "components": {
                 "Fluid Volume": {
+                    "combustion.burn rate": 0.9,
+                    "combustion.enabled": false,
+                    "combustion.flame lifespan": 0.4,
+                    "combustion.fuel inefficiency": 0.3,
+                    "combustion.gas release": 10,
+                    "combustion.ignition temperature": 0.2,
+                    "combustion.smoke output": 0.2,
+                    "combustion.temperature output": 0.3,
+                    "detail.amount": 0,
+                    "detail.period": 48,
+                    "detail.scale": 0.1,
                     "enabled": true,
+                    "file.file": "",
+                    "file.frame offset": 0,
+                    "grid.resolution": 64,
                     "grid.size": [
                         3,
                         5,
                         3
                     ],
-                    "grid.resolution": 64,
-                    "look.emission": 0.5
+                    "look.anisotropy": 0,
+                    "look.color": "#d0d0d8",
+                    "look.density": 4,
+                    "look.emission": 0.5,
+                    "look.emission color": "#ff7828",
+                    "look.extinction": "#ffffff",
+                    "look.samples": 96,
+                    "mode": "simulate",
+                    "solver.advection": "MacCormack",
+                    "solver.ambient lapse": 0,
+                    "solver.buoyancy": 2,
+                    "solver.cooling": 0.5,
+                    "solver.dissipation": 0.05,
+                    "solver.pressure iterations": 20,
+                    "solver.vorticity": 0.3,
+                    "solver.weight": 0.2
                 },
                 "Transform": {
                     "position": [
@@ -163,17 +200,18 @@
                         1
                     ]
                 }
-            }
+            },
+            "id": 4,
+            "mesh": null,
+            "name": "Smoke"
         },
         {
-            "id": 5,
-            "name": "Fluid Source",
-            "mesh": null,
             "components": {
                 "Fluid Source": {
-                    "enabled": true,
-                    "radius": 0.4,
                     "density": 4,
+                    "enabled": true,
+                    "fuel": 0,
+                    "radius": 0.4,
                     "temperature": 2,
                     "velocity": [
                         0.5,
@@ -198,7 +236,17 @@
                         1
                     ]
                 }
-            }
+            },
+            "id": 5,
+            "mesh": null,
+            "name": "Fluid Source"
         }
-    ]
+    ],
+    "format": "lune-scene",
+    "timeline": {
+        "end": 48,
+        "fps": 24,
+        "start": 1
+    },
+    "version": 1
 }
